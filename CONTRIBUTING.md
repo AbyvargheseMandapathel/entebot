@@ -13,8 +13,8 @@ cargo run -p entebot-server
 - Keep PRs small and focused; describe what changed and how you tested it.
 - Run `cargo fmt`, `cargo clippy` and `cargo test` before pushing; `npm run build` for the web.
 - Model/agent output is untrusted: render with `textContent`, never `innerHTML`.
-- **Only submit code you wrote or that is under a compatible license** (Apache-2.0, MIT, BSD).
-- By contributing you agree your work is licensed under Apache-2.0.
+- **Only submit code you wrote or that is under an AGPL-compatible license** (for example MIT, BSD, Apache-2.0).
+- By contributing you agree your work is licensed under AGPL-3.0.
 - Be kind: see [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## Adding an agent backend

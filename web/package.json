@@ -1,3 +1,3 @@
-{"license": "Apache-2.0",
+{"license": "AGPL-3.0-only",
   "description": "Ente web UI",
   "name":"entebot-web","private":true,"type":"module","scripts":{"dev":"vite","build":"tsc --noEmit && vite build","typecheck":"tsc --noEmit"},"devDependencies":{"typescript":"^7.1.2","vite":"^8.4.4"}}

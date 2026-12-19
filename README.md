@@ -6,7 +6,7 @@
 Every agent gets its own mascot, conversation, session and workspace folder.</p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg"></a>
   <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange.svg">
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-dea584.svg">
   <img alt="TypeScript" src="https://img.shields.io/badge/ui-TypeScript-3178c6.svg">
@@ -100,4 +100,4 @@ report security problems privately as described in [SECURITY.md](SECURITY.md).
 Agent names and logos belong to their owners; Ente is not affiliated with them.
 
 ## License
-[Apache-2.0](LICENSE)
+[AGPL-3.0](LICENSE). If you run a modified Ente as a network service, the AGPL requires you to offer its source to users.

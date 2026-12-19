@@ -3,4 +3,4 @@ resolver = "2"
 members = ["crates/core", "crates/server", "crates/desktop"]
 
 [workspace.package]
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
