@@ -36,6 +36,8 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 - **Desktop or browser.** A Tauri 2 desktop app, or run the server and open it in a browser.
 
 ## Screenshots
+<p align="center"><img src="docs/screenshots/browser.png" alt="Ente with the built-in browser open in the sidebar" width="860"><br><sub>The built-in browser in the sidebar. Agents with Browser control can drive it too.</sub></p>
+
 | Light theme | Agent settings and mascot editor |
 |---|---|
 | <img src="docs/screenshots/chat-light.png" alt="Chat in the light theme"> | <img src="docs/screenshots/agent-panel.png" alt="Agent settings panel with the mascot editor"> |
