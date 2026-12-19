@@ -1,6 +1,7 @@
 //! ente-core: agent runtime. Storage, provider adapters, per-agent FIFO queues, events.
 pub mod acp;
 pub mod backends;
+pub mod browser;
 pub mod broker;
 pub mod cli;
 pub mod driver;
@@ -27,6 +28,8 @@ pub struct Agent {
     pub model: String,
     /// The agent's own working folder.
     pub workspace: String,
+    /// Whether the agent may use Ente's built-in browser (opt-in per agent).
+    pub browser: bool,
     /// ACP session id, kept so the agent resumes its context after a restart.
     pub session_id: String,
 }
@@ -51,6 +54,8 @@ pub enum Event {
     Permission(broker::PendingPermission),
     PermissionResolved { agent_id: String, request_id: String },
     Error { agent_id: String, error: String },
+    /// The agent started using the browser: clients should show the browser panel.
+    Browser { open: bool },
 }
 
 /// One row of the per-agent event log.

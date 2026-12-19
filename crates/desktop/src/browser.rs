@@ -1,0 +1,152 @@
+//! The agent browser: a normal Tauri window with its own private profile, driven over the
+//! Chrome DevTools Protocol (WebView2 on Windows). The profile is separate from the Ente window's,
+//! so the debugging port (random, loopback only) never exposes the app's own UI.
+use async_trait::async_trait;
+use ente_core::browser::{Bounds, Browser};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use std::{path::PathBuf, time::Duration};
+use tauri::{webview::WebviewBuilder, AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl};
+use tokio_tungstenite::tungstenite::Message;
+
+pub struct TauriBrowser {
+    app: AppHandle,
+    profile: PathBuf,
+    port: tokio::sync::Mutex<Option<u16>>,
+}
+
+impl TauriBrowser {
+    pub fn new(app: AppHandle, profile: PathBuf) -> Self {
+        Self { app, profile, port: Default::default() }
+    }
+
+    /// Create the browser view inside the main window if it is missing. It starts hidden;
+    /// the web UI places it over its browser panel (`set_bounds`).
+    fn ensure_view(&self) -> anyhow::Result<()> {
+        if self.app.get_webview("browser").is_some() { return Ok(()); }
+        let main = self.app.get_webview_window("main").ok_or_else(|| anyhow::anyhow!("the main window is not open"))?;
+        let _ = std::fs::create_dir_all(&self.profile);
+        let _ = std::fs::remove_file(self.profile.join("EBWebView").join("DevToolsActivePort"));
+        #[allow(unused_mut)]
+        let mut b = WebviewBuilder::new("browser", WebviewUrl::External("about:blank".parse()?));
+        #[cfg(windows)]
+        {
+            // Own profile, so the debugging port never exposes the Ente window itself.
+            b = b.data_directory(self.profile.clone())
+                .additional_browser_args("--remote-debugging-port=0 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
+        }
+        let view = main.as_ref().window().add_child(b, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))?;
+        view.hide()?;
+        Ok(())
+    }
+
+    /// Make sure the view exists and return its debugging port.
+    async fn ensure(&self) -> anyhow::Result<u16> {
+        self.ensure_view()?;
+        let mut port = self.port.lock().await;
+        if let Some(p) = *port { return Ok(p); }
+        #[cfg(not(windows))]
+        anyhow::bail!("agent browser control is only implemented for Windows so far");
+        #[cfg(windows)]
+        {
+            let file = self.profile.join("EBWebView").join("DevToolsActivePort");
+            for _ in 0..80 {
+                if let Some(p) = std::fs::read_to_string(&file).ok().and_then(|s| s.lines().next().and_then(|l| l.trim().parse::<u16>().ok())) {
+                    *port = Some(p);
+                    return Ok(p);
+                }
+                tokio::time::sleep(Duration::from_millis(125)).await;
+            }
+            anyhow::bail!("the browser view did not open its control port")
+        }
+    }
+
+    /// One DevTools command on the window's page.
+    async fn cdp(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+        let port = self.ensure().await?;
+        let targets: Vec<Value> = reqwest::get(format!("http://127.0.0.1:{port}/json")).await?.json().await?;
+        let ws_url = targets.iter().find(|t| t["type"] == "page").and_then(|t| t["webSocketDebuggerUrl"].as_str())
+            .ok_or_else(|| anyhow::anyhow!("no page in the browser window"))?.to_string();
+        let (mut ws, _) = tokio_tungstenite::connect_async(ws_url).await?;
+        ws.send(Message::text(json!({"id": 1, "method": method, "params": params}).to_string())).await?;
+        let reply = tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(m) = ws.next().await {
+                if let Message::Text(t) = m? {
+                    let v: Value = serde_json::from_str(&t)?;
+                    if v["id"] == 1 { return Ok::<Value, anyhow::Error>(v); }
+                }
+            }
+            anyhow::bail!("the browser closed the connection")
+        }).await.map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
+        let _ = ws.close(None).await;
+        if let Some(e) = reply["error"]["message"].as_str() { anyhow::bail!("{e}"); }
+        Ok(reply["result"].clone())
+    }
+}
+
+#[async_trait]
+impl Browser for TauriBrowser {
+    async fn navigate(&self, url: &str) -> anyhow::Result<()> {
+        let r = self.cdp("Page.navigate", json!({"url": url})).await?;
+        if let Some(e) = r["errorText"].as_str() { anyhow::bail!("could not open the page: {e}"); }
+        // Let the old document go away before trusting `readyState`.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        for _ in 0..60 {
+            if self.eval("document.readyState").await.ok().and_then(|v| v.as_str().map(|s| s == "complete")) == Some(true) { break; }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        Ok(())
+    }
+
+    async fn eval(&self, js: &str) -> anyhow::Result<Value> {
+        let r = self.cdp("Runtime.evaluate", json!({"expression": js, "returnByValue": true, "awaitPromise": true})).await?;
+        if let Some(e) = r["exceptionDetails"]["exception"]["description"].as_str() { anyhow::bail!("{e}"); }
+        Ok(r["result"]["value"].clone())
+    }
+
+    async fn screenshot(&self) -> anyhow::Result<Vec<u8>> {
+        use base64::Engine;
+        let r = self.cdp("Page.captureScreenshot", json!({"format": "png"})).await?;
+        Ok(base64::engine::general_purpose::STANDARD.decode(r["data"].as_str().unwrap_or(""))?)
+    }
+
+    async fn show(&self) -> anyhow::Result<()> {
+        self.ensure().await.map(|_| ())
+    }
+
+    async fn set_bounds(&self, b: Option<Bounds>) -> anyhow::Result<()> {
+        match b {
+            Some(b) => {
+                self.ensure_view()?;
+                if let Some(v) = self.app.get_webview("browser") {
+                    v.set_position(LogicalPosition::new(b.x, b.y))?;
+                    v.set_size(LogicalSize::new(b.width.max(1.0), b.height.max(1.0)))?;
+                    v.show()?;
+                }
+            }
+            None => { if let Some(v) = self.app.get_webview("browser") { v.hide()?; } }
+        }
+        Ok(())
+    }
+
+    async fn current(&self) -> Option<(String, String)> {
+        self.app.get_webview("browser")?;
+        let v = self.eval("location.href + '\\n' + document.title").await.ok()?;
+        let s = v.as_str()?;
+        let (u, t) = s.split_once('\n').unwrap_or((s, ""));
+        Some((u.to_string(), t.to_string()))
+    }
+
+    async fn insert_text(&self, text: &str) -> anyhow::Result<()> {
+        self.cdp("Input.insertText", json!({"text": text})).await.map(|_| ())
+    }
+
+    async fn press_enter(&self) -> anyhow::Result<()> {
+        for kind in ["keyDown", "keyUp"] {
+            let mut p = json!({"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13});
+            if kind == "keyDown" { p["text"] = json!("\r"); }
+            self.cdp("Input.dispatchKeyEvent", p).await?;
+        }
+        Ok(())
+    }
+}

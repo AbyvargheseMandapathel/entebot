@@ -84,6 +84,11 @@ impl AcpClient {
 
     /// Start the agent process, run the handshake, and open (or resume) a session in `cwd`.
     pub async fn start(command: &str, cwd: &Path, resume: Option<&str>) -> anyhow::Result<Self> {
+        Self::start_with(command, cwd, resume, vec![]).await
+    }
+
+    /// Like `start`, also handing the agent MCP servers (ACP `mcpServers` entries) to use.
+    pub async fn start_with(command: &str, cwd: &Path, resume: Option<&str>, mcp: Vec<Value>) -> anyhow::Result<Self> {
         std::fs::create_dir_all(cwd)?;
         let mut child = shell(command)
             .current_dir(cwd)
@@ -162,19 +167,19 @@ impl AcpClient {
         this.session_id = match resume.filter(|_| can_load) {
             Some(id) => {
                 // A stale session id must not brick the agent: fall back to a fresh session.
-                let p = json!({"sessionId": id, "cwd": cwd_s, "mcpServers": []});
+                let p = json!({"sessionId": id, "cwd": cwd_s, "mcpServers": mcp});
                 match this.request("session/load", p, Some(Duration::from_secs(60))).await {
                     Ok(_) => id.to_string(),
-                    Err(_) => this.new_session_into(&cwd_s).await?,
+                    Err(_) => this.new_session_into(&cwd_s, &mcp).await?,
                 }
             }
-            None => this.new_session_into(&cwd_s).await?,
+            None => this.new_session_into(&cwd_s, &mcp).await?,
         };
         Ok(this)
     }
 
-    async fn new_session_into(&mut self, cwd: &str) -> anyhow::Result<String> {
-        let (sid, models, current, cfg, modes, mode) = self.new_session(cwd).await?;
+    async fn new_session_into(&mut self, cwd: &str, mcp: &[Value]) -> anyhow::Result<String> {
+        let (sid, models, current, cfg, modes, mode) = self.new_session(cwd, mcp).await?;
         self.modes = modes;
         *self.mode.lock().unwrap() = mode.clone();
         self.initial_mode = mode;
@@ -184,9 +189,9 @@ impl AcpClient {
         Ok(sid)
     }
 
-    async fn new_session(&self, cwd: &str) -> anyhow::Result<(String, Vec<ModelInfo>, String, Option<String>, Vec<String>, String)> {
+    async fn new_session(&self, cwd: &str, mcp: &[Value]) -> anyhow::Result<(String, Vec<ModelInfo>, String, Option<String>, Vec<String>, String)> {
         let r = self
-            .request("session/new", json!({"cwd": cwd, "mcpServers": []}), Some(Duration::from_secs(60)))
+            .request("session/new", json!({"cwd": cwd, "mcpServers": mcp}), Some(Duration::from_secs(60)))
             .await?;
         let sid = r["sessionId"].as_str().ok_or_else(|| anyhow::anyhow!("agent returned no sessionId"))?.to_string();
         let mut models: Vec<ModelInfo> = r["models"]["availableModels"].as_array().into_iter().flatten().filter_map(|m| {

@@ -30,6 +30,7 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 - **One-click installs.** A missing CLI is installed into Ente's own folder (npm or uv), nothing system-wide.
 - **Models from the agent itself.** The model list is read from the backend and switchable per agent.
 - **Permissions you control.** *Full access* auto-approves tool calls; *Ask first* shows a card for each one.
+- **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now).
 - **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
 - **Local-first and private.** Loopback-only server, SQLite storage, no telemetry.
 - **Desktop or browser.** A Tauri 2 desktop app, or run the server and open it in a browser.
@@ -85,6 +86,8 @@ desktop (Tauri) embeds the server              |- store.rs     SQLite: agents, m
 |---|---|---|
 | `BIND` | server address | `127.0.0.1:8787` |
 | `ANTHROPIC_API_KEY` | enables the built-in provider (otherwise it echoes) | unset |
+
+Browser control is opt-in per agent. Page text is untrusted input to the agent, so keep *Ask first* on for agents you do not fully trust. The browser view has its own profile and a loopback-only debugging port.
 
 The server has **no authentication** and binds to loopback only. Do not expose it to a network.
 

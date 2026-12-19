@@ -15,6 +15,12 @@ pub struct Runtime {
     model_cache: Mutex<HashMap<String, Vec<crate::acp::ModelInfo>>>,
     /// Parent folder for agent workspaces created without an explicit path.
     pub workspaces: std::path::PathBuf,
+    /// The desktop app's browser window, when there is one.
+    browser: std::sync::RwLock<Option<Arc<dyn crate::browser::Browser>>>,
+    /// Base URL of this server (`http://127.0.0.1:port`), set once it is listening.
+    mcp_base: std::sync::RwLock<Option<String>>,
+    /// agent id -> secret path segment of its MCP endpoint, so one agent cannot use another's.
+    mcp_tokens: std::sync::Mutex<HashMap<String, String>>,
 }
 
 impl Runtime {
@@ -31,7 +37,28 @@ impl Runtime {
             drivers: Mutex::new(HashMap::new()),
             model_cache: Mutex::new(HashMap::new()),
             workspaces,
+            browser: Default::default(),
+            mcp_base: Default::default(),
+            mcp_tokens: Default::default(),
         })
+    }
+
+    pub fn set_browser(&self, b: Arc<dyn crate::browser::Browser>) { *self.browser.write().unwrap() = Some(b); }
+    pub fn browser(&self) -> Option<Arc<dyn crate::browser::Browser>> { self.browser.read().unwrap().clone() }
+    pub fn set_mcp_base(&self, url: String) { *self.mcp_base.write().unwrap() = Some(url); }
+
+    /// The agent that owns an MCP endpoint token.
+    pub fn agent_for_token(&self, token: &str) -> Option<String> {
+        self.mcp_tokens.lock().unwrap().iter().find(|(_, t)| t.as_str() == token).map(|(a, _)| a.clone())
+    }
+
+    /// MCP endpoint URL for an agent that may use the browser (None: not allowed or not available).
+    pub fn mcp_url_for(&self, agent: &crate::Agent) -> Option<String> {
+        if !agent.browser || self.browser().is_none() { return None; }
+        let base = self.mcp_base.read().unwrap().clone()?;
+        let mut t = self.mcp_tokens.lock().unwrap();
+        let token = t.entry(agent.id.clone()).or_insert_with(|| uuid::Uuid::new_v4().simple().to_string());
+        Some(format!("{base}/mcp/{token}"))
     }
 
     /// Persist the user message, then wake the agent's worker. Messages are
@@ -139,7 +166,16 @@ impl Runtime {
             let program = crate::cli::resolve_program(&agent.command).ok_or_else(|| {
                 anyhow::anyhow!("`claude` was not found on PATH or in the VS Code Claude Code extension. Open Settings and press Install, or set a custom command for this agent.")
             })?;
-            Arc::new(crate::cli::CliDriver::new(program, ws, agent.model.clone(), agent.session_id.clone()))
+            let mut d = crate::cli::CliDriver::new(program, ws, agent.model.clone(), agent.session_id.clone());
+            if let Some(url) = self.mcp_url_for(agent) {
+                // `claude` reads MCP servers from a file; it holds the endpoint secret, so keep it in our data folder.
+                let dir = self.workspaces.parent().map(|p| p.join("mcp")).unwrap_or_else(|| "mcp".into());
+                std::fs::create_dir_all(&dir)?;
+                let f = std::path::absolute(dir.join(format!("{}.json", agent.id)))?;
+                std::fs::write(&f, serde_json::json!({"mcpServers": {"ente-browser": {"type": "http", "url": url}}}).to_string())?;
+                d = d.with_mcp_config(f);
+            }
+            Arc::new(d)
         } else {
             let cmd = backends::command_for(&agent.backend, &agent.command)
                 .ok_or_else(|| anyhow::anyhow!("unknown backend `{}`", agent.backend))?;
@@ -148,7 +184,10 @@ impl Runtime {
                     anyhow::bail!("`{prog}` is not installed. Open Settings and press Install next to the backend (or set a custom command for this agent), then try again.");
                 }
             }
-            Arc::new(AcpClient::start(&cmd, &ws, resume).await?)
+            let mcp: Vec<serde_json::Value> = self.mcp_url_for(agent).into_iter()
+                .map(|url| serde_json::json!({"type": "http", "name": "ente-browser", "url": url, "headers": []}))
+                .collect();
+            Arc::new(AcpClient::start_with(&cmd, &ws, resume, mcp).await?)
         };
         if !agent.model.is_empty() {
             if let Err(e) = driver.set_model(&agent.model).await {

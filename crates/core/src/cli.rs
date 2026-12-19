@@ -53,14 +53,15 @@ pub async fn run_turn(
     cwd: &Path,
     session: Option<&str>,
     model: &str,
+    mcp: Option<&Path>,
     prompt: &str,
     cancel: Arc<Notify>,
     mut on_activity: impl FnMut(String),
 ) -> anyhow::Result<Turn> {
-    match once(program, cwd, session, model, prompt, &cancel, &mut on_activity).await {
+    match once(program, cwd, session, model, mcp, prompt, &cancel, &mut on_activity).await {
         // A stale session id must not brick the agent: retry once with a fresh session.
         Err(e) if session.is_some() && e.to_string().contains("No conversation found") => {
-            once(program, cwd, None, model, prompt, &cancel, &mut on_activity).await
+            once(program, cwd, None, model, mcp, prompt, &cancel, &mut on_activity).await
         }
         r => r,
     }
@@ -71,6 +72,7 @@ async fn once(
     cwd: &Path,
     session: Option<&str>,
     model: &str,
+    mcp: Option<&Path>,
     prompt: &str,
     cancel: &Notify,
     on_activity: &mut impl FnMut(String),
@@ -84,6 +86,9 @@ async fn once(
     // "default" is an ACP menu entry, not a value `--model` accepts.
     if safe_token(model) && model != "default" {
         cmd.push_str(&format!(" --model {model}"));
+    }
+    if let Some(f) = mcp {
+        cmd.push_str(&format!(" --mcp-config \"{}\" --allowedTools mcp__ente-browser", f.display()));
     }
     let mut child = crate::acp::shell(&cmd)
         .current_dir(cwd)
@@ -152,12 +157,16 @@ pub struct CliDriver {
     session: Mutex<String>,
     running: Arc<AtomicBool>,
     cancel: Arc<Notify>,
+    mcp_config: Option<PathBuf>,
 }
 
 impl CliDriver {
     pub fn new(program: String, cwd: PathBuf, model: String, session: String) -> Self {
-        Self { program, cwd, model: Mutex::new(model), session: Mutex::new(session), running: Arc::default(), cancel: Arc::default() }
+        Self { program, cwd, model: Mutex::new(model), session: Mutex::new(session), running: Arc::default(), cancel: Arc::default(), mcp_config: None }
     }
+
+    /// Give `claude` an MCP config file (and pre-approve its tools: `-p` cannot ask).
+    pub fn with_mcp_config(mut self, file: PathBuf) -> Self { self.mcp_config = Some(file); self }
 }
 
 struct RunGuard(Arc<AtomicBool>);
@@ -176,7 +185,7 @@ impl Driver for CliDriver {
         let session = self.session.lock().unwrap().clone();
         let model = self.model.lock().unwrap().clone();
         let resume = Some(session.as_str()).filter(|s| !s.is_empty());
-        let turn = run_turn(&self.program, &self.cwd, resume, &model, text, self.cancel.clone(), |title| {
+        let turn = run_turn(&self.program, &self.cwd, resume, &model, self.mcp_config.as_deref(), text, self.cancel.clone(), |title| {
             on_event(TurnEvent::Tool { title })
         }).await?;
         if !turn.session_id.is_empty() {

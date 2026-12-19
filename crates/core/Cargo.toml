@@ -8,6 +8,7 @@ description = "Ente: local-first AI agent workspace"
 [dependencies]
 anyhow = "1.0.105"
 async-trait = "0.1"
+base64 = "0.22"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }

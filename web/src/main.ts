@@ -2,7 +2,7 @@ import { type Avatar, COLORS, type ColorId, EXPRESSIONS, SHAPES, mascot, parseAv
 
 interface Agent {
   id: string; name: string; instructions: string; backend: string; workspace: string; model: string;
-  command: string; access: string; avatar: string; last_text?: string | null; last_ts?: number | null;
+  command: string; access: string; browser?: boolean; avatar: string; last_text?: string | null; last_ts?: number | null;
 }
 interface Message { id: string; agent_id: string; role: string; text: string; ts: number }
 interface Backend { id: string; label: string; command: string; installed: boolean; install_kind: string; install_ref: string }
@@ -13,7 +13,8 @@ type Ev =
   | { type: "turn"; agent_id: string; event: { kind: "tool"; title: string } | { kind: "note"; text: string } }
   | { type: "permission"; agent_id: string; request_id: string; title: string; options: PermOption[] }
   | { type: "permission_resolved"; agent_id: string; request_id: string }
-  | { type: "error"; agent_id: string; error: string };
+  | { type: "error"; agent_id: string; error: string }
+  | { type: "browser"; open: boolean };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = (id: string) => $<HTMLInputElement>(id);
@@ -25,6 +26,8 @@ let last: Message | null = null; // previous rendered message, for grouping
 let typing: HTMLElement | null = null;
 const working = new Set<string>(); // agents with a turn in flight
 let backends: Backend[] = [];
+let browserAvailable = false; // only the desktop app has a browser window
+fetch("/api/browser").then((r) => r.json()).then((j: { available: boolean }) => { browserAvailable = !!j.available; $("bbtn").hidden = !browserAvailable; }).catch(() => {});
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
@@ -326,6 +329,8 @@ async function openPanel(a: Agent | null) {
   field("pn").value = a?.name ?? "";
   $<HTMLSelectElement>("pb").value = a?.backend ?? "default";
   $<HTMLSelectElement>("pa").value = a?.access ?? "full";
+  $<HTMLInputElement>("pbr").checked = a?.browser ?? false;
+  $("brow").hidden = !browserAvailable;
   field("pm").value = a?.model ?? "";
   field("pc").value = a?.command ?? "";
   field("pw").value = a?.workspace ?? "";
@@ -347,6 +352,7 @@ $("psave").onclick = async () => {
   const body = JSON.stringify({
     name: field("pn").value.trim(), instructions: $<HTMLTextAreaElement>("pi").value, backend: field("pb").value,
     command: field("pc").value, model: field("pm").value, workspace: field("pw").value, access: field("pa").value,
+    ...(browserAvailable ? { browser: $<HTMLInputElement>("pbr").checked } : {}),
     avatar: JSON.stringify(draft),
   });
   try {
@@ -399,6 +405,7 @@ $("down").onclick = toBottom;
 // One SSE stream drives all UI updates, the server is the source of truth.
 new EventSource("/api/events").onmessage = (e) => {
   const ev = JSON.parse(e.data) as Ev;
+  if (ev.type === "browser") { if (ev.open && browserAvailable) setBrowser(true); return; }
   if (ev.type === "thinking") {
     if (ev.on) working.add(ev.agent_id); else working.delete(ev.agent_id);
     if (ev.agent_id === current?.id) paintHeader(current);
@@ -414,3 +421,42 @@ new EventSource("/api/events").onmessage = (e) => {
 };
 
 void renderAgents();
+
+// ---- Browser panel: the native view sits over #bview; we only tell the server where it is. ----
+let browserOpen = false;
+let placed = "";
+const post = (path: string, body: unknown) =>
+  fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+
+function placeBrowser(): void {
+  const r = $("bview").getBoundingClientRect();
+  const key = browserOpen && r.width > 40 ? [r.x, r.y, r.width, r.height].map(Math.round).join(",") : "hidden";
+  if (key === placed) return;
+  placed = key;
+  void post("/api/browser/layout", key === "hidden" ? { visible: false } : { visible: true, x: r.x, y: r.y, width: r.width, height: r.height });
+}
+// The panel animates and other panels shift it, so just compare its position a few times a second.
+setInterval(() => { if (browserAvailable) placeBrowser(); }, 200);
+
+async function refreshBrowserUrl(): Promise<void> {
+  if (!browserOpen || document.activeElement === $("burl")) return;
+  try {
+    const s = (await (await fetch("/api/browser/state")).json()) as { url: string | null };
+    if (s.url && s.url !== "about:blank") field("burl").value = s.url;
+  } catch { /* the address bar just keeps its text */ }
+}
+setInterval(() => void refreshBrowserUrl(), 1000);
+
+function setBrowser(open: boolean): void {
+  browserOpen = open;
+  $("bpanel").classList.toggle("open", open);
+  $("bbtn").classList.toggle("on", open);
+  placeBrowser();
+}
+$("bbtn").onclick = () => setBrowser(!browserOpen);
+$("bclose").onclick = () => setBrowser(false);
+const act = (action: string, url?: string) => post("/api/browser/go", { action, url });
+$("bback").onclick = () => void act("back");
+$("bfwd").onclick = () => void act("forward");
+$("breload").onclick = () => void act("reload");
+$("bbar").onsubmit = (e) => { e.preventDefault(); const v = field("burl").value.trim(); if (v) void act("go", v); };

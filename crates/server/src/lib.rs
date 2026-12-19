@@ -19,9 +19,9 @@ fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
 }
 
 #[derive(Deserialize)]
-struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String> }
+struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool> }
 #[derive(Deserialize)]
-struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String> }
+struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool> }
 #[derive(Deserialize)]
 struct Decision { option_id: Option<String> }
 
@@ -68,12 +68,13 @@ async fn create_agent(State(rt): State<App>, Json(b): Json<NewAgent>) -> Res<imp
     if let Some(m) = b.model.filter(|m| !m.trim().is_empty()) { a.model = m.trim().to_string(); changed = true; }
     if let Some(x) = b.access { valid_access(&x)?; a.access = x; changed = true; }
     if let Some(x) = b.avatar { valid_avatar(&x)?; a.avatar = x; changed = true; }
+    if let Some(x) = b.browser { a.browser = x; changed = true; }
     if changed { rt.store.update_agent(&a).map_err(err)?; }
     Ok(Json(a))
 }
 async fn edit_agent(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<EditAgent>) -> Res<impl IntoResponse> {
     let mut a = rt.store.agent(&id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "agent not found".to_string()))?;
-    let before = (a.backend.clone(), a.command.clone(), a.model.clone(), a.workspace.clone(), a.instructions.clone());
+    let before = (a.backend.clone(), a.command.clone(), a.model.clone(), a.workspace.clone(), a.instructions.clone(), a.browser);
     if let Some(v) = b.name.filter(|v| !v.trim().is_empty()) { a.name = v.trim().to_string(); }
     if let Some(v) = b.instructions { a.instructions = v; }
     if let Some(v) = b.backend {
@@ -85,6 +86,7 @@ async fn edit_agent(State(rt): State<App>, Path(id): Path<String>, Json(b): Json
     if let Some(v) = b.command { a.command = v.trim().to_string(); }
     if let Some(v) = b.model { a.model = v.trim().to_string(); }
     if let Some(v) = b.avatar { valid_avatar(&v)?; a.avatar = v; }
+    if let Some(v) = b.browser { a.browser = v; } // MCP servers are fixed at session start: reset below
     if let Some(v) = b.access { valid_access(&v)?; a.access = v; } // read per turn: no new session needed
     if let Some(v) = b.workspace.filter(|v| !v.trim().is_empty()) {
         let p = std::path::absolute(v.trim()).map_err(err)?;
@@ -92,7 +94,7 @@ async fn edit_agent(State(rt): State<App>, Path(id): Path<String>, Json(b): Json
         a.workspace = p.to_string_lossy().to_string();
     }
     // Any change that affects the provider session starts a fresh one.
-    if before != (a.backend.clone(), a.command.clone(), a.model.clone(), a.workspace.clone(), a.instructions.clone()) {
+    if before != (a.backend.clone(), a.command.clone(), a.model.clone(), a.workspace.clone(), a.instructions.clone(), a.browser) {
         a.session_id.clear();
         rt.reset(&a.id).await;
     }
@@ -101,6 +103,51 @@ async fn edit_agent(State(rt): State<App>, Path(id): Path<String>, Json(b): Json
 }
 fn uuid_suffix() -> String {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| format!("{:x}", d.as_millis())).unwrap_or_default()
+}
+/// Is there a browser window to give agents (desktop app only)?
+async fn browser_status(State(rt): State<App>) -> impl IntoResponse {
+    Json(serde_json::json!({"available": rt.browser().is_some()}))
+}
+/// The web UI reports where its browser panel is, so the native view can sit on top of it.
+#[derive(Deserialize)]
+struct Layout { visible: bool, x: Option<f64>, y: Option<f64>, width: Option<f64>, height: Option<f64> }
+async fn browser_layout(State(rt): State<App>, Json(l): Json<Layout>) -> Res<StatusCode> {
+    let b = rt.browser().ok_or((StatusCode::CONFLICT, "the browser is only available in the desktop app".to_string()))?;
+    let bounds = match (l.visible, l.x, l.y, l.width, l.height) {
+        (true, Some(x), Some(y), Some(width), Some(height)) => Some(ente_core::browser::Bounds { x, y, width, height }),
+        _ => None,
+    };
+    b.set_bounds(bounds).await.map_err(err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn browser_state(State(rt): State<App>) -> impl IntoResponse {
+    let cur = match rt.browser() { Some(b) => b.current().await, None => None };
+    Json(serde_json::json!({"url": cur.as_ref().map(|c| c.0.clone()), "title": cur.map(|c| c.1)}))
+}
+/// The user's own address bar and buttons: `go` (with `url`), `back`, `forward`, `reload`.
+#[derive(Deserialize)]
+struct Go { action: String, url: Option<String> }
+async fn browser_go(State(rt): State<App>, Json(g): Json<Go>) -> Res<StatusCode> {
+    let b = rt.browser().ok_or((StatusCode::CONFLICT, "the browser is only available in the desktop app".to_string()))?;
+    match g.action.as_str() {
+        "go" => {
+            let url = g.url.as_deref().and_then(ente_core::browser::http_url).ok_or((StatusCode::BAD_REQUEST, "enter an http or https address".to_string()))?;
+            b.navigate(&url).await.map_err(err)?;
+        }
+        "back" => { b.eval("history.back()").await.map_err(err)?; }
+        "forward" => { b.eval("history.forward()").await.map_err(err)?; }
+        "reload" => { b.eval("location.reload()").await.map_err(err)?; }
+        other => return Err((StatusCode::BAD_REQUEST, format!("unknown action `{other}`"))),
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+/// MCP endpoint (Streamable HTTP, JSON replies). The path token says which agent is calling.
+async fn mcp(State(rt): State<App>, Path(token): Path<String>, Json(req): Json<serde_json::Value>) -> axum::response::Response {
+    let Some(agent) = rt.agent_for_token(&token) else { return StatusCode::NOT_FOUND.into_response() };
+    match ente_core::browser::handle_mcp(&rt, &agent, req).await {
+        Some(r) => Json(r).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    }
 }
 async fn backends() -> impl IntoResponse { Json(ente_core::backends::catalog()) }
 #[derive(Deserialize)]
@@ -158,6 +205,11 @@ pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router {
         .route("/api/agents/{id}/permissions", get(pending_permissions))
         .route("/api/agents/{id}/log", get(event_log))
         .route("/api/permissions/{id}", axum::routing::post(decide))
+        .route("/api/browser", get(browser_status))
+        .route("/api/browser/layout", axum::routing::post(browser_layout))
+        .route("/api/browser/state", get(browser_state))
+        .route("/api/browser/go", axum::routing::post(browser_go))
+        .route("/mcp/{token}", axum::routing::post(mcp))
         .route("/api/backends", get(backends))
         .route("/api/backends/{id}/models", get(models))
         .route("/api/backends/{id}/install", axum::routing::post(install))

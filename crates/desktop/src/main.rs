@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use std::path::PathBuf;
+mod browser;
+use std::{path::PathBuf, sync::Arc};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
@@ -14,11 +15,14 @@ fn main() {
                 let _ = entebot_server::migrate_legacy_db(&parent.join("app.kootu.desktop").join("kootu.db"), &data.join("entebot.db"));
             }
             let rt = entebot_server::open_runtime(&data.join("entebot.db"))?;
-            let router = entebot_server::router(rt, Some(web));
+            let router = entebot_server::router(rt.clone(), Some(web));
             // Bind before opening the window so the page never loads against a dead port.
             let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
             listener.set_nonblocking(true)?;
             let port = listener.local_addr()?.port();
+            // Agents reach the browser through this server's MCP endpoint.
+            rt.set_mcp_base(format!("http://127.0.0.1:{port}"));
+            rt.set_browser(Arc::new(browser::TauriBrowser::new(app.handle().clone(), data.join("browser-profile"))));
             std::thread::spawn(move || {
                 tokio::runtime::Runtime::new().unwrap().block_on(async move {
                     let l = tokio::net::TcpListener::from_std(listener).unwrap();
