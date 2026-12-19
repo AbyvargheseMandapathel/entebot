@@ -1,0 +1,15 @@
+[package]
+name = "entebot-desktop"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Ente: local-first AI agent workspace"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+entebot-server = { path = "../server" }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+anyhow = "1"

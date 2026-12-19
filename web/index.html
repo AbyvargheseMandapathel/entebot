@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ente</title>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<style>
+ /* Tokens: Midnight (dark, default look) and Daylight (light). Components use tokens only. */
+ :root{color-scheme:light dark;
+  --app:#fff;--panel:#f5f5f7;--card:#fff;--raised:#ececf0;--bubble:#f0f0f4;--inset:#eeeef2;
+  --ink:#16171b;--ink2:#5d606b;--ink3:#8d909b;--hair:#e3e3e9;--accent:#3b5bdb;--own:#dfe6ff;
+  --danger:#d92d2d;--ok:#1f9d55;--radius:20px;
+  --font:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;--mono:ui-monospace,"Cascadia Code",Consolas,monospace}
+ @media(prefers-color-scheme:dark){:root{
+  --app:#0a0a0b;--panel:#111113;--card:#161618;--raised:#1f1f22;--bubble:#1c1c1f;--inset:#0e0e10;
+  --ink:#f0f0f3;--ink2:#a2a4ae;--ink3:#6c6e79;--hair:#232326;--accent:#8aa5ff;--own:#26304f;
+  --danger:#ff6b6b;--ok:#4cc38a}}
+ *{box-sizing:border-box}
+ html,body{height:100%}
+ body{margin:0;font:15px/22px var(--font);letter-spacing:.012em;background:var(--app);color:var(--ink);display:flex;overflow:hidden}
+ button{font:inherit;color:inherit;cursor:pointer}
+ :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+ @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+ .mascot{display:block;flex:none;overflow:visible}
+ .mascot .eyes{transform-box:fill-box;transform-origin:center;animation:blink 5s infinite}
+ @keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.12)}}
+ .mascot.work{animation:bob 1s ease-in-out infinite}
+ @keyframes bob{50%{transform:translateY(-8%) rotate(-3deg)}}
+
+ /* sidebar */
+ #side{width:300px;flex:none;background:var(--panel);border-right:1px solid var(--hair);display:flex;flex-direction:column;padding:14px 12px 10px}
+ #sidetop{display:flex;align-items:center;padding:2px 6px 12px 8px}
+ .logo{margin-right:8px}
+ .brand{font-weight:700;font-size:19px;letter-spacing:-.02em;flex:1}
+ .icon{width:34px;height:34px;border:0;border-radius:10px;background:none;color:var(--ink2);display:grid;place-items:center;font-size:20px}
+ .icon:hover{background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink)}
+ .search{display:flex;align-items:center;gap:8px;background:var(--raised);border-radius:12px;padding:0 12px;height:38px;margin-bottom:10px;color:var(--ink3)}
+ .search input{flex:1;border:0;outline:0;background:none;color:var(--ink);font:inherit;letter-spacing:inherit;min-width:0}
+ #agents{flex:1;overflow:auto;display:flex;flex-direction:column;gap:2px}
+ .row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:9px 10px;border:0;border-radius:16px;background:none}
+ .row:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+ .row.on{background:var(--raised)}
+ .row .t{min-width:0;flex:1}
+ .row .top{display:flex;align-items:baseline;gap:8px}
+ .row .n{font-size:15px;font-weight:600;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+ .row .tm{font-size:12px;color:var(--ink3);flex:none}
+ .row .s{font-size:13px;line-height:18px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .none{padding:16px 10px;color:var(--ink3);font-size:13px}
+ #newrow{margin-top:6px;color:var(--ink2);border-top:1px solid var(--hair);border-radius:0 0 16px 16px;padding-top:12px}
+ .plus{width:44px;height:44px;border-radius:50%;background:var(--raised);display:grid;place-items:center;font-size:22px;color:var(--ink2);flex:none}
+
+ /* chat */
+ main{flex:1;min-width:0;display:flex;flex-direction:column}
+ header{height:64px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--hair)}
+ #hid{display:flex;align-items:center;gap:12px;border:0;background:none;padding:4px 8px 4px 0;border-radius:12px;min-width:0}
+ #hname{font-weight:600;font-size:16px;line-height:20px}
+ .sp{flex:1}
+ .pill{display:flex;align-items:center;gap:8px;height:36px;padding:0 14px;border:1px solid var(--hair);border-radius:999px;background:var(--card);font-size:14px;max-width:46%}
+ .pill:hover{background:var(--raised)}
+ .pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .pill i{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+ .pill i.off{background:var(--danger)}
+ #wrap{flex:1;position:relative;min-height:0}
+ #log{height:100%;overflow:auto;padding:22px max(20px,calc((100% - 760px)/2)) 12px;display:flex;flex-direction:column;gap:3px}
+ .day{align-self:center;color:var(--ink3);font-size:12px;margin:14px 0 8px}
+ .m{overflow-wrap:anywhere;position:relative}
+ .m.user{align-self:flex-end;max-width:76%;background:var(--own);padding:9px 16px;border-radius:var(--radius) var(--radius) 6px var(--radius);white-space:pre-wrap;margin-top:8px}
+ .m.assistant{align-self:flex-start;max-width:82%;display:flex;gap:10px;align-items:flex-end;margin-top:2px}
+ .m.assistant.first{margin-top:10px}
+ .m.assistant .gap{width:30px;flex:none}
+ .bub{background:var(--bubble);padding:9px 16px;border-radius:var(--radius) var(--radius) var(--radius) 6px;white-space:pre-wrap;min-width:0}
+ .m.system{align-self:center;font-size:13px;color:var(--danger);border:1px solid var(--hair);border-radius:12px;padding:6px 12px;margin:8px 0;max-width:90%;white-space:pre-wrap}
+ .m time{display:none;position:absolute;top:-15px;font-size:11px;color:var(--ink3);white-space:nowrap}
+ .m.user time{right:6px}.m.assistant time{left:40px}
+ .m:hover time{display:block}
+ pre{margin:8px 0;padding:10px 12px;background:var(--inset);border:1px solid var(--hair);border-radius:12px;overflow:auto;font:13px/19px var(--mono);white-space:pre;letter-spacing:0}
+ .typing{align-self:flex-start;display:flex;gap:10px;align-items:flex-end;margin-top:10px}
+ .typing .dots{background:var(--bubble);border-radius:var(--radius) var(--radius) var(--radius) 6px;padding:14px 16px;display:flex;gap:4px}
+ .typing i{width:6px;height:6px;border-radius:50%;background:var(--ink3);animation:b 1.2s infinite}
+ .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+ @keyframes b{0%,60%,100%{opacity:.3;transform:none}30%{opacity:1;transform:translateY(-3px)}}
+ .empty{margin:auto;text-align:center;color:var(--ink2);display:flex;flex-direction:column;align-items:center;gap:6px;padding:20px}
+ .empty .mascot{animation:float 3.2s ease-in-out infinite;margin-bottom:10px}
+ @keyframes float{50%{transform:translateY(-8px)}}
+ .empty b{color:var(--ink);font-size:22px;letter-spacing:-.015em}
+ .chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:16px;max-width:520px}
+ .chip{border:1px solid var(--hair);background:var(--card);border-radius:999px;padding:8px 16px;font-size:14px}
+ .chip:hover{background:var(--raised)}
+ #down{position:absolute;right:20px;bottom:10px;width:36px;height:36px;border-radius:50%;border:1px solid var(--hair);background:var(--card);display:none}
+ #status{height:20px;padding:0 max(24px,calc((100% - 760px)/2 + 4px));font-size:13px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #status.err{color:var(--danger)}
+ #composer{margin:0 max(16px,calc((100% - 760px)/2)) 18px;display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 20px;border:1px solid var(--hair);border-radius:28px;background:var(--bubble)}
+ #composer:focus-within{border-color:var(--ink3)}
+ textarea{flex:1;resize:none;border:0;outline:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;max-height:180px;padding:8px 0}
+ #send{width:38px;height:38px;border:0;border-radius:50%;background:var(--ink);color:var(--app);font-size:17px;flex:none}
+ #send.stop{background:var(--danger);color:#fff}
+ #send:disabled{opacity:.25;cursor:default}
+ .perm{align-self:stretch;border:1px solid var(--hair);background:var(--card);border-radius:var(--radius);padding:14px 16px;margin:10px 0;display:flex;flex-direction:column;gap:10px}
+ .perm .q{font-size:13px;color:var(--ink2)}.perm .tt{font-weight:600;overflow-wrap:anywhere}
+ .perm .acts{display:flex;gap:8px;flex-wrap:wrap}
+
+ /* bot panel */
+ #panel{width:0;flex:none;overflow:hidden;background:var(--panel);transition:width .18s ease}
+ #panel.open{width:400px;border-left:1px solid var(--hair)}
+ #pin{width:400px;height:100%;display:flex;flex-direction:column}
+ #phead{height:64px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px 0 20px}
+ #phead b{flex:1;font-size:17px;letter-spacing:-.01em}
+ #pbody{flex:1;overflow:auto;padding:0 20px 20px}
+ #pbody h3{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);margin:24px 0 8px}
+ label{display:block;font-size:13px;color:var(--ink2);margin:12px 0 4px}
+ input,select,#pbody textarea{width:100%;padding:9px 12px;border:1px solid var(--hair);border-radius:12px;background:var(--inset);color:inherit;font:inherit;letter-spacing:inherit}
+ #pbody textarea{max-height:none}
+ option{background:var(--card);color:var(--ink)}
+ .hint{font-size:12px;color:var(--ink3);margin-top:4px;line-height:16px}
+ #inst{font-size:13px;color:var(--ink2);margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+ #inst .err{color:var(--danger);white-space:pre-wrap;flex-basis:100%;font-size:12px}
+ .btn{padding:7px 16px;border-radius:999px;border:1px solid var(--hair);background:none}
+ .btn:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+ .btn.primary{background:var(--ink);color:var(--app);border-color:var(--ink)}
+ .btn.deny{color:var(--danger)}
+ #pfoot{flex:none;padding:12px 20px;border-top:1px solid var(--hair);display:flex;justify-content:flex-end;gap:8px}
+ /* avatar editor */
+ #avbox{background:var(--card);border:1px solid var(--hair);border-radius:20px;padding:18px 14px 14px;display:flex;flex-direction:column;align-items:center;gap:14px}
+ #avprev{height:116px;display:grid;place-items:center}
+ .opts{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+ .opt{width:44px;height:44px;border-radius:12px;border:2px solid transparent;background:var(--inset);display:grid;place-items:center;padding:0}
+ .opt:hover{background:var(--raised)}.opt.on{border-color:var(--accent)}
+ .dot{width:26px;height:26px;border-radius:50%;border:2px solid transparent;padding:0;background-clip:padding-box;outline:0}
+ .dot.on{box-shadow:0 0 0 2px var(--app),0 0 0 4px var(--accent)}
+ .lbl{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);align-self:flex-start}
+ @media(max-width:1000px){#panel{position:fixed;right:0;top:0;bottom:0;z-index:5}#side{width:240px}}
+</style></head>
+<body>
+<aside id="side">
+ <div id="sidetop"><img class="logo" src="/logo.svg" alt="" width="30" height="30"><span class="brand">Ente</span><button class="icon" id="new" title="New agent" aria-label="New agent">+</button></div>
+ <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" placeholder="Search" aria-label="Search agents"></label>
+ <div id="agents"></div>
+</aside>
+<main>
+ <header>
+  <button id="hid" title="Agent settings"><span id="hav"></span><span id="hname"></span></button>
+  <span class="sp"></span>
+  <button class="pill" id="pill" title="Agent settings"><i id="pdot"></i><span id="ptxt"></span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></button>
+ </header>
+ <div id="wrap"><div id="log"></div><button id="down" title="Scroll to latest" aria-label="Scroll to latest">↓</button></div>
+ <div id="status" role="status"></div>
+ <form id="composer"><textarea id="t" rows="1" placeholder="Message the agent" autocomplete="off" aria-label="Message"></textarea><button id="send" title="Send" aria-label="Send" disabled>↑</button></form>
+</main>
+<aside id="panel" aria-label="Agent settings"><div id="pin">
+ <div id="phead"><b id="ptitle">New agent</b><button class="icon" id="pclose" title="Close" aria-label="Close">✕</button></div>
+ <div id="pbody">
+  <div id="avbox">
+   <div id="avprev"></div>
+   <div class="lbl">Shape</div><div class="opts" id="avshape"></div>
+   <div class="lbl">Expression</div><div class="opts" id="avexpr"></div>
+   <div class="lbl">Color</div><div class="opts" id="avcolor"></div>
+   <button class="btn" id="avshuffle" type="button">Shuffle</button>
+  </div>
+  <h3>Identity</h3>
+  <label for="pn">Name</label><input id="pn">
+  <label for="pi">Instructions</label><textarea id="pi" rows="4" placeholder="How should this agent behave?"></textarea>
+  <h3>Engine</h3>
+  <label for="pb">Backend</label><select id="pb"></select><div id="inst"></div>
+  <label for="pm">Model</label><input id="pm" list="models" placeholder="backend default"><datalist id="models"></datalist>
+  <label for="pa">Permissions</label><select id="pa"><option value="full">Full access</option><option value="ask">Ask first</option></select>
+  <div class="hint">Ask first shows an approval card for each risky action. Works with ACP backends; Claude CLI cannot ask.</div>
+  <h3>Workspace</h3>
+  <label for="pw">Folder</label><input id="pw" placeholder="default: a private folder for this agent">
+  <div class="hint">The agent works inside this folder.</div>
+  <label for="pc">Command override</label><input id="pc" placeholder="uses the backend preset">
+  <div class="hint">Any program that speaks ACP. Leave empty for the preset.</div>
+ </div>
+ <div id="pfoot"><button class="btn" id="pcancel" type="button">Cancel</button><button class="btn primary" id="psave" type="button">Create</button></div>
+</div></aside>
+<script type="module" src="/src/main.ts"></script></body></html>

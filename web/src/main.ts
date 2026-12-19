@@ -1,0 +1,416 @@
+import { type Avatar, COLORS, type ColorId, EXPRESSIONS, SHAPES, mascot, parseAvatar, randomAvatar } from "./mascot";
+
+interface Agent {
+  id: string; name: string; instructions: string; backend: string; workspace: string; model: string;
+  command: string; access: string; avatar: string; last_text?: string | null; last_ts?: number | null;
+}
+interface Message { id: string; agent_id: string; role: string; text: string; ts: number }
+interface Backend { id: string; label: string; command: string; installed: boolean; install_kind: string; install_ref: string }
+interface PermOption { id: string; name: string; kind: string }
+type Ev =
+  | { type: "message" } & Message
+  | { type: "thinking"; agent_id: string; on: boolean }
+  | { type: "turn"; agent_id: string; event: { kind: "tool"; title: string } | { kind: "note"; text: string } }
+  | { type: "permission"; agent_id: string; request_id: string; title: string; options: PermOption[] }
+  | { type: "permission_resolved"; agent_id: string; request_id: string }
+  | { type: "error"; agent_id: string; error: string };
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const field = (id: string) => $<HTMLInputElement>(id);
+const text = (tag: string, cls: string, t: string) => Object.assign(document.createElement(tag), { className: cls, textContent: t });
+
+let current: Agent | null = null;
+let agents: Agent[] = [];
+let last: Message | null = null; // previous rendered message, for grouping
+let typing: HTMLElement | null = null;
+const working = new Set<string>(); // agents with a turn in flight
+let backends: Backend[] = [];
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
+  if (!r.ok) {
+    const t = await r.text();
+    try { throw new Error((JSON.parse(t) as { error?: string }).error ?? t); } catch (e) { if (e instanceof SyntaxError) throw new Error(t); throw e; }
+  }
+  return r.status === 202 ? (undefined as T) : r.json();
+}
+
+const avatarOf = (a: Agent) => parseAvatar(a.avatar, a.name);
+const face = (a: Agent, size: number, isWorking = false) => mascot(avatarOf(a), size, { working: isWorking });
+const backendLabel = (id: string) => (id === "default" ? "Built-in" : backends.find((b) => b.id === id)?.label ?? id);
+const modelLine = (a: Agent) => `${backendLabel(a.backend)}${a.model ? ` · ${a.model}` : ""}`;
+
+// ts may be seconds or milliseconds.
+const toDate = (ts: number) => new Date(ts < 1e12 ? ts * 1000 : ts);
+const nearBottom = () => { const l = $("log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 80; };
+const toBottom = () => { $("log").scrollTop = $("log").scrollHeight; };
+const setStatus = (t: string, err = false) => { $("status").textContent = t; $("status").className = err ? "err" : ""; };
+function shortTime(ts: number): string {
+  const d = toDate(ts), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+/** Render reply text: fenced code becomes <pre>, everything else stays plain text. Never innerHTML. */
+function renderText(el: HTMLElement, t: string) {
+  const parts = t.split("```");
+  if (parts.length < 3) { el.append(t); return; }
+  parts.forEach((p, i) => {
+    if (i % 2 === 0) { if (p) el.append(p.replace(/^\n+|\n+$/g, "")); return; }
+    const pre = document.createElement("pre");
+    const code = document.createElement("code");
+    code.textContent = p.replace(/^[^\n]*\n/, "").replace(/\n$/, ""); // drop the language tag line
+    pre.append(code);
+    el.append(pre);
+  });
+}
+
+// ---- messages ------------------------------------------------------------------------
+function addBubble(m: Message) {
+  const log = $("log");
+  log.querySelector(".empty")?.remove();
+  const stick = nearBottom() || m.role === "user";
+  const d = toDate(m.ts);
+  if (!last || toDate(last.ts).toDateString() !== d.toDateString()) {
+    log.append(text("div", "day", d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })));
+  }
+  const first = last?.role !== m.role;
+  const el = document.createElement("div");
+  el.className = `m ${m.role}${first ? " first" : ""}`;
+  const time = text("time", "", d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
+  if (m.role === "assistant" && current) {
+    // The mascot sits beside the last bubble of a run, like a chat contact.
+    el.append(text("span", "gap", ""));
+    const bub = document.createElement("div");
+    bub.className = "bub";
+    renderText(bub, m.text);
+    el.append(bub, time);
+    const prev = typing ? typing.previousElementSibling : log.lastElementChild;
+    if (prev?.classList.contains("assistant")) prev.querySelector(".mascot")?.replaceWith(text("span", "gap", ""));
+    el.querySelector(".gap")?.replaceWith(face(current, 30));
+  } else {
+    renderText(el, m.text);
+    el.append(time);
+  }
+  typing ? typing.before(el) : log.append(el);
+  last = m;
+  if (stick) toBottom();
+}
+
+const input = $<HTMLTextAreaElement>("t");
+function setTyping(on: boolean) {
+  const send = $<HTMLButtonElement>("send");
+  send.classList.toggle("stop", on);
+  send.title = on ? "Stop" : "Send";
+  send.textContent = on ? "■" : "↑";
+  send.disabled = on ? false : !input.value.trim();
+  if (on && !typing && current) {
+    typing = document.createElement("div");
+    typing.className = "typing";
+    const dots = document.createElement("div");
+    dots.className = "dots";
+    dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
+    typing.append(face(current, 30, true), dots);
+    $("log").append(typing);
+    toBottom();
+  } else if (!on && typing) {
+    typing.remove();
+    typing = null;
+  }
+}
+
+const kindLabel = (k: string) => ({ allow_once: "Allow once", allow_always: "Always allow", reject_once: "Reject", reject_always: "Always reject" } as Record<string, string>)[k] ?? k;
+
+// Approval card for one parked permission request (Ask first). Text only, never innerHTML.
+function showPermission(p: { request_id: string; title: string; options: PermOption[] }) {
+  if (document.getElementById(`perm-${p.request_id}`)) return;
+  const card = document.createElement("div");
+  card.className = "perm";
+  card.id = `perm-${p.request_id}`;
+  const acts = document.createElement("div");
+  acts.className = "acts";
+  for (const o of p.options) {
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: o.name || kindLabel(o.kind) });
+    b.className = `btn${o.kind.startsWith("allow") ? " primary" : " deny"}`;
+    b.onclick = async () => {
+      acts.querySelectorAll("button").forEach((x) => ((x as HTMLButtonElement).disabled = true));
+      try { await api(`/api/permissions/${p.request_id}`, { method: "POST", body: JSON.stringify({ option_id: o.id }) }); }
+      catch { card.remove(); } // already answered elsewhere
+    };
+    acts.append(b);
+  }
+  card.append(text("div", "q", "The agent wants to:"), text("div", "tt", p.title), acts);
+  typing ? typing.before(card) : $("log").append(card);
+  toBottom();
+}
+
+const SUGGESTIONS = ["Introduce yourself", "What can you help me with?", "Look around your workspace and tell me what you see"];
+async function sendText(t: string) {
+  if (!current || !t.trim()) return;
+  try { await api(`/api/agents/${current.id}/messages`, { method: "POST", body: JSON.stringify({ text: t }) }); }
+  catch (err) { setStatus(`send failed: ${(err as Error).message}`, true); }
+}
+
+function showEmpty(a: Agent) {
+  const e = document.createElement("div");
+  e.className = "empty";
+  const chips = document.createElement("div");
+  chips.className = "chips";
+  for (const s of SUGGESTIONS) {
+    const c = text("button", "chip", s);
+    (c as HTMLButtonElement).type = "button";
+    c.onclick = () => void sendText(s);
+    chips.append(c);
+  }
+  e.append(face(a, 112), text("b", "", a.name), text("span", "", `${modelLine(a)}. Say hi to start.`), chips);
+  $("log").append(e);
+}
+
+function paintHeader(a: Agent) {
+  $("hav").replaceChildren(face(a, 38, working.has(a.id)));
+  $("hname").textContent = a.name;
+  $("ptxt").textContent = modelLine(a);
+  const b = backends.find((x) => x.id === a.backend);
+  $("pdot").className = a.backend !== "default" && b && !b.installed ? "off" : "";
+  input.placeholder = `Message ${a.name}`;
+}
+
+async function select(a: Agent) {
+  current = a;
+  last = null;
+  typing = null;
+  $("log").replaceChildren();
+  setStatus("");
+  paintHeader(a);
+  const msgs = await api<Message[]>(`/api/agents/${a.id}/messages`);
+  if (!msgs.length) showEmpty(a);
+  msgs.forEach(addBubble);
+  toBottom();
+  if (working.has(a.id)) setTyping(true);
+  (await api<{ request_id: string; title: string; options: PermOption[] }[]>(`/api/agents/${a.id}/permissions`)).forEach(showPermission);
+  await renderAgents();
+  if ($("panel").classList.contains("open") && editing) void openPanel(a);
+  input.focus();
+}
+
+// ---- sidebar -------------------------------------------------------------------------
+function paintAgents() {
+  const q = field("q").value.trim().toLowerCase();
+  const shown = agents.filter((a) => a.name.toLowerCase().includes(q));
+  const rows = shown.map((a) => {
+    const b = document.createElement("button");
+    b.className = `row${a.id === current?.id ? " on" : ""}`;
+    const t = document.createElement("span");
+    t.className = "t";
+    const top = document.createElement("div");
+    top.className = "top";
+    top.append(text("span", "n", a.name));
+    if (a.last_ts) top.append(text("span", "tm", shortTime(a.last_ts)));
+    const preview = working.has(a.id) ? "working…" : (a.last_text ?? "").replace(/\s+/g, " ") || modelLine(a);
+    t.append(top, text("div", "s", preview));
+    b.append(face(a, 44, working.has(a.id)), t);
+    b.onclick = () => select(a);
+    return b;
+  });
+  const plus = document.createElement("button");
+  plus.className = "row";
+  plus.id = "newrow";
+  plus.append(text("span", "plus", "+"), text("span", "n", "New agent"));
+  plus.onclick = () => openPanel(null);
+  $("agents").replaceChildren(...(rows.length ? rows : [text("div", "none", q ? "No agent matches." : "No agents yet.")]), plus);
+}
+
+async function renderAgents() {
+  agents = await api<Agent[]>("/api/agents");
+  if (!backends.length) backends = await api<Backend[]>("/api/backends");
+  if (current) current = agents.find((a) => a.id === current?.id) ?? current;
+  paintAgents();
+  if (!current && agents[0]) await select(agents[0]);
+}
+field("q").oninput = paintAgents;
+
+// ---- bot panel (create + settings in one place) -------------------------------------
+let editing: Agent | null = null;
+let draft: Avatar = randomAvatar();
+let modelsReq = 0;
+
+function paintAvatarEditor() {
+  $("avprev").replaceChildren(mascot(draft, 112));
+  const optButton = (on: boolean, child: SVGElement | HTMLElement, label: string, click: () => void) => {
+    const b = Object.assign(document.createElement("button"), { type: "button", title: label });
+    b.className = `opt${on ? " on" : ""}`;
+    b.setAttribute("aria-label", label);
+    b.append(child);
+    b.onclick = click;
+    return b;
+  };
+  $("avshape").replaceChildren(...SHAPES.map((s) => optButton(s === draft.shape, mascot({ ...draft, shape: s }, 32), s, () => { draft = { ...draft, shape: s }; paintAvatarEditor(); })));
+  $("avexpr").replaceChildren(...EXPRESSIONS.map((x) => optButton(x === draft.expression, mascot({ ...draft, expression: x }, 32), x, () => { draft = { ...draft, expression: x }; paintAvatarEditor(); })));
+  $("avcolor").replaceChildren(...(Object.keys(COLORS) as ColorId[]).map((c) => {
+    const b = Object.assign(document.createElement("button"), { type: "button", title: c });
+    b.className = `dot${c === draft.color ? " on" : ""}`;
+    b.style.background = `linear-gradient(135deg, ${COLORS[c][0]}, ${COLORS[c][1]})`;
+    b.setAttribute("aria-label", c);
+    b.onclick = () => { draft = { ...draft, color: c }; paintAvatarEditor(); };
+    return b;
+  }));
+}
+$("avshuffle").onclick = () => { draft = randomAvatar(); paintAvatarEditor(); };
+
+async function loadModels(id: string, refresh = false) {
+  const mine = ++modelsReq;
+  const m = field("pm");
+  $("models").replaceChildren();
+  m.placeholder = "loading models from the backend…";
+  try {
+    const q = new URLSearchParams({ command: field("pc").value });
+    if (refresh) q.set("refresh", "true");
+    const r = await api<{ models: { id: string; name: string }[]; error?: string }>(`/api/backends/${id}/models?${q}`);
+    if (mine !== modelsReq) return; // user switched backend meanwhile
+    $("models").replaceChildren(...r.models.map((x) => new Option(x.name !== x.id ? x.name : "", x.id)));
+    m.placeholder = r.models.length ? `${r.models.length} models available, or type one` : r.error ? `could not load models: ${r.error}` : "backend default";
+  } catch {
+    if (mine === modelsReq) m.placeholder = "backend default";
+  }
+}
+
+// An Install button for a CLI that is not found (managed install).
+function renderInstall() {
+  const box = $("inst");
+  box.replaceChildren();
+  const b = backends.find((x) => x.id === $<HTMLSelectElement>("pb").value);
+  if (!b || b.installed) return;
+  const note = document.createElement("span");
+  if (b.install_kind === "npm" || b.install_kind === "uv") {
+    note.textContent = `${b.label} is not installed.`;
+    const btn = Object.assign(document.createElement("button"), { type: "button", className: "btn primary", textContent: "Install" });
+    btn.onclick = async () => {
+      btn.disabled = true;
+      note.textContent = `Installing ${b.install_ref} into Ente's own folder. This can take a few minutes.`;
+      try {
+        await api(`/api/backends/${b.id}/install`, { method: "POST" });
+        backends = await api<Backend[]>("/api/backends");
+        box.replaceChildren(text("span", "", `${b.label} installed.`));
+        void loadModels(b.id, true);
+      } catch (e) {
+        btn.disabled = false;
+        note.textContent = `${b.label} is not installed.`;
+        box.append(text("div", "err", (e as Error).message.slice(0, 600)));
+      }
+    };
+    box.append(note, btn);
+  } else if (b.install_kind === "manual") {
+    note.textContent = `${b.label} has no unattended installer. Install it from ${b.install_ref}, then reopen this panel.`;
+    box.append(note);
+  }
+}
+
+function onBackendChange() {
+  const id = $<HTMLSelectElement>("pb").value;
+  field("pc").placeholder = backends.find((b) => b.id === id)?.command ?? "not used by the built-in backend";
+  renderInstall();
+  void loadModels(id);
+}
+
+async function openPanel(a: Agent | null) {
+  editing = a;
+  backends = await api<Backend[]>("/api/backends");
+  $("pb").replaceChildren(
+    new Option("Built-in (Anthropic API or echo)", "default"),
+    ...backends.map((b) => new Option(b.installed ? b.label : `${b.label} (not installed)`, b.id)),
+  );
+  draft = a ? avatarOf(a) : randomAvatar();
+  paintAvatarEditor();
+  $("ptitle").textContent = a ? a.name : "New agent";
+  $("psave").textContent = a ? "Save" : "Create";
+  field("pn").value = a?.name ?? "";
+  $<HTMLSelectElement>("pb").value = a?.backend ?? "default";
+  $<HTMLSelectElement>("pa").value = a?.access ?? "full";
+  field("pm").value = a?.model ?? "";
+  field("pc").value = a?.command ?? "";
+  field("pw").value = a?.workspace ?? "";
+  $<HTMLTextAreaElement>("pi").value = a?.instructions ?? "";
+  $("panel").classList.add("open");
+  onBackendChange();
+  field("pn").focus();
+}
+const closePanel = () => $("panel").classList.remove("open");
+
+$("hid").onclick = () => current && openPanel(current);
+$("pill").onclick = () => current && openPanel(current);
+$("new").onclick = () => openPanel(null);
+$("pclose").onclick = closePanel;
+$("pcancel").onclick = closePanel;
+$("pb").onchange = onBackendChange;
+$("psave").onclick = async () => {
+  if (!field("pn").value.trim()) { field("pn").focus(); return; }
+  const body = JSON.stringify({
+    name: field("pn").value.trim(), instructions: $<HTMLTextAreaElement>("pi").value, backend: field("pb").value,
+    command: field("pc").value, model: field("pm").value, workspace: field("pw").value, access: field("pa").value,
+    avatar: JSON.stringify(draft),
+  });
+  try {
+    const saved = editing
+      ? await api<Agent>(`/api/agents/${editing.id}`, { method: "PATCH", body })
+      : await api<Agent>("/api/agents", { method: "POST", body });
+    closePanel();
+    editing = null;
+    await select(saved);
+  } catch (err) {
+    setStatus(`could not save agent: ${(err as Error).message}`, true);
+  }
+};
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel(); });
+
+// ---- composer ------------------------------------------------------------------------
+const sync = () => {
+  input.style.height = "auto";
+  input.style.height = `${input.scrollHeight}px`;
+  if (!typing) $<HTMLButtonElement>("send").disabled = !input.value.trim();
+};
+input.oninput = sync;
+input.onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $<HTMLFormElement>("composer").requestSubmit(); }
+};
+
+$("composer").onsubmit = async (e) => {
+  e.preventDefault();
+  if (typing && current) {
+    // While the agent works the button is "Stop".
+    api(`/api/agents/${current.id}/cancel`, { method: "POST" }).catch(() => setStatus("nothing to stop (this backend cannot cancel)"));
+    return;
+  }
+  const t = input.value.trim();
+  if (!current || !t) return;
+  input.value = "";
+  sync();
+  try {
+    await api(`/api/agents/${current.id}/messages`, { method: "POST", body: JSON.stringify({ text: t }) });
+  } catch (err) {
+    input.value = t; // restore so nothing is lost
+    sync();
+    setStatus(`send failed: ${(err as Error).message}`, true);
+  }
+};
+
+$("log").onscroll = () => { $("down").style.display = nearBottom() ? "none" : "block"; };
+$("down").onclick = toBottom;
+
+// One SSE stream drives all UI updates, the server is the source of truth.
+new EventSource("/api/events").onmessage = (e) => {
+  const ev = JSON.parse(e.data) as Ev;
+  if (ev.type === "thinking") {
+    if (ev.on) working.add(ev.agent_id); else working.delete(ev.agent_id);
+    if (ev.agent_id === current?.id) paintHeader(current);
+  }
+  if (ev.type === "message" || ev.type === "thinking") void renderAgents(); // refreshes previews and the working dot
+  if (ev.type !== "message" && ev.agent_id !== current?.id) return;
+  if (ev.type === "message" && ev.agent_id === current?.id) { setStatus(""); addBubble(ev); }
+  if (ev.type === "thinking") { setTyping(ev.on); if (!ev.on) setStatus(""); }
+  if (ev.type === "turn") setStatus(ev.event.kind === "tool" ? ev.event.title : ev.event.text);
+  if (ev.type === "permission") showPermission(ev);
+  if (ev.type === "permission_resolved") document.getElementById(`perm-${ev.request_id}`)?.remove();
+  if (ev.type === "error") { setTyping(false); setStatus(ev.error.split("\n")[0], true); }
+};
+
+void renderAgents();

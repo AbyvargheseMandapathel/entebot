@@ -1,0 +1,145 @@
+//! SQLite is the single source of truth for agents and conversations.
+use crate::{Agent, Message};
+use rusqlite::{params, Connection};
+use std::sync::Mutex;
+
+pub struct Store(Mutex<Connection>);
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+impl Store {
+    pub fn open(path: &str) -> anyhow::Result<Self> {
+        let c = Connection::open(path)?;
+        // Migrations are append-only: never edit an old one, user data lives here.
+        c.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS agents(
+               id TEXT PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS messages(
+               id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, role TEXT NOT NULL,
+               text TEXT NOT NULL, ts INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS messages_agent_ts ON messages(agent_id, ts);
+             CREATE TABLE IF NOT EXISTS events(
+               id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, ts INTEGER NOT NULL,
+               kind TEXT NOT NULL, data TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS events_agent ON events(agent_id, id);",
+        )?;
+        // Append-only column migrations (SQLite has no ADD COLUMN IF NOT EXISTS).
+        let have: Vec<String> = c
+            .prepare("PRAGMA table_info(agents)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<Result<_, _>>()?;
+        for (col, def) in [("backend", "'default'"), ("command", "''"), ("workspace", "''"), ("session_id", "''"), ("model", "''"), ("access", "'full'"), ("avatar", "''")] {
+            if !have.iter().any(|h| h == col) {
+                c.execute(&format!("ALTER TABLE agents ADD COLUMN {col} TEXT NOT NULL DEFAULT {def}"), [])?;
+            }
+        }
+        Ok(Self(Mutex::new(c)))
+    }
+
+    /// `workspace` is the resolved folder for this agent (the caller picks the default).
+    pub fn create_agent(&self, name: &str, instructions: &str, backend: &str, command: &str, workspace: &str) -> anyhow::Result<Agent> {
+        let a = Agent {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.into(),
+            instructions: instructions.into(),
+            backend: backend.into(),
+            command: command.into(),
+            model: String::new(),
+            access: "full".into(),
+            avatar: String::new(),
+            workspace: workspace.into(),
+            session_id: String::new(),
+        };
+        self.0.lock().unwrap().execute(
+            "INSERT INTO agents(id,name,instructions,backend,command,workspace,session_id) VALUES(?1,?2,?3,?4,?5,?6,'')",
+            params![a.id, a.name, a.instructions, a.backend, a.command, a.workspace],
+        )?;
+        Ok(a)
+    }
+
+    /// Replace an agent's editable settings. A new backend/command/model/workspace starts a
+    /// fresh provider session, so the stored session id is cleared.
+    pub fn update_agent(&self, a: &Agent) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute(
+            "UPDATE agents SET name=?2,instructions=?3,backend=?4,command=?5,workspace=?6,model=?7,session_id=?8,access=?9,avatar=?10 WHERE id=?1",
+            params![a.id, a.name, a.instructions, a.backend, a.command, a.workspace, a.model, a.session_id, a.access, a.avatar],
+        )?;
+        Ok(())
+    }
+
+    /// Append to the per-agent event log (tool use, permissions). Messages live in `messages`.
+    pub fn log_event(&self, agent_id: &str, kind: &str, data: &serde_json::Value) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO events(agent_id,ts,kind,data) VALUES(?1,?2,?3,?4)",
+            params![agent_id, now(), kind, data.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// Last `limit` log rows, oldest first.
+    pub fn events(&self, agent_id: &str, limit: usize) -> anyhow::Result<Vec<crate::StoredEvent>> {
+        let c = self.0.lock().unwrap();
+        let mut s = c.prepare(
+            "SELECT id,agent_id,ts,kind,data FROM (SELECT * FROM events WHERE agent_id=?1 ORDER BY id DESC LIMIT ?2) ORDER BY id ASC",
+        )?;
+        let rows = s.query_map(params![agent_id, limit as i64], |r| {
+            let data: String = r.get(4)?;
+            Ok(crate::StoredEvent { id: r.get(0)?, agent_id: r.get(1)?, ts: r.get(2)?, kind: r.get(3)?,
+                data: serde_json::from_str(&data).unwrap_or(serde_json::Value::Null) })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn set_session_id(&self, id: &str, session_id: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute("UPDATE agents SET session_id=?2 WHERE id=?1", params![id, session_id])?;
+        Ok(())
+    }
+
+    pub fn agents(&self) -> anyhow::Result<Vec<Agent>> {
+        let c = self.0.lock().unwrap();
+        let mut s = c.prepare("SELECT id,name,instructions,backend,command,workspace,session_id,model,access,avatar FROM agents ORDER BY name")?;
+        let rows = s.query_map([], |r| {
+            Ok(Agent { id: r.get(0)?, name: r.get(1)?, instructions: r.get(2)?, backend: r.get(3)?, command: r.get(4)?, workspace: r.get(5)?, session_id: r.get(6)?, model: r.get(7)?, access: r.get(8)?, avatar: r.get(9)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn agent(&self, id: &str) -> anyhow::Result<Option<Agent>> {
+        Ok(self.agents()?.into_iter().find(|a| a.id == id))
+    }
+
+    pub fn add_message(&self, agent_id: &str, role: &str, text: &str) -> anyhow::Result<Message> {
+        let m = Message {
+            id: uuid::Uuid::new_v4().to_string(),
+            agent_id: agent_id.into(),
+            role: role.into(),
+            text: text.into(),
+            ts: now(),
+        };
+        self.0.lock().unwrap().execute(
+            "INSERT INTO messages(id,agent_id,role,text,ts) VALUES(?1,?2,?3,?4,?5)",
+            params![m.id, m.agent_id, m.role, m.text, m.ts],
+        )?;
+        Ok(m)
+    }
+
+    /// Last `limit` messages, oldest first.
+    pub fn messages(&self, agent_id: &str, limit: usize) -> anyhow::Result<Vec<Message>> {
+        let c = self.0.lock().unwrap();
+        let mut s = c.prepare(
+            "SELECT id,agent_id,role,text,ts FROM (
+               SELECT * FROM messages WHERE agent_id=?1 ORDER BY ts DESC LIMIT ?2
+             ) ORDER BY ts ASC",
+        )?;
+        let rows = s.query_map(params![agent_id, limit as i64], |r| {
+            Ok(Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}

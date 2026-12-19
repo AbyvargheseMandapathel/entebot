@@ -1,0 +1,37 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use std::path::PathBuf;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let data = app.path().app_data_dir()?;
+            // Bundled UI (installed) or the workspace build (dev).
+            let web = app.path().resource_dir()?.join("web");
+            let web = if web.join("index.html").exists() { web } else { PathBuf::from("web/dist") };
+            // Pick up data from before the rename (Kootu): its folder sits beside ours.
+            if let Some(parent) = data.parent() {
+                let _ = entebot_server::migrate_legacy_db(&parent.join("app.kootu.desktop").join("kootu.db"), &data.join("entebot.db"));
+            }
+            let rt = entebot_server::open_runtime(&data.join("entebot.db"))?;
+            let router = entebot_server::router(rt, Some(web));
+            // Bind before opening the window so the page never loads against a dead port.
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+            listener.set_nonblocking(true)?;
+            let port = listener.local_addr()?.port();
+            std::thread::spawn(move || {
+                tokio::runtime::Runtime::new().unwrap().block_on(async move {
+                    let l = tokio::net::TcpListener::from_std(listener).unwrap();
+                    entebot_server::serve(l, router).await;
+                });
+            });
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(format!("http://127.0.0.1:{port}").parse()?))
+                .title("Ente")
+                .inner_size(1100.0, 760.0)
+                .min_inner_size(640.0, 480.0)
+                .build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running Ente");
+}

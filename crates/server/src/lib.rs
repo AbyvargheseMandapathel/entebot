@@ -1,0 +1,194 @@
+pub use axum::Router as AxumRouter;
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    response::{sse::{Event as Sse, KeepAlive}, IntoResponse},
+    routing::get,
+    Json, Router,
+};
+use ente_core::backends::BACKENDS;
+use ente_core::{provider::Provider, runtime::Runtime, store::Store};
+use serde::Deserialize;
+use std::{convert::Infallible, sync::Arc};
+use tokio_stream::{wrappers::BroadcastStream, StreamExt};
+
+pub type App = Arc<Runtime>;
+type Res<T> = Result<T, (StatusCode, String)>;
+fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
+    (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+
+#[derive(Deserialize)]
+struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String> }
+#[derive(Deserialize)]
+struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String> }
+#[derive(Deserialize)]
+struct Decision { option_id: Option<String> }
+
+/// The avatar is a small JSON object of plain strings; the UI validates the values against its own lists.
+fn valid_avatar(a: &str) -> Res<()> {
+    let ok = a.is_empty() || (a.len() <= 200 && serde_json::from_str::<std::collections::HashMap<String, String>>(a).is_ok());
+    if ok { Ok(()) } else { Err((StatusCode::BAD_REQUEST, "avatar must be a small JSON object of strings".into())) }
+}
+
+fn valid_access(a: &str) -> Res<()> {
+    if a == "full" || a == "ask" { Ok(()) } else { Err((StatusCode::BAD_REQUEST, format!("unknown access level `{a}`"))) }
+}
+#[derive(Deserialize)]
+struct NewMessage { text: String }
+
+/// Each agent plus its latest message, for the sidebar preview.
+async fn list_agents(State(rt): State<App>) -> Res<impl IntoResponse> {
+    let mut out = vec![];
+    for a in rt.store.agents().map_err(err)? {
+        let last = rt.store.messages(&a.id, 1).map_err(err)?.pop();
+        let mut v = serde_json::to_value(&a).map_err(err)?;
+        v["last_text"] = serde_json::json!(last.as_ref().map(|m| m.text.chars().take(120).collect::<String>()));
+        v["last_ts"] = serde_json::json!(last.map(|m| m.ts));
+        out.push(v);
+    }
+    Ok(Json(out))
+}
+async fn create_agent(State(rt): State<App>, Json(b): Json<NewAgent>) -> Res<impl IntoResponse> {
+    let backend = b.backend.unwrap_or_else(|| "default".into());
+    if backend != "default" && !BACKENDS.iter().any(|x| x.id == backend) {
+        return Err((StatusCode::BAD_REQUEST, format!("unknown backend `{backend}`")));
+    }
+    let id_dir = rt.workspaces.join(b.name.chars().filter(|c| c.is_alphanumeric() || *c == '-').collect::<String>().to_lowercase()
+        + "-" + &uuid_suffix());
+    let workspace = match b.workspace.filter(|w| !w.trim().is_empty()) {
+        Some(w) => std::path::PathBuf::from(w.trim()),
+        None => id_dir,
+    };
+    let workspace = std::path::absolute(&workspace).map_err(err)?;
+    std::fs::create_dir_all(&workspace).map_err(err)?;
+    let ws = workspace.to_string_lossy().to_string();
+    let mut a = rt.store.create_agent(&b.name, &b.instructions.unwrap_or_default(), &backend, &b.command.unwrap_or_default(), &ws).map_err(err)?;
+    let mut changed = false;
+    if let Some(m) = b.model.filter(|m| !m.trim().is_empty()) { a.model = m.trim().to_string(); changed = true; }
+    if let Some(x) = b.access { valid_access(&x)?; a.access = x; changed = true; }
+    if let Some(x) = b.avatar { valid_avatar(&x)?; a.avatar = x; changed = true; }
+    if changed { rt.store.update_agent(&a).map_err(err)?; }
+    Ok(Json(a))
+}
+async fn edit_agent(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<EditAgent>) -> Res<impl IntoResponse> {
+    let mut a = rt.store.agent(&id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "agent not found".to_string()))?;
+    let before = (a.backend.clone(), a.command.clone(), a.model.clone(), a.workspace.clone(), a.instructions.clone());
+    if let Some(v) = b.name.filter(|v| !v.trim().is_empty()) { a.name = v.trim().to_string(); }
+    if let Some(v) = b.instructions { a.instructions = v; }
+    if let Some(v) = b.backend {
+        if v != "default" && !BACKENDS.iter().any(|x| x.id == v) {
+            return Err((StatusCode::BAD_REQUEST, format!("unknown backend `{v}`")));
+        }
+        a.backend = v;
+    }
+    if let Some(v) = b.command { a.command = v.trim().to_string(); }
+    if let Some(v) = b.model { a.model = v.trim().to_string(); }
+    if let Some(v) = b.avatar { valid_avatar(&v)?; a.avatar = v; }
+    if let Some(v) = b.access { valid_access(&v)?; a.access = v; } // read per turn: no new session needed
+    if let Some(v) = b.workspace.filter(|v| !v.trim().is_empty()) {
+        let p = std::path::absolute(v.trim()).map_err(err)?;
+        std::fs::create_dir_all(&p).map_err(err)?;
+        a.workspace = p.to_string_lossy().to_string();
+    }
+    // Any change that affects the provider session starts a fresh one.
+    if before != (a.backend.clone(), a.command.clone(), a.model.clone(), a.workspace.clone(), a.instructions.clone()) {
+        a.session_id.clear();
+        rt.reset(&a.id).await;
+    }
+    rt.store.update_agent(&a).map_err(err)?;
+    Ok(Json(a))
+}
+fn uuid_suffix() -> String {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| format!("{:x}", d.as_millis())).unwrap_or_default()
+}
+async fn backends() -> impl IntoResponse { Json(ente_core::backends::catalog()) }
+#[derive(Deserialize)]
+struct ModelsQuery { command: Option<String>, refresh: Option<bool> }
+async fn models(State(rt): State<App>, Path(id): Path<String>, axum::extract::Query(q): axum::extract::Query<ModelsQuery>) -> impl IntoResponse {
+    match rt.models(&id, q.command.as_deref().unwrap_or(""), q.refresh.unwrap_or(false)).await {
+        Ok(m) => Json(serde_json::json!({"models": m})),
+        Err(e) => Json(serde_json::json!({"models": [], "error": e.to_string()})),
+    }
+}
+async fn install(State(rt): State<App>, Path(id): Path<String>) -> impl IntoResponse {
+    match rt.install_backend(&id).await {
+        Ok(log) => (StatusCode::OK, Json(serde_json::json!({"ok": true, "log": log}))),
+        Err(e) => (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({"ok": false, "error": e.to_string()}))),
+    }
+}
+async fn pending_permissions(State(rt): State<App>, Path(id): Path<String>) -> impl IntoResponse {
+    Json(rt.broker.pending(&id))
+}
+async fn decide(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<Decision>) -> StatusCode {
+    if rt.broker.resolve(&id, b.option_id) { StatusCode::ACCEPTED } else { StatusCode::NOT_FOUND }
+}
+#[derive(Deserialize)]
+struct EventsQuery { limit: Option<usize> }
+async fn event_log(State(rt): State<App>, Path(id): Path<String>, axum::extract::Query(q): axum::extract::Query<EventsQuery>) -> Res<impl IntoResponse> {
+    Ok(Json(rt.store.events(&id, q.limit.unwrap_or(100).min(1000)).map_err(err)?))
+}
+async fn cancel(State(rt): State<App>, Path(id): Path<String>) -> impl IntoResponse {
+    if rt.cancel(&id).await { StatusCode::ACCEPTED } else { StatusCode::CONFLICT }
+}
+async fn history(State(rt): State<App>, Path(id): Path<String>) -> Res<impl IntoResponse> {
+    Ok(Json(rt.store.messages(&id, 200).map_err(err)?))
+}
+async fn send(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<NewMessage>) -> Res<StatusCode> {
+    if rt.store.agent(&id).map_err(err)?.is_none() {
+        return Err((StatusCode::NOT_FOUND, "agent not found".into()));
+    }
+    rt.send(&id, &b.text).await.map_err(err)?;
+    Ok(StatusCode::ACCEPTED)
+}
+async fn events(State(rt): State<App>) -> impl IntoResponse {
+    let s = BroadcastStream::new(rt.events.subscribe()).filter_map(|e| {
+        let ev = e.ok()?;
+        Some(Ok::<_, Infallible>(Sse::default().data(serde_json::to_string(&ev).ok()?)))
+    });
+    axum::response::Sse::new(s).keep_alive(KeepAlive::default())
+}
+
+/// Build the HTTP app: REST + SSE API, plus the built web UI when `web_dir` exists.
+pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router {
+    let mut app = Router::new()
+        .route("/api/agents", get(list_agents).post(create_agent))
+        .route("/api/agents/{id}", axum::routing::patch(edit_agent))
+        .route("/api/agents/{id}/messages", get(history).post(send))
+        .route("/api/agents/{id}/permissions", get(pending_permissions))
+        .route("/api/agents/{id}/log", get(event_log))
+        .route("/api/permissions/{id}", axum::routing::post(decide))
+        .route("/api/backends", get(backends))
+        .route("/api/backends/{id}/models", get(models))
+        .route("/api/backends/{id}/install", axum::routing::post(install))
+        .route("/api/agents/{id}/cancel", axum::routing::post(cancel))
+        .route("/api/events", get(events))
+        .with_state(rt);
+    if let Some(d) = web_dir.filter(|d| d.join("index.html").exists()) {
+        app = app.fallback_service(tower_http::services::ServeDir::new(d));
+    }
+    app
+}
+
+pub fn open_runtime(db: &std::path::Path) -> anyhow::Result<App> {
+    if let Some(p) = db.parent() { std::fs::create_dir_all(p)?; }
+    let ws = db.parent().map(|p| p.join("workspaces")).unwrap_or_else(|| "workspaces".into());
+    Ok(Runtime::new(Store::open(db.to_str().unwrap())?, Provider::from_env(), ws))
+}
+
+pub async fn serve(l: tokio::net::TcpListener, app: axum::Router) {
+    let _ = axum::serve(l, app).await;
+}
+
+/// One-time move from the app's old name (Kootu): copy the database, with its WAL files, to the
+/// new location. Does nothing when the new database exists or the old one does not. The old
+/// files stay in place, and agents keep their stored workspace paths.
+pub fn migrate_legacy_db(old: &std::path::Path, new: &std::path::Path) -> std::io::Result<bool> {
+    if new.exists() || !old.exists() { return Ok(false); }
+    if let Some(p) = new.parent() { std::fs::create_dir_all(p)?; }
+    for suffix in ["", "-wal", "-shm"] {
+        let (o, n) = (format!("{}{suffix}", old.display()), format!("{}{suffix}", new.display()));
+        if std::path::Path::new(&o).exists() { std::fs::copy(&o, &n)?; }
+    }
+    Ok(true)
+}
