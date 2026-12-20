@@ -6,7 +6,9 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
-            let data = app.path().app_data_dir()?;
+            // ENTE_DATA_DIR lets a second, throwaway instance (demos, tests) run without touching your data.
+            let data = match std::env::var_os("ENTE_DATA_DIR") { Some(d) => PathBuf::from(d), None => app.path().app_data_dir()? };
+            std::fs::create_dir_all(&data)?;
             // Bundled UI (installed) or the workspace build (dev).
             let web = app.path().resource_dir()?.join("web");
             let web = if web.join("index.html").exists() { web } else { PathBuf::from("web/dist") };

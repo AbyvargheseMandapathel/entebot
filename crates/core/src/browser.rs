@@ -30,21 +30,40 @@ pub trait Browser: Send + Sync {
     async fn press_enter(&self) -> anyhow::Result<()> { anyhow::bail!("not supported") }
 }
 
-/// Gives every agent its own browser (own profile, cookies and tabs), so tasks never share a session.
+/// One open browser of an agent, for lists.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct BrowserInfo { pub name: String, pub url: Option<String>, pub title: Option<String> }
+
+/// Most browsers one agent may keep open at once.
+pub const MAX_BROWSERS_PER_AGENT: usize = 6;
+
+/// Every browser name is a short slug: it ends up in a folder name and a window label.
+pub fn browser_name(args: &Value) -> Result<String, String> {
+    let n = args["browser"].as_str().unwrap_or("main");
+    let ok = !n.is_empty() && n.len() <= 24 && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if ok { Ok(n.to_string()) } else { Err("browser must be 1-24 characters: lowercase letters, digits, - or _".into()) }
+}
+
+/// Gives each agent its own browsers. An agent may keep several, by name: each has its own profile
+/// (cookies and storage), so they never share a session with each other or with another agent.
 #[async_trait::async_trait]
 pub trait BrowserHost: Send + Sync {
-    /// The browser that belongs to `agent_id`, created on first use.
-    fn for_agent(&self, agent_id: &str) -> Arc<dyn Browser>;
-    /// Show `agent_id`'s browser at `bounds` (or hide it) and hide every other agent's browser.
-    async fn set_layout(&self, agent_id: &str, bounds: Option<Bounds>) -> anyhow::Result<()> {
-        self.for_agent(agent_id).set_bounds(bounds).await
+    /// The browser `name` of `agent_id`, created on first use.
+    fn for_agent(&self, agent_id: &str, name: &str) -> Arc<dyn Browser>;
+    /// Show that browser at `bounds` (or hide it) and hide every other browser.
+    async fn set_layout(&self, agent_id: &str, name: &str, bounds: Option<Bounds>) -> anyhow::Result<()> {
+        self.for_agent(agent_id, name).set_bounds(bounds).await
     }
+    /// The browsers this agent has open.
+    async fn list(&self, _agent_id: &str) -> Vec<BrowserInfo> { vec![] }
+    /// Close one browser and forget its window.
+    async fn close(&self, _agent_id: &str, _name: &str) -> anyhow::Result<()> { Ok(()) }
 }
 
 /// A host that hands every agent the same browser. For tests and simple hosts.
 pub struct SingleBrowser(pub Arc<dyn Browser>);
 impl BrowserHost for SingleBrowser {
-    fn for_agent(&self, _agent_id: &str) -> Arc<dyn Browser> { self.0.clone() }
+    fn for_agent(&self, _agent_id: &str, _name: &str) -> Arc<dyn Browser> { self.0.clone() }
 }
 
 const SNAPSHOT_JS: &str = r#"(() => {
@@ -93,8 +112,21 @@ if(s){{if(e.form&&e.form.requestSubmit)e.form.requestSubmit();else e.dispatchEve
 return 'Typed into ['+i+']'+(s?' and submitted.':'.');}})({r},{t},{submit})"#)
 }
 
-/// The tools an agent sees (MCP `tools/list`).
+/// The tools an agent sees (MCP `tools/list`). Every page tool takes an optional `browser` name.
 pub fn tool_list() -> Value {
+    let mut tools = base_tools();
+    let name = json!({"type":"string","description":"Which browser to use. Default \"main\". A new name (for example \"second\") opens a separate browser with its own session, so you can work in several at once."});
+    for t in tools.as_array_mut().unwrap().iter_mut() {
+        t["inputSchema"]["properties"]["browser"] = name.clone();
+    }
+    tools.as_array_mut().unwrap().push(json!({"name":"browser_list","description":"List the browsers you have open (name, URL, title).",
+        "inputSchema":{"type":"object","properties":{}}}));
+    tools.as_array_mut().unwrap().push(json!({"name":"browser_close","description":"Close one of your browsers by name.",
+        "inputSchema":{"type":"object","properties":{"browser":{"type":"string"}},"required":["browser"]}}));
+    tools
+}
+
+fn base_tools() -> Value {
     let r = json!({"type":"integer","description":"Element number from the latest browser_snapshot"});
     json!([
         {"name":"browser_navigate","description":"Open a web page (http or https) in Ente's browser window.",
@@ -134,6 +166,7 @@ pub fn http_url(u: &str) -> Option<String> {
 pub fn classify(name: &str, args: &Value) -> (ente_policy::Risk, String, String) {
     use ente_policy::Risk::*;
     match name {
+        "browser_close" => (Low, "browser".into(), "Browser: close a browser".into()),
         "browser_navigate" => { let u = args["url"].as_str().and_then(http_url).unwrap_or_default(); (Medium, u.clone(), format!("Browser: open {u}")) }
         "browser_click" => (Medium, format!("element {}", args["ref"]), format!("Browser: click element {}", args["ref"])),
         "browser_type" if args["submit"].as_bool() == Some(true) => (High, format!("element {}", args["ref"]), "Browser: type into a field and submit".into()),
@@ -238,9 +271,17 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
         "tools/call" => {
             let name = req["params"]["name"].as_str().unwrap_or("");
             let args = &req["params"]["arguments"];
-            let Some(b) = rt.browser_for(agent_id) else {
+            let Some(host) = rt.browser() else {
                 return Some(reply(fail("The browser is only available in the Ente desktop app.")));
             };
+            let bname = match browser_name(args) { Ok(n) => n, Err(e) => return Some(reply(fail(e))) };
+            if name != "browser_list" && name != "browser_close" {
+                let open = host.list(agent_id).await;
+                if open.len() >= MAX_BROWSERS_PER_AGENT && !open.iter().any(|i| i.name == bname) {
+                    return Some(reply(fail(format!("You already have {MAX_BROWSERS_PER_AGENT} browsers open. Close one with browser_close first."))));
+                }
+            }
+            let b = host.for_agent(agent_id, &bname);
             // Every browser action is authorized by the policy engine before it runs.
             let agent = rt.store.agent(agent_id).ok().flatten();
             let (access, workspace) = agent.as_ref().map(|a| (a.access.as_str(), a.workspace.as_str())).unwrap_or(("full", ""));
@@ -263,7 +304,14 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
             }
             // Whatever the agent reads from a page may steer what it does next.
             if matches!(name, "browser_snapshot" | "browser_screenshot") { rt.broker.mark_untrusted(agent_id); }
-            if name == "browser_navigate" { let _ = rt.events.send(crate::Event::Browser { agent_id: agent_id.to_string(), open: true }); }
+            match name {
+                "browser_list" => return Some(reply(text(serde_json::to_string(&host.list(agent_id).await).unwrap_or_default()))),
+                "browser_close" => {
+                    return Some(reply(match host.close(agent_id, &bname).await { Ok(()) => text(format!("Closed browser `{bname}`.")), Err(e) => fail(e.to_string()) }));
+                }
+                _ => {}
+            }
+            if name == "browser_navigate" { let _ = rt.events.send(crate::Event::Browser { agent_id: agent_id.to_string(), name: bname.clone(), open: true }); }
             reply(call_tool(b.as_ref(), name, args).await)
         }
         _ => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("method `{method}` not supported")}}),

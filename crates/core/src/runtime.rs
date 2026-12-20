@@ -49,7 +49,7 @@ impl Runtime {
     pub fn set_browser(&self, b: Arc<dyn crate::browser::BrowserHost>) { *self.browser.write().unwrap() = Some(b); }
     pub fn browser(&self) -> Option<Arc<dyn crate::browser::BrowserHost>> { self.browser.read().unwrap().clone() }
     /// This agent's own browser, when the app has a browser host.
-    pub fn browser_for(&self, agent_id: &str) -> Option<Arc<dyn crate::browser::Browser>> { self.browser().map(|h| h.for_agent(agent_id)) }
+    pub fn browser_for(&self, agent_id: &str, name: &str) -> Option<Arc<dyn crate::browser::Browser>> { self.browser().map(|h| h.for_agent(agent_id, name)) }
     pub fn set_mcp_base(&self, url: String) { *self.mcp_base.write().unwrap() = Some(url); }
 
     /// The agent that owns an MCP endpoint token.

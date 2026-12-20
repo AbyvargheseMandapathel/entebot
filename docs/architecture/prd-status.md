@@ -11,7 +11,10 @@ Principle: the model proposes, the policy engine authorizes, the runtime execute
 | Policy + audit wired into `core::broker`; REST: `/api/emergency/{stop,resume,revoke-grants}`, `/api/audit` | Done (vault not wired); emergency-stop button in the sidebar | `crates/core/src/broker.rs` |
 | Audit chain persisted to SQLite (append-only triggers, resumes after restart) | Done | `crates/core/src/store.rs` |
 | Persist sealed vault to SQLite; OS keychain | Next | |
-| Emergency controls UI (stop all, lock vault, revoke grants) | Next | engine already has `stop_all`/`revoke_all` |
+| Emergency controls UI: stop all (cancels running turns) | Done. Lock vault, revoke grants button: next | `web/src/main.ts` |
+| Audit view in the UI with chain verification | Done | `web/index.html` |
+| Claude Agent SDK sidecar backend (replaces the removed `claude -p` backend) | Done. API-key mode pending | `crates/core/src/sdk.rs` |
+| Per-agent browsers, several named browsers per agent, card gallery | Done | `crates/desktop/src/browser.rs` |
 | Docker sandbox supervisor, network/resource limits (§11) | Not started | |
 | Native computer daemon + private IPC (§9) | Not started | |
 | Own agent loop, model providers, planner, scheduler, memory (§7, §8, §19, §20) | Not started | |

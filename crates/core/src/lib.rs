@@ -55,7 +55,7 @@ pub enum Event {
     PermissionResolved { agent_id: String, request_id: String },
     Error { agent_id: String, error: String },
     /// The agent started using the browser: clients should show the browser panel.
-    Browser { agent_id: String, open: bool },
+    Browser { agent_id: String, name: String, open: bool },
 }
 
 /// One row of the per-agent event log.

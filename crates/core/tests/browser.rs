@@ -144,8 +144,8 @@ async fn emergency_stop_blocks_browser_calls() {
 
 struct PerAgent(Mutex<std::collections::HashMap<String, Arc<Fake>>>);
 impl ente_core::browser::BrowserHost for PerAgent {
-    fn for_agent(&self, agent_id: &str) -> Arc<dyn Browser> {
-        self.0.lock().unwrap().entry(agent_id.to_string()).or_default().clone()
+    fn for_agent(&self, agent_id: &str, name: &str) -> Arc<dyn Browser> {
+        self.0.lock().unwrap().entry(format!("{agent_id}/{name}")).or_default().clone()
     }
 }
 
@@ -159,7 +159,7 @@ async fn each_agent_drives_its_own_browser() {
     handle_mcp(&rt, &a.id, call("browser_navigate", json!({"url": "a.example"}))).await.unwrap();
     handle_mcp(&rt, &b.id, call("browser_navigate", json!({"url": "b.example"}))).await.unwrap();
     let logs = host.0.lock().unwrap();
-    assert!(logs[&a.id].log.lock().unwrap().contains(&"nav https://a.example".to_string()));
-    assert!(!logs[&a.id].log.lock().unwrap().iter().any(|l| l.contains("b.example")), "agent a never touches b's browser");
-    assert!(logs[&b.id].log.lock().unwrap().contains(&"nav https://b.example".to_string()));
+    assert!(logs[&format!("{}/main", a.id)].log.lock().unwrap().contains(&"nav https://a.example".to_string()));
+    assert!(!logs[&format!("{}/main", a.id)].log.lock().unwrap().iter().any(|l| l.contains("b.example")), "agent a never touches b's browser");
+    assert!(logs[&format!("{}/main", b.id)].log.lock().unwrap().contains(&"nav https://b.example".to_string()));
 }

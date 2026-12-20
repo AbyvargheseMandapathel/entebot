@@ -135,6 +135,16 @@
  #bin{width:520px;height:100%;display:flex;flex-direction:column}
  #bbar{display:flex;align-items:center;gap:4px;padding:8px 10px;border-bottom:1px solid var(--hair)}
  #bbar input{flex:1;min-width:0;margin:0;height:34px;border-radius:17px;padding:0 14px}
+ #bgallery{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
+ #bgallery[hidden]{display:none}
+ .bcard{border:1px solid var(--hair);border-radius:16px;background:var(--card);overflow:hidden;position:relative;box-shadow:var(--shadow)}
+ .bcard.on{border-color:color-mix(in srgb,var(--accent) 60%,var(--hair))}
+ .bcard .shot{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top;background:var(--inset)}
+ .bcard .cap{padding:10px 14px;font-size:14px;font-weight:600;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .bcard .open{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);opacity:0;transition:opacity .15s;border:0;border-radius:999px;background:rgba(20,20,24,.82);color:#fff;padding:8px 16px;font-size:14px}
+ .bcard:hover .open{opacity:1}
+ .bcard .x{position:absolute;right:8px;top:8px;width:28px;height:28px;border:0;border-radius:50%;background:rgba(20,20,24,.7);color:#fff;font-size:13px;opacity:0;transition:opacity .15s}
+ .bcard:hover .x{opacity:1}
  #bview{flex:1;position:relative;background:var(--app)}
  .bhint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:30px;color:var(--ink3);font-size:13px}
  @media(max-width:1000px){#bpanel{position:fixed;right:0;top:0;bottom:0;z-index:5}}
@@ -187,7 +197,8 @@
  <form id="composer"><textarea id="t" rows="1" placeholder="Message the agent" autocomplete="off" aria-label="Message"></textarea><button id="send" title="Send" aria-label="Send" disabled>↑</button></form>
 </main>
 <aside id="bpanel" aria-label="Browser"><div id="bin">
- <form id="bbar"><button type="button" class="icon" id="bback" title="Back" aria-label="Back">‹</button><button type="button" class="icon" id="bfwd" title="Forward" aria-label="Forward">›</button><button type="button" class="icon" id="breload" title="Reload" aria-label="Reload">⟳</button><input id="burl" placeholder="Search or enter address" aria-label="Address" autocomplete="off" spellcheck="false"><button type="button" class="icon" id="bclose" title="Close" aria-label="Close">✕</button></form>
+ <form id="bbar"><button type="button" class="icon" id="ball" title="All browsers" aria-label="All browsers" hidden>▦</button><button type="button" class="icon" id="bback" title="Back" aria-label="Back">‹</button><button type="button" class="icon" id="bfwd" title="Forward" aria-label="Forward">›</button><button type="button" class="icon" id="breload" title="Reload" aria-label="Reload">⟳</button><input id="burl" placeholder="Search or enter address" aria-label="Address" autocomplete="off" spellcheck="false"><button type="button" class="icon" id="bclose" title="Close" aria-label="Close">✕</button></form>
+ <div id="bgallery" hidden></div>
  <div id="bview"><div class="bhint">The page appears here. Agents with Browser control switched on can use it too.</div></div>
 </div></aside>
 <aside id="panel" aria-label="Agent settings"><div id="pin">

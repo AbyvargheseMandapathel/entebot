@@ -14,7 +14,7 @@ type Ev =
   | { type: "permission"; agent_id: string; request_id: string; title: string; options: PermOption[] }
   | { type: "permission_resolved"; agent_id: string; request_id: string }
   | { type: "error"; agent_id: string; error: string }
-  | { type: "browser"; agent_id: string; open: boolean };
+  | { type: "browser"; agent_id: string; name: string; open: boolean };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = (id: string) => $<HTMLInputElement>(id);
@@ -450,7 +450,7 @@ $("down").onclick = toBottom;
 // One SSE stream drives all UI updates, the server is the source of truth.
 new EventSource("/api/events").onmessage = (e) => {
   const ev = JSON.parse(e.data) as Ev;
-  if (ev.type === "browser") { if (ev.open && browserAvailable && ev.agent_id === current?.id) setBrowser(true); return; }
+  if (ev.type === "browser") { activeBrowser.set(ev.agent_id, ev.name || "main"); if (ev.open && browserAvailable && ev.agent_id === current?.id) setBrowser(true); return; }
   if (ev.type === "thinking") {
     if (ev.on) working.add(ev.agent_id); else working.delete(ev.agent_id);
     if (ev.agent_id === current?.id) paintHeader(current);
@@ -470,6 +470,9 @@ void renderAgents();
 // ---- Browser panel: the native view sits over #bview; we only tell the server where it is. ----
 let browserOpen = false;
 let placed = "";
+// An agent can keep several browsers open, each with its own session. This is the one the panel shows.
+const activeBrowser = new Map<string, string>();
+const browserName = () => (current ? activeBrowser.get(current.id) ?? "main" : "main");
 const post = (path: string, body: unknown) =>
   fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
 
@@ -478,10 +481,12 @@ function placeBrowser(): void {
   // Each agent has its own browser: the agent id is part of the key, so switching agents swaps the view.
   const agent = current?.id;
   if (!agent) return;
-  const key = browserOpen && r.width > 40 ? `${agent}:` + [r.x, r.y, r.width, r.height].map(Math.round).join(",") : `${agent}:hidden`;
+  const name = browserName();
+  const showNative = browserOpen && !galleryMode && r.width > 40;
+  const key = showNative ? `${agent}/${name}:` + [r.x, r.y, r.width, r.height].map(Math.round).join(",") : `${agent}/${name}:hidden`;
   if (key === placed) return;
   placed = key;
-  void post("/api/browser/layout", { agent, ...(browserOpen && r.width > 40 ? { visible: true, x: r.x, y: r.y, width: r.width, height: r.height } : { visible: false }) });
+  void post("/api/browser/layout", { agent, browser: name, ...(showNative ? { visible: true, x: r.x, y: r.y, width: r.width, height: r.height } : { visible: false }) });
 }
 // The panel animates and other panels shift it, so just compare its position a few times a second.
 setInterval(() => { if (browserAvailable) placeBrowser(); }, 200);
@@ -489,11 +494,83 @@ setInterval(() => { if (browserAvailable) placeBrowser(); }, 200);
 async function refreshBrowserUrl(): Promise<void> {
   if (!browserOpen || !current || document.activeElement === $("burl")) return;
   try {
-    const s = (await (await fetch(`/api/browser/state?agent=${encodeURIComponent(current.id)}`)).json()) as { url: string | null };
+    const s = (await (await fetch(`/api/browser/state?agent=${encodeURIComponent(current.id)}&browser=${encodeURIComponent(browserName())}`)).json()) as { url: string | null };
     field("burl").value = s.url && s.url !== "about:blank" ? s.url : "";
   } catch { /* the address bar just keeps its text */ }
 }
 setInterval(() => void refreshBrowserUrl(), 1000);
+
+// Gallery: with two or more browsers open, the panel shows one card per browser (live preview + page
+// title). Open focuses one in the full view; the grid button goes back. Text only: names and titles
+// come from agents and pages.
+type BrowserInfo = { name: string; url: string | null; title: string | null };
+let galleryMode = false;
+let pageCount = 0;
+const cards = new Map<string, HTMLElement>();
+const hasPage = (b: BrowserInfo) => !!b.url && b.url !== "about:blank";
+
+function applyMode(): void {
+  $("bgallery").hidden = !galleryMode;
+  $("bbar").hidden = galleryMode;
+  $("bview").hidden = galleryMode;
+  $("ball").hidden = pageCount < 2;
+  placeBrowser();
+}
+function openCard(name: string): void {
+  if (!current) return;
+  activeBrowser.set(current.id, name);
+  galleryMode = false;
+  field("burl").value = "";
+  applyMode();
+}
+function cardFor(b: BrowserInfo): HTMLElement {
+  let el = cards.get(b.name);
+  if (el) return el;
+  el = document.createElement("div");
+  el.className = "bcard";
+  const img = Object.assign(document.createElement("img"), { className: "shot", alt: "" });
+  const cap = Object.assign(document.createElement("div"), { className: "cap" });
+  const open = Object.assign(document.createElement("button"), { type: "button", className: "open", textContent: "↗ Open" });
+  const x = Object.assign(document.createElement("button"), { type: "button", className: "x", textContent: "✕", title: "Close this browser" });
+  open.onclick = () => openCard(b.name);
+  img.onclick = () => openCard(b.name);
+  x.onclick = async () => { if (current) { await post("/api/browser/close", { agent: current.id, browser: b.name }); cards.get(b.name)?.remove(); cards.delete(b.name); void refreshBrowserTabs(); } };
+  el.append(img, cap, open, x);
+  cards.set(b.name, el);
+  return el;
+}
+function refreshShot(el: HTMLElement, name: string): void {
+  if (!current) return;
+  const next = new Image();
+  next.onload = () => { (el.querySelector(".shot") as HTMLImageElement).src = next.src; };
+  next.src = `/api/browser/shot?agent=${encodeURIComponent(current.id)}&browser=${encodeURIComponent(name)}&t=${Date.now()}`;
+}
+let shotTick = 0;
+async function refreshBrowserTabs(): Promise<void> {
+  if (!browserOpen || !current) return;
+  try {
+    const all = (await (await fetch(`/api/browser/list?agent=${encodeURIComponent(current.id)}`)).json()) as BrowserInfo[];
+    const list = all.filter(hasPage);
+    const before = pageCount;
+    pageCount = list.length;
+    if (before < 2 && pageCount >= 2) galleryMode = true; // a second browser opened: show them all
+    if (pageCount < 2) galleryMode = false;
+    if (list.length && !all.some((b) => b.name === browserName())) activeBrowser.set(current.id, list[0].name);
+    const host = $("bgallery");
+    for (const [name, el] of cards) if (!list.some((b) => b.name === name)) { el.remove(); cards.delete(name); }
+    for (const b of list) {
+      const el = cardFor(b);
+      el.classList.toggle("on", b.name === browserName());
+      (el.querySelector(".cap") as HTMLElement).textContent = b.title || (b.url ? new URL(b.url).host : b.name);
+      if (!el.isConnected) host.append(el);
+      if (galleryMode && (shotTick % 3 === 0 || !(el.querySelector(".shot") as HTMLImageElement).src)) refreshShot(el, b.name);
+    }
+    shotTick++;
+    applyMode();
+  } catch { /* keep what is shown */ }
+}
+setInterval(() => void refreshBrowserTabs(), 1000);
+$("ball").onclick = () => { galleryMode = true; applyMode(); void refreshBrowserTabs(); };
 
 function setBrowser(open: boolean): void {
   browserOpen = open;
@@ -503,7 +580,7 @@ function setBrowser(open: boolean): void {
 }
 $("bbtn").onclick = () => setBrowser(!browserOpen);
 $("bclose").onclick = () => setBrowser(false);
-const act = (action: string, url?: string) => (current ? post("/api/browser/go", { agent: current.id, action, url }) : Promise.resolve());
+const act = (action: string, url?: string) => (current ? post("/api/browser/go", { agent: current.id, browser: browserName(), action, url }) : Promise.resolve());
 $("bback").onclick = () => void act("back");
 $("bfwd").onclick = () => void act("forward");
 $("breload").onclick = () => void act("reload");

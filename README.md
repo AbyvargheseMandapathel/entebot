@@ -26,11 +26,14 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 
 ## Features
 - **Many agents, one app.** Separate session, history and workspace folder per agent.
-- **Bring your own CLI.** Any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), plus a direct Claude CLI backend.
+- **Bring your own CLI.** Any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), plus a Claude Agent SDK backend that runs in a small Node sidecar.
 - **One-click installs.** A missing CLI is installed into Ente's own folder (npm or uv), nothing system-wide.
 - **Models from the agent itself.** The model list is read from the backend and switchable per agent.
-- **Permissions you control.** *Full access* auto-approves tool calls; *Ask first* shows a card for each one.
-- **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now).
+- **Permissions you control.** *Full access* auto-approves low-risk tool calls; *Ask first* shows a card for each one. Every decision goes through a policy engine (allow, deny, require approval, require takeover) with approvals bound to the exact action.
+- **Emergency stop.** One button cancels every running turn, denies new tool calls and revokes grants until you resume.
+- **Tamper-evident audit log.** Each decision is written to a hash-chained log stored in SQLite (append-only triggers) and viewable in the app, which also verifies the chain.
+- **Message queue.** Send while an agent is working and your messages are answered in order; nothing is cancelled.
+- **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now). Each agent gets its own browser profile, and can open several named browsers, shown as a card gallery with live previews. Browser actions go through the policy engine: reads are low risk, navigating, clicking and typing need approval under *Ask first*, localhost and private network addresses are blocked, and pages the agent has read are treated as untrusted until your next message.
 - **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
 - **Local-first and private.** Loopback-only server, SQLite storage, no telemetry.
 - **Desktop or browser.** A Tauri 2 desktop app, or run the server and open it in a browser.
@@ -42,11 +45,15 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 |---|---|
 | <img src="docs/screenshots/chat-light.png" alt="Chat in the light theme"> | <img src="docs/screenshots/agent-panel.png" alt="Agent settings panel with the mascot editor"> |
 
+<p align="center"><img src="docs/screenshots/audit.png" alt="Audit log with chain verification" width="860"><br><sub>The audit view. Screenshots use demo data.</sub></p>
+
 ## Supported agents
 | Agent | Protocol | Installed by Ente |
 |---|---|---|
 | Claude Code | ACP | npm |
 | Claude (your account, SDK) | Claude Agent SDK in a Node sidecar | npm (needs Node.js) |
+
+> **Claude account note.** The SDK backend uses whatever login the Claude Agent SDK finds on your machine. Anthropic's terms say products built on the SDK should use API key authentication, and that subscription login is for ordinary use of Claude Code and Anthropic's own apps. Use it for personal local use at your own judgement, and read [Anthropic's legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance). An API-key mode is planned.
 | Codex, OpenCode, Gemini, Cline, GitHub Copilot CLI | ACP | npm |
 | Kimi Code, Mistral Vibe | ACP | uv |
 | Grok, Cursor CLI, Devin, Hermes | ACP | install manually (link shown in the app) |
@@ -67,19 +74,24 @@ cargo run -p entebot-desktop     # desktop app
 # or
 cargo run -p entebot-server      # browser at http://127.0.0.1:8787
 ```
-For UI development run the server and `cd web && npm run dev`. Run the tests with `cargo test -p ente-core`.
+For UI development run the server and `cd web && npm run dev`. Run the tests with `cargo test --workspace`.
 
 ## Architecture
 ```
 web (TypeScript, Vite) --REST + SSE--> entebot-server (axum) --> ente-core
 desktop (Tauri) embeds the server              |- store.rs     SQLite: agents, messages, events
                                                |- runtime.rs   one FIFO worker per agent, event broadcast
-                                               |- driver.rs    Driver trait: ACP client, Claude CLI, built-in
-                                               |- broker.rs    permission requests (Ask first)
+                                               |- driver.rs    Driver trait: ACP client, built-in
+                                               |- sdk.rs       Claude SDK driver + Node sidecar (sidecar/claude.mjs)
+                                               |- broker.rs    permission requests, policy checks, emergency stop
+                                               |- browser.rs   browser tools, risk classes, destination blocking
                                                '- backends.rs  backend catalog and managed installs
+
+crates: ente-policy (decision engine), ente-audit (hash-chained log),
+        ente-vault (encrypted secrets, library only, not wired in yet)
 ```
 - Messages are **saved first**, then the agent's worker is woken, so a crash never loses a request.
-- Agents run in parallel; each agent is strictly FIFO.
+- Agents run in parallel; each agent handles its messages strictly first in, first out.
 - One SSE stream (`/api/events`) drives every UI update; the server is the source of truth.
 - Model output is untrusted: the UI renders it with `textContent` only.
 
@@ -94,7 +106,7 @@ Browser control is opt-in per agent. Page text is untrusted input to the agent, 
 The server has **no authentication** and binds to loopback only. Do not expose it to a network.
 
 ## Roadmap
-Workspace-only permission level, per-agent memory and skills, routines, MCP in both directions,
+API-key mode for the Claude SDK backend, wiring the vault into agent secrets, workspace-only permission level, per-agent memory and skills, routines, MCP in both directions,
 multi-agent rooms, context compaction, token streaming, Telegram, signed installers.
 
 ## Contributing
