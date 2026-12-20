@@ -2,6 +2,7 @@
 //! mutual authentication, an end-to-end encrypted channel, then allowlisted RPC into the local
 //! API and a stream of runtime events. Nothing listens on the network.
 pub mod policy;
+pub mod tls;
 
 use anyhow::{Context, Result, anyhow, bail};
 use axum::{Router, body::{Body, to_bytes}, http::Request};
@@ -20,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio_tungstenite::tungstenite::Message;
 use tower::ServiceExt;
 
 /// What the desktop UI shows about the link to Signal.
@@ -31,14 +32,16 @@ pub type Status = Arc<std::sync::Mutex<LinkStatus>>;
 pub fn new_status() -> Status { Arc::new(std::sync::Mutex::new(LinkStatus::Offline { error: String::new() })) }
 fn set(s: &Status, v: LinkStatus) { *s.lock().unwrap() = v; }
 
-fn http_client() -> reqwest::Client { reqwest::Client::builder().timeout(Duration::from_secs(20)).build().unwrap_or_default() }
+fn http_client() -> reqwest::Client { tls::http_client() }
 
 pub async fn email_start(account_url: &str, email: &str) -> Result<()> {
+    tls::check_secure(account_url, "http")?;
     http_client().post(format!("{account_url}/v1/auth/email/start")).json(&json!({"email": email})).send().await?.error_for_status()?;
     Ok(())
 }
 /// Returns the account session on success.
 pub async fn email_verify(account_url: &str, email: &str, code: &str) -> Result<String> {
+    tls::check_secure(account_url, "http")?;
     let r = http_client().post(format!("{account_url}/v1/auth/email/verify")).json(&json!({"email": email, "code": code})).send().await?;
     if r.status() == 401 { bail!("That code is wrong or has expired."); }
     let v: Value = r.error_for_status()?.json().await?;
@@ -80,7 +83,9 @@ pub async fn enroll(account_url: &str, signal_url: &str, session: &str) -> Resul
 
 /// Same, keeping an existing host key (signing in again keeps the same host and its paired phones).
 pub async fn enroll_as(account_url: &str, signal_url: &str, session: &str, id: Identity) -> Result<Config> {
-    let r: Value = reqwest::Client::new().post(format!("{account_url}/v1/hosts")).bearer_auth(session)
+    tls::check_secure(account_url, "http")?;
+    tls::check_secure(signal_url, "ws")?;
+    let r: Value = http_client().post(format!("{account_url}/v1/hosts")).bearer_auth(session)
         .json(&json!({"host_pub": B64.encode(id.public_bytes())})).send().await?.error_for_status()?.json().await?;
     Ok(Config { account_url: account_url.into(), signal_url: signal_url.into(), session: session.into(),
         host_id: r["host_id"].as_str().context("no host_id")?.into(), identity_secret: B64.encode(id.secret_bytes()) })
@@ -96,7 +101,7 @@ pub async fn pairing_url(cfg: &Config) -> Result<String> { pairing_url_as(cfg, &
 /// Same, when the phone reaches the services at different addresses than the desktop does
 /// (development: the emulator sees this PC as 10.0.2.2).
 pub async fn pairing_url_as(cfg: &Config, phone_account_url: &str, phone_signal_url: &str) -> Result<String> {
-    let r: Value = reqwest::Client::new().post(format!("{}/v1/pair/code", cfg.account_url)).bearer_auth(&cfg.session)
+    let r: Value = http_client().post(format!("{}/v1/pair/code", cfg.account_url)).bearer_auth(&cfg.session)
         .json(&json!({"host_id": cfg.host_id})).send().await?.error_for_status()?.json().await?;
     Ok(format!("ente://pair?a={}&s={}&c={}&h={}&f={}", enc(phone_account_url), enc(phone_signal_url),
         enc(r["code"].as_str().context("no code")?), enc(&cfg.host_id), enc(r["host_fp"].as_str().context("no fp")?)))
@@ -112,7 +117,7 @@ enum Dev {
     Secure { chan: Secure, seq: u64 },
 }
 
-type Sink = futures_util::stream::SplitSink<tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>, Message>;
+type Sink = futures_util::stream::SplitSink<tls::Ws, Message>;
 async fn to_dev(sink: &mut Sink, dev: &str, data: Value) -> Result<()> {
     sink.send(Message::Text(json!({"type": "msg", "to": dev, "data": data}).to_string().into())).await?;
     Ok(())
@@ -148,7 +153,8 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
     let jwks: Jwks = http.get(format!("{}/.well-known/jwks.json", cfg.account_url)).send().await?.error_for_status()?.json().await?;
     let verifier = TicketVerifier::from_jwks(&jwks).map_err(|e| anyhow!("{e}"))?;
     let t: Value = http.post(format!("{}/v1/ticket", cfg.account_url)).bearer_auth(&cfg.session).json(&json!({"host_id": cfg.host_id})).send().await?.error_for_status()?.json().await?;
-    let (ws, _) = connect_async(&cfg.signal_url).await?;
+    tls::check_secure(&cfg.account_url, "http")?;
+    let ws = tls::connect(&cfg.signal_url).await?;
     let (mut sink, mut stream) = ws.split();
     sink.send(Message::Text(json!({"type": "hello", "ticket": t["ticket"]}).to_string().into())).await?;
     match stream.next().await {

@@ -100,4 +100,25 @@ sessions of that device. New tickets are refused. The host also checks `epoch` o
   (vault, permission level changes, unpairing) need the phone's biometric or screen lock.
   Any device can be revoked from the desktop at once.
 
+## Transport security (wss)
+- The account session is a 30-day bearer token and tickets are bearer tokens, so neither may cross a
+  network in the clear. Everything outside this computer uses `https` and `wss`.
+- Desktop: plain `http`/`ws` is accepted only for loopback, or when `ENTE_ALLOW_INSECURE_REMOTE=1` is set
+  on purpose. Checked when addresses are saved and again on every connection.
+- Phone: release builds accept only `https`/`wss` (and say so); debug builds also allow cleartext for the
+  emulator. Android release builds block cleartext anyway; only the debug manifest allows it.
+- Certificates are checked against the system trust store, including the host name. `ENTE_EXTRA_CA` names a
+  PEM file with one more authority to trust, for a private deployment. A file with no certificate is an error.
+- Content stays end-to-end encrypted regardless; TLS protects the tokens and the metadata.
+- TLS is terminated by a reverse proxy in front of the account service and Signal (Caddy, nginx), not in them.
+
+## Before a real deployment
+These are known gaps in the service crates, which are libraries today:
+1. Runnable binaries for the account service and Signal (config from the environment, TLS behind a proxy).
+2. A persistent ticket signing key. It is generated on every start now, which invalidates all tickets.
+3. Signal must refresh the account service's JWKS, and learn of revocations when it runs as its own process
+   (today it shares the account service's memory in tests). Until then a revoked phone's live connection ends
+   only when Signal sees the revocation.
+4. A real mail sender for sign-in codes, and rate limits on sign-in and ticket requests.
+
 ## Open questions

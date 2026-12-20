@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-String link(String f) => 'ente://pair?a=${Uri.encodeComponent('https://acct.example')}&s=${Uri.encodeComponent('wss://sig.example/signal')}&c=CODE&h=HOST&f=$f';
+String link(String f, {String a = 'https://acct.example', String sg = 'wss://sig.example/signal'}) => 'ente://pair?a=${Uri.encodeComponent(a)}&s=${Uri.encodeComponent(sg)}&c=CODE&h=HOST&f=$f';
 
 void main() {
   final hostPub = List<int>.generate(32, (i) => i + 1);
@@ -17,6 +17,15 @@ void main() {
     expect(() => PairingLink.parse('ente://pair?a=ftp%3A%2F%2Fx&s=wss%3A%2F%2Fy&c=1&h=2&f=3'), throwsA(isA<PairingException>()));
     final l = PairingLink.parse(link('FP'));
     expect((l.accountUrl, l.signalUrl, l.code, l.hostId), ('https://acct.example', 'wss://sig.example/signal', 'CODE', 'HOST'));
+  });
+
+  test('release builds refuse cleartext servers; debug builds allow them', () {
+    for (final bad in [link('F', a: 'http://acct.example'), link('F', sg: 'ws://sig.example/signal'), link('F', a: 'http://10.0.2.2:8788', sg: 'ws://10.0.2.2:8789/signal')]) {
+      expect(() => PairingLink.parse(bad, allowInsecure: false), throwsA(predicate((e) => e.toString().contains('unencrypted'))), reason: bad);
+      expect(PairingLink.parse(bad, allowInsecure: true).code, 'CODE');
+    }
+    expect(PairingLink.parse(link('F'), allowInsecure: false).signalUrl, startsWith('wss://'));
+    expect(() => PairingLink.parse(link('F', a: 'https://'), allowInsecure: true), throwsA(isA<PairingException>()), reason: 'no host');
   });
 
   test('pairing pins the host key when it matches the QR fingerprint', () async {

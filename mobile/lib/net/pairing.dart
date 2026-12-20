@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:http/http.dart' as http;
 import '../protocol/auth.dart';
 import '../protocol/codec.dart';
@@ -18,15 +19,27 @@ class PairingLink {
   final String accountUrl, signalUrl, code, hostId, hostFp;
   PairingLink(this.accountUrl, this.signalUrl, this.code, this.hostId, this.hostFp);
 
-  static PairingLink parse(String text) {
+  /// Cleartext `http`/`ws` would expose the 30-day session and the tickets to anyone on the network,
+  /// so release builds accept only `https`/`wss`. Debug builds also allow cleartext, for the emulator.
+  static PairingLink parse(String text, {bool allowInsecure = kDebugMode}) {
     final u = Uri.tryParse(text.trim());
     if (u == null || u.scheme != 'ente' || u.host != 'pair') throw PairingException('That is not an Ente pairing code.');
     final q = u.queryParameters;
     final l = PairingLink(q['a'] ?? '', q['s'] ?? '', q['c'] ?? '', q['h'] ?? '', q['f'] ?? '');
     if ([l.accountUrl, l.signalUrl, l.code, l.hostId, l.hostFp].any((x) => x.isEmpty)) throw PairingException('The pairing code is incomplete.');
-    final a = Uri.tryParse(l.accountUrl), s = Uri.tryParse(l.signalUrl);
-    if (a == null || !['http', 'https'].contains(a.scheme) || s == null || !['ws', 'wss'].contains(s.scheme)) throw PairingException('The pairing code has a bad address.');
+    requireSecureTransport(l.accountUrl, l.signalUrl, allowInsecure: allowInsecure);
     return l;
+  }
+}
+
+/// Throws a plain-language [PairingException] unless both addresses are acceptable.
+void requireSecureTransport(String accountUrl, String signalUrl, {bool allowInsecure = kDebugMode}) {
+  final a = Uri.tryParse(accountUrl), s = Uri.tryParse(signalUrl);
+  if (a == null || !['http', 'https'].contains(a.scheme) || a.host.isEmpty || s == null || !['ws', 'wss'].contains(s.scheme) || s.host.isEmpty) {
+    throw PairingException('The pairing code has a bad address.');
+  }
+  if (!allowInsecure && (a.scheme != 'https' || s.scheme != 'wss')) {
+    throw PairingException('This code points to an unencrypted server, so the phone refuses it. Ask for an https:// and wss:// address.');
   }
 }
 

@@ -88,15 +88,19 @@ async fn status(State(r): R) -> Json<Value> {
 }
 
 #[derive(Deserialize)] struct Start { email: String, account_url: Option<String>, signal_url: Option<String> }
-fn url_ok(u: &str, schemes: &[&str]) -> bool { u.split_once("://").is_some_and(|(s, rest)| schemes.contains(&s) && !rest.is_empty() && !u.contains(char::is_whitespace)) }
+/// https/wss only, except for this computer itself (see `ente_remote_host::tls`).
+fn url_ok(u: &str, kind: &str) -> Result<(), (StatusCode, String)> {
+    if u.contains(char::is_whitespace) { return Err((StatusCode::BAD_REQUEST, "The address cannot contain spaces.".into())); }
+    ente_remote_host::tls::check_secure(u, kind).map_err(|e| (StatusCode::BAD_REQUEST, format!("{}: {e}", if kind == "ws" { "Relay address" } else { "Account server address" })))
+}
 
 async fn signin_start(State(r): R, Json(b): Json<Start>) -> Res<StatusCode> {
     if let Some(u) = b.account_url.as_deref().filter(|u| !u.is_empty()) {
-        if !url_ok(u, &["http", "https"]) { return bad("The account server address must start with http:// or https://"); }
+        url_ok(u, "http")?;
         r.rt.store.set_setting("remote.account_url", u.trim_end_matches('/')).map_err(ierr)?;
     }
     if let Some(u) = b.signal_url.as_deref().filter(|u| !u.is_empty()) {
-        if !url_ok(u, &["ws", "wss"]) { return bad("The relay address must start with ws:// or wss://"); }
+        url_ok(u, "ws")?;
         r.rt.store.set_setting("remote.signal_url", u).map_err(ierr)?;
     }
     let (account, signal) = r.urls();

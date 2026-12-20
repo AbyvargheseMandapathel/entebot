@@ -9,6 +9,7 @@ import '../protocol/codec.dart';
 import '../protocol/frame.dart';
 import '../protocol/secure.dart';
 import 'credentials.dart';
+import 'pairing.dart';
 
 enum LinkState { connecting, online, offline, unpaired }
 
@@ -68,6 +69,11 @@ class RemoteConnection extends ChangeNotifier {
   }
 
   Future<void> _connect() async {
+    try {
+      requireSecureTransport(cred.accountUrl, cred.signalUrl); // also covers credentials saved before this rule
+    } on PairingException catch (e) {
+      throw RemoteException(e.message);
+    }
     final tr = await _http.post(Uri.parse('${cred.accountUrl}/v1/ticket'),
         headers: {'content-type': 'application/json', 'authorization': 'Bearer ${cred.session}'}, body: jsonEncode({'host_id': cred.hostId}));
     if (tr.statusCode == 401) {
