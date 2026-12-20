@@ -33,12 +33,14 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 - **Emergency stop.** One button cancels every running turn, denies new tool calls and revokes grants until you resume.
 - **Tamper-evident audit log.** Each decision is written to a hash-chained log stored in SQLite (append-only triggers) and viewable in the app, which also verifies the chain.
 - **Message queue.** Send while an agent is working and your messages are answered in order; nothing is cancelled.
-- **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now). Each agent gets its own browser profile, and can open several named browsers, shown as a card gallery with live previews. Browser actions go through the policy engine: reads are low risk, navigating, clicking and typing need approval under *Ask first*, localhost and private network addresses are blocked, and pages the agent has read are treated as untrusted until your next message.
+- **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now). Each agent gets its own browser profile, and can open several named browsers, shown as a card gallery with live previews. Browsers and their logins stay until you close them, including across restarts. Drag the panel edge to resize it. Browser actions go through the policy engine: reads are low risk, navigating, clicking and typing need approval under *Ask first*, localhost and private network addresses are blocked, and pages the agent has read are treated as untrusted until your next message.
 - **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
 - **Local-first and private.** Loopback-only server, SQLite storage, no telemetry.
 - **Desktop or browser.** A Tauri 2 desktop app, or run the server and open it in a browser.
 
 ## Screenshots
+<p align="center"><img src="docs/screenshots/browser-gallery.png" alt="An agent with three browsers open, shown as cards with live previews" width="860"><br><sub>An agent with several browsers: cards with live previews. Open one to use it full size. Demo data.</sub></p>
+
 <p align="center"><img src="docs/screenshots/browser.png" alt="Ente with the built-in browser open in the sidebar" width="860"><br><sub>The built-in browser in the sidebar. Agents with Browser control can drive it too.</sub></p>
 
 | Light theme | Agent settings and mascot editor |

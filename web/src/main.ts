@@ -506,6 +506,7 @@ setInterval(() => void refreshBrowserUrl(), 1000);
 type BrowserInfo = { name: string; url: string | null; title: string | null };
 let galleryMode = false;
 let pageCount = 0;
+const knownPages = new Map<string, Set<string>>();
 const cards = new Map<string, HTMLElement>();
 const hasPage = (b: BrowserInfo) => !!b.url && b.url !== "about:blank";
 
@@ -553,7 +554,11 @@ async function refreshBrowserTabs(): Promise<void> {
     const list = all.filter(hasPage);
     const before = pageCount;
     pageCount = list.length;
-    if (before < 2 && pageCount >= 2) galleryMode = true; // a second browser opened: show them all
+    const seen = knownPages.get(current.id) ?? new Set<string>();
+    const fresh = list.some((b) => !seen.has(b.name));
+    knownPages.set(current.id, new Set(list.map((b) => b.name)));
+    // A new browser appeared (or we just switched to an agent that has several): show them all.
+    if (pageCount >= 2 && (fresh || before < 2)) galleryMode = true;
     if (pageCount < 2) galleryMode = false;
     if (list.length && !all.some((b) => b.name === browserName())) activeBrowser.set(current.id, list[0].name);
     const host = $("bgallery");
@@ -579,6 +584,20 @@ function setBrowser(open: boolean): void {
   placeBrowser();
 }
 $("bbtn").onclick = () => setBrowser(!browserOpen);
+{
+  const panel = $("bpanel"), grip = $("bgrip");
+  const saved = Number(localStorage.getItem("ente.bw"));
+  if (saved >= 320) panel.style.setProperty("--bw", saved + "px");
+  grip.onpointerdown = (e) => {
+    e.preventDefault(); grip.setPointerCapture(e.pointerId); panel.classList.add("drag");
+    const move = (ev: PointerEvent) => {
+      const w = Math.max(320, Math.min(window.innerWidth - 760, window.innerWidth - ev.clientX));
+      panel.style.setProperty("--bw", w + "px"); localStorage.setItem("ente.bw", String(Math.round(w)));
+    };
+    const up = () => { panel.classList.remove("drag"); grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); };
+    grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up);
+  };
+}
 $("bclose").onclick = () => setBrowser(false);
 const act = (action: string, url?: string) => (current ? post("/api/browser/go", { agent: current.id, browser: browserName(), action, url }) : Promise.resolve());
 $("bback").onclick = () => void act("back");

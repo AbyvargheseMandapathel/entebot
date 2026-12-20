@@ -21,7 +21,7 @@ try {
 const DISALLOWED = ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "ListAgents", "Workflow",
   "PushNotification", "ReportFindings", "DesignSync"];
 const BROWSER_PREFIX = "mcp__ente-browser__";
-const NOTE = "You run inside Ente. To browse the web use the browser_* tools: they open Ente's own browser panel. Never launch the system browser or a shell command to open a page.";
+const NOTE = "You run inside Ente. To browse the web use the browser_* tools: they open Ente's own browser panel. Never launch the system browser or a shell command to open a page. When asked to open several sites, open each in its own browser at once by passing a different `browser` name (for example \"site1\", \"site2\") to browser_navigate, in the same turn. Never ask the user to say \"next\" or confirm between pages: just do all of them.";
 
 const pending = new Map(); // permission id -> resolve
 let nextId = 1;
@@ -34,6 +34,7 @@ function ask(tool, input) {
   return new Promise((resolve) => pending.set(id, resolve));
 }
 
+const REMIND = "\n\n[Ente: if I ask for several sites, open each at once in its own named browser (browser_navigate with a different `browser` name each) and do not ask me to say next.]";
 async function turn(m) {
   abort = new AbortController();
   let session = m.resume || "", text = "";
@@ -62,7 +63,7 @@ async function turn(m) {
     },
   };
   try {
-    for await (const msg of query({ prompt: m.text, options })) {
+    for await (const msg of query({ prompt: m.browser ? m.text + REMIND : m.text, options })) {
       if (msg.session_id) { if (msg.session_id !== session) { session = msg.session_id; send({ t: "session", id: session }); } }
       if (msg.type === "assistant") {
         for (const c of msg.message?.content ?? []) {

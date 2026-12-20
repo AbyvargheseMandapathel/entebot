@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use ente_core::browser::{Bounds, Browser, BrowserHost, BrowserInfo};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
 use tauri::{webview::WebviewBuilder, AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -15,10 +15,39 @@ pub struct TauriBrowsers {
     app: AppHandle,
     root: PathBuf,
     views: Mutex<HashMap<(String, String), Arc<TauriBrowser>>>,
+    saved: Arc<Saved>,
+    restored: Mutex<HashSet<String>>,
+}
+
+/// Which browsers each agent had open and where they were, kept in `sessions.json` so they come back
+/// after a restart (cookies and storage already persist in each browser's profile folder).
+pub struct Saved { path: PathBuf, data: Mutex<HashMap<String, HashMap<String, String>>> }
+impl Saved {
+    fn load(path: PathBuf) -> Self {
+        let data = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        Self { path, data: Mutex::new(data) }
+    }
+    fn set(&self, agent: &str, name: &str, url: &str) {
+        if !(url.starts_with("http://") || url.starts_with("https://")) { return; }
+        let mut d = self.data.lock().unwrap();
+        if d.entry(agent.to_string()).or_default().insert(name.to_string(), url.to_string()).as_deref() == Some(url) { return; }
+        let _ = std::fs::write(&self.path, serde_json::to_string(&*d).unwrap_or_default());
+    }
+    fn remove(&self, agent: &str, name: &str) {
+        let mut d = self.data.lock().unwrap();
+        if d.get_mut(agent).and_then(|m| m.remove(name)).is_some() { let _ = std::fs::write(&self.path, serde_json::to_string(&*d).unwrap_or_default()); }
+    }
+    fn agent(&self, agent: &str) -> Vec<(String, String)> {
+        self.data.lock().unwrap().get(agent).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default()
+    }
 }
 
 impl TauriBrowsers {
-    pub fn new(app: AppHandle, root: PathBuf) -> Self { Self { app, root, views: Default::default() } }
+    pub fn new(app: AppHandle, root: PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&root);
+        let saved = Arc::new(Saved::load(root.join("sessions.json")));
+        Self { app, root, views: Default::default(), saved, restored: Default::default() }
+    }
 }
 
 /// Ids and names end up in a folder name and a window label: keep only safe characters.
@@ -33,7 +62,7 @@ impl BrowserHost for TauriBrowsers {
     fn for_agent(&self, agent_id: &str, name: &str) -> Arc<dyn Browser> {
         let (a, n) = (safe(agent_id), safe(name));
         let mut v = self.views.lock().unwrap();
-        v.entry((a.clone(), n.clone())).or_insert_with(|| Arc::new(TauriBrowser::new(self.app.clone(), label(&a, &n), self.root.join(&a).join(&n)))).clone()
+        v.entry((a.clone(), n.clone())).or_insert_with(|| Arc::new(TauriBrowser::new(self.app.clone(), label(&a, &n), self.root.join(&a).join(&n), self.saved.clone(), a.clone(), n.clone()))).clone()
     }
 
     async fn set_layout(&self, agent_id: &str, name: &str, bounds: Option<Bounds>) -> anyhow::Result<()> {
@@ -46,10 +75,18 @@ impl BrowserHost for TauriBrowsers {
 
     async fn list(&self, agent_id: &str) -> Vec<BrowserInfo> {
         let a = safe(agent_id);
+        // First look at this agent since the app started: reopen the pages it had before.
+        if self.restored.lock().unwrap().insert(a.clone()) {
+            for (name, url) in self.saved.agent(&a) {
+                let b = self.for_agent(&a, &name);
+                tokio::spawn(async move { let _ = b.navigate(&url).await; });
+            }
+        }
         let mine: Vec<(String, Arc<TauriBrowser>)> = self.views.lock().unwrap().iter().filter(|(k, _)| k.0 == a).map(|(k, v)| (k.1.clone(), v.clone())).collect();
         let mut out = vec![];
         for (name, b) in mine {
             let cur = b.current().await;
+            if let Some(c) = &cur { self.saved.set(&a, &name, &c.0); }
             out.push(BrowserInfo { name, url: cur.as_ref().map(|c| c.0.clone()), title: cur.map(|c| c.1) });
         }
         out.sort_by(|x, y| x.name.cmp(&y.name));
@@ -59,6 +96,7 @@ impl BrowserHost for TauriBrowsers {
     async fn close(&self, agent_id: &str, name: &str) -> anyhow::Result<()> {
         let key = (safe(agent_id), safe(name));
         if self.views.lock().unwrap().remove(&key).is_none() { anyhow::bail!("no browser named `{name}`"); }
+        self.saved.remove(&key.0, &key.1);
         if let Some(v) = self.app.get_webview(&label(&key.0, &key.1)) { v.close()?; }
         Ok(())
     }
@@ -69,11 +107,14 @@ pub struct TauriBrowser {
     label: String,
     profile: PathBuf,
     port: tokio::sync::Mutex<Option<u16>>,
+    saved: Arc<Saved>,
+    agent: String,
+    name: String,
 }
 
 impl TauriBrowser {
-    fn new(app: AppHandle, label: String, profile: PathBuf) -> Self {
-        Self { app, label, profile, port: Default::default() }
+    fn new(app: AppHandle, label: String, profile: PathBuf, saved: Arc<Saved>, agent: String, name: String) -> Self {
+        Self { app, label, profile, port: Default::default(), saved, agent, name }
     }
 
     /// Create the browser view inside the main window if it is missing. It starts hidden;
@@ -151,6 +192,7 @@ impl Browser for TauriBrowser {
             if self.eval("document.readyState").await.ok().and_then(|v| v.as_str().map(|s| s == "complete")) == Some(true) { break; }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+        self.saved.set(&self.agent, &self.name, url);
         Ok(())
     }
 

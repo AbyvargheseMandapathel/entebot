@@ -75,7 +75,7 @@
  .plus{width:44px;height:44px;border-radius:50%;background:var(--raised);display:grid;place-items:center;font-size:22px;color:var(--ink2);flex:none}
 
  /* chat */
- main{flex:1;min-width:0;display:flex;flex-direction:column}
+ main{flex:1;min-width:360px;display:flex;flex-direction:column}
  header{height:64px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--app) 88%,transparent);backdrop-filter:blur(12px)}
  #hid{display:flex;align-items:center;gap:12px;border:0;background:none;padding:4px 8px 4px 0;border-radius:12px;min-width:0}
  #hname{font-weight:600;font-size:16px;line-height:20px}
@@ -130,16 +130,18 @@
 
  /* bot panel */
  .chk{display:flex;align-items:center;gap:8px;margin-top:14px;color:var(--ink);cursor:pointer}.chk input{width:auto;margin:0;accent-color:var(--accent)}
- #bpanel{width:0;flex:none;overflow:hidden;background:var(--panel);transition:width .18s ease}
- #bpanel.open{width:520px;border-left:1px solid var(--hair);box-shadow:-12px 0 32px rgba(0,0,0,.08)}
- #bin{width:520px;height:100%;display:flex;flex-direction:column}
+ #bpanel{--bw:520px;position:relative;width:0;flex:none;overflow:hidden;background:var(--panel);transition:width .18s ease}
+ #bpanel.drag{transition:none}
+ #bgrip{position:absolute;left:0;top:0;bottom:0;width:7px;cursor:col-resize;z-index:3}#bgrip:hover,#bpanel.drag #bgrip{background:var(--accent);opacity:.45}
+ #bpanel.open{width:var(--bw);border-left:1px solid var(--hair);box-shadow:-12px 0 32px rgba(0,0,0,.08)}
+ #bin{width:100%;height:100%;display:flex;flex-direction:column}
  #bbar{display:flex;align-items:center;gap:4px;padding:8px 10px;border-bottom:1px solid var(--hair)}
  #bbar input{flex:1;min-width:0;margin:0;height:34px;border-radius:17px;padding:0 14px}
- #bgallery{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
- #bgallery[hidden]{display:none}
- .bcard{border:1px solid var(--hair);border-radius:16px;background:var(--card);overflow:hidden;position:relative;box-shadow:var(--shadow)}
+ #bgallery{container-type:size;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));align-content:start;gap:14px}
+ #bgallery[hidden],#bbar[hidden],#bview[hidden]{display:none}
+ .bcard{height:calc((100cqh - 42px)/2);min-height:150px;display:flex;flex-direction:column;border:1px solid var(--hair);border-radius:16px;background:var(--card);overflow:hidden;position:relative;box-shadow:var(--shadow)}
  .bcard.on{border-color:color-mix(in srgb,var(--accent) 60%,var(--hair))}
- .bcard .shot{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top;background:var(--inset)}
+ .bcard .shot{display:block;flex:1;min-height:0;width:calc(100% + 20px);max-width:none;object-fit:cover;object-position:left top;background:var(--inset)}
  .bcard .cap{padding:10px 14px;font-size:14px;font-weight:600;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .bcard .open{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);opacity:0;transition:opacity .15s;border:0;border-radius:999px;background:rgba(20,20,24,.82);color:#fff;padding:8px 16px;font-size:14px}
  .bcard:hover .open{opacity:1}
@@ -196,7 +198,7 @@
  <div id="status" role="status"></div>
  <form id="composer"><textarea id="t" rows="1" placeholder="Message the agent" autocomplete="off" aria-label="Message"></textarea><button id="send" title="Send" aria-label="Send" disabled>↑</button></form>
 </main>
-<aside id="bpanel" aria-label="Browser"><div id="bin">
+<aside id="bpanel" aria-label="Browser"><div id="bgrip" title="Drag to resize"></div><div id="bin">
  <form id="bbar"><button type="button" class="icon" id="ball" title="All browsers" aria-label="All browsers" hidden>▦</button><button type="button" class="icon" id="bback" title="Back" aria-label="Back">‹</button><button type="button" class="icon" id="bfwd" title="Forward" aria-label="Forward">›</button><button type="button" class="icon" id="breload" title="Reload" aria-label="Reload">⟳</button><input id="burl" placeholder="Search or enter address" aria-label="Address" autocomplete="off" spellcheck="false"><button type="button" class="icon" id="bclose" title="Close" aria-label="Close">✕</button></form>
  <div id="bgallery" hidden></div>
  <div id="bview"><div class="bhint">The page appears here. Agents with Browser control switched on can use it too.</div></div>
