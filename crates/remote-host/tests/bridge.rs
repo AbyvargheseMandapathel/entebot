@@ -36,7 +36,8 @@ async fn stack() -> Stack {
     let code = mail.0.lock().unwrap()[0].clone();
     let v: Value = http.post(format!("{acct}/v1/auth/email/verify")).json(&json!({"email": "me@example.com", "code": code})).send().await.unwrap().json().await.unwrap();
     let host_session = v["session"].as_str().unwrap().to_string();
-    let cfg: Config = enroll(&acct, &sig, &host_session).await.unwrap();
+    let mut cfg: Config = enroll(&acct, &sig, &host_session).await.unwrap();
+    cfg.rtc.bind = vec!["127.0.0.1:0".into()]; // the test machine's loopback is the only network needed
 
     // a real runtime and its API
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -173,4 +174,34 @@ async fn a_grant_cannot_be_used_twice() {
     let (mut b, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
     b.send(Message::Text(json!({"grant": g["grant"]}).to_string().into())).await.unwrap();
     assert_eq!(next_json(&mut b).await["code"], "bad_grant");
+}
+
+#[tokio::test]
+async fn phone_works_over_a_direct_webrtc_channel() {
+    let s = stack().await;
+    let mut p = common::handshake_rtc(&s.signal, &s.ticket, &s.device, s.pinned).await.unwrap();
+    let r = p.rpc("GET", "/api/agents", None).await;
+    assert_eq!((r.status, r.body[0]["name"].as_str()), (200, Some("Aria")));
+    assert_eq!(p.rpc("GET", "/api/vault", None).await.status, 403);
+}
+
+#[tokio::test]
+async fn a_wrong_pin_aborts_the_direct_path_too() {
+    let s = stack().await;
+    assert!(common::handshake_rtc(&s.signal, &s.ticket, &s.device, [9u8; 32]).await.is_err());
+}
+
+#[tokio::test]
+async fn revoking_a_phone_ends_its_direct_session() {
+    let mut s = stack().await;
+    let mut p = common::handshake_rtc(&s.signal, &s.ticket, &s.device, s.pinned).await.unwrap();
+    assert_eq!(p.rpc("GET", "/api/agents", None).await.status, 200);
+    let r = reqwest::Client::new().delete(format!("{}/v1/devices/{}", s.acct, s.device_id)).bearer_auth(&s.host_session).send().await.unwrap();
+    assert_eq!(r.status(), 204);
+    // This in-process Signal learns of the revocation on the phone's next message (a standalone Signal is told at once and
+    // closes the connection itself); it then closes the phone's Signal connection, the host hears it and drops the direct session.
+    p.ws.send(Message::Text(json!({"type": "msg", "data": {}}).to_string().into())).await.unwrap();
+    let end = tokio::time::timeout(std::time::Duration::from_secs(5), async { while p.rtc.as_mut().unwrap().inbox.recv().await.is_some() {} }).await;
+    assert!(end.is_ok(), "the direct channel must close");
+    let _ = &mut s;
 }

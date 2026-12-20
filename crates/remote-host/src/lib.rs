@@ -4,6 +4,8 @@
 pub mod policy;
 pub mod tls;
 mod relay;
+mod session;
+pub mod rtc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use axum::{Router, body::{Body, to_bytes}, http::Request};
@@ -73,6 +75,9 @@ pub struct Config {
     pub session: String,
     /// base64url Ed25519 secret. TODO: move to the OS credential store.
     pub identity_secret: String,
+    /// direct path settings; the environment fills them in at enrolment
+    #[serde(default)]
+    pub rtc: rtc::RtcConfig,
 }
 
 impl Config {
@@ -95,7 +100,7 @@ pub async fn enroll_as(account_url: &str, signal_url: &str, session: &str, id: I
     let r: Value = http_client().post(format!("{account_url}/v1/hosts")).bearer_auth(session)
         .json(&json!({"host_pub": B64.encode(id.public_bytes())})).send().await?.error_for_status()?.json().await?;
     Ok(Config { account_url: account_url.into(), signal_url: signal_url.into(), session: session.into(),
-        host_id: r["host_id"].as_str().context("no host_id")?.into(), identity_secret: B64.encode(id.secret_bytes()) })
+        host_id: r["host_id"].as_str().context("no host_id")?.into(), identity_secret: B64.encode(id.secret_bytes()), rtc: rtc::RtcConfig::from_env() })
 }
 
 fn enc(s: &str) -> String {
@@ -180,6 +185,8 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
     let mut events = rt.events.subscribe();
     let (rpc_tx, mut rpc_rx) = mpsc::unbounded_channel::<(String, RpcResponse)>();
     let mut devs: HashMap<String, Dev> = HashMap::new();
+    let mut directs = rtc::Sessions::default();
+    let (sig_tx, mut sig_rx) = mpsc::unbounded_channel::<(String, Value)>(); // answers from direct-path setup
     let mut relays = relay::Sessions::default(); // dropped with this connection, which ends them
     let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.ping, timing.ping);
     let mut last_seen = tokio::time::Instant::now();
@@ -202,7 +209,7 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
                             let (ch, nonce) = host_challenge(&eph.public());
                             devs.insert(d.into(), Dev::Challenged { nonce, eph });
                             to_dev(&mut sink, d, json!({"t": "challenge", "c": ch})).await?;
-                        } else { devs.remove(d); }
+                        } else { devs.remove(d); directs.stop(d); }
                     }
                     Some("relay_offer") => {
                         // A phone could not reach us directly. One path per session: it will not authenticate over Signal.
@@ -210,6 +217,13 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
                         devs.remove(d);
                         relays.start(relay::Job { url: relay::relay_url(&cfg.signal_url), grant: grant.into(), device: d.into(), host_id: cfg.host_id.clone(),
                             identity: cfg.identity()?, verifier: verifier.clone(), rt: rt.clone(), api: api.clone(), timing });
+                    }
+                    Some("msg") if v["data"]["t"] == "rtc_offer" => {
+                        // The phone wants the direct path. One path per session: it will not authenticate over Signal.
+                        let Some(d) = v["from"].as_str() else { continue };
+                        devs.remove(d);
+                        directs.start(rtc::Job { offer: v["data"]["sdp"].clone(), device: d.into(), host_id: cfg.host_id.clone(), identity: cfg.identity()?,
+                            verifier: verifier.clone(), rt: rt.clone(), api: api.clone(), cfg: cfg.rtc.clone(), signal: sig_tx.clone() });
                     }
                     Some("msg") => {
                         let Some(d) = v["from"].as_str() else { continue };
@@ -246,6 +260,10 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
                     }
                     _ => {}
                 }
+            }
+            a = sig_rx.recv() => {
+                let Some((d, data)) = a else { continue };
+                to_dev(&mut sink, &d, data).await?;
             }
             r = rpc_rx.recv() => {
                 let Some((d, resp)) = r else { continue };

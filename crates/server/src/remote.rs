@@ -48,6 +48,7 @@ impl Remote {
             host_id: st.setting("remote.host_id")?,
             session: st.get_internal("remote.session")?,
             identity_secret: st.get_internal("remote.identity")?,
+            rtc: ente_remote_host::rtc::RtcConfig::from_env(),
         })
     }
 

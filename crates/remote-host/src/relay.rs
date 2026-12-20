@@ -2,18 +2,11 @@
 //! We open `/relay`, and the phone and this computer run the same mutual authentication and end-to-end
 //! encryption as on every other path. Signal forwards ciphertext and cannot read or alter it undetected.
 //! Records travel as binary frames; the handshake is JSON text.
-use crate::{Timing, dispatch, handshake, tls};
-use anyhow::{Context, Result, anyhow, bail};
+use crate::{session::{Ctx, Msg, run_session}, tls, Timing};
+use anyhow::{Result, anyhow, bail};
 use axum::Router;
 use ente_core::runtime::Runtime;
-use ente_remote::{
-    auth::host_challenge,
-    frame::{Channel, Decoder, Frame},
-    identity::Identity,
-    rpc::{EventEnvelope, RpcRequest, RpcResponse},
-    secure::{Channel as Secure, Ephemeral},
-    ticket::TicketVerifier,
-};
+use ente_remote::{identity::Identity, ticket::TicketVerifier};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -21,7 +14,6 @@ use tokio::{sync::mpsc, task::{AbortHandle, JoinSet}};
 use tokio_tungstenite::tungstenite::Message;
 
 const MAX_SESSIONS: usize = 32;
-const STEP: Duration = Duration::from_secs(10);
 
 /// `wss://host/signal` -> `wss://host/relay`
 pub fn relay_url(signal_url: &str) -> String {
@@ -50,13 +42,32 @@ impl Sessions {
     }
 }
 
-async fn next_text(ws: &mut tls::Ws, what: &str) -> Result<Value> {
-    tokio::time::timeout(STEP, async {
-        while let Some(m) = ws.next().await {
-            if let Message::Text(t) = m? { return Ok(serde_json::from_str(&t)?); }
+/// Carry the session's messages over the relay socket, pinging it and giving up when it goes silent.
+async fn pump(mut ws: tls::Ws, inbox: mpsc::Sender<Msg>, mut out: mpsc::Receiver<Msg>, timing: Timing) -> Result<()> {
+    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.ping, timing.ping);
+    let mut last_seen = tokio::time::Instant::now();
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                if last_seen.elapsed() > timing.idle { bail!("the relay went silent"); }
+                ws.send(Message::Ping(Vec::new().into())).await?;
+            }
+            m = ws.next() => {
+                let Some(m) = m else { return Ok(()) };
+                last_seen = tokio::time::Instant::now();
+                match m? {
+                    Message::Text(t) => { if inbox.send(Msg::Text(t.to_string())).await.is_err() { return Ok(()); } }
+                    Message::Binary(b) => { if inbox.send(Msg::Binary(b.to_vec())).await.is_err() { return Ok(()); } }
+                    Message::Close(_) => return Ok(()),
+                    _ => {}
+                }
+            }
+            o = out.recv() => {
+                let Some(o) = o else { return Ok(()) };
+                ws.send(match o { Msg::Text(t) => Message::Text(t.into()), Msg::Binary(b) => Message::Binary(b.into()) }).await?;
+            }
         }
-        bail!("closed while waiting for {what}")
-    }).await.map_err(|_| anyhow!("timed out waiting for {what}"))?
+    }
 }
 
 async fn serve(j: Job) -> Result<()> {
@@ -69,67 +80,11 @@ async fn serve(j: Job) -> Result<()> {
     }).await.map_err(|_| anyhow!("the phone never arrived"))??;
     if first["type"] != "ready" { bail!("relay refused: {first}"); }
 
-    let eph = Ephemeral::generate();
-    let (ch, nonce) = host_challenge(&eph.public());
-    ws.send(Message::Text(json!({"t": "challenge", "c": ch}).to_string().into())).await?;
-    let auth = next_text(&mut ws, "the phone's authentication").await?;
-    if auth["t"] != "auth" { bail!("expected authentication, got {}", auth["t"]); }
-    let mut chan = match handshake(&j.identity, &j.host_id, &j.verifier, nonce, eph, &auth) {
-        Ok((reply, chan)) => { ws.send(Message::Text(json!({"t": "host_auth", "a": reply}).to_string().into())).await?; chan }
-        Err(e) => { let _ = ws.send(Message::Text(json!({"t": "refused"}).to_string().into())).await; bail!("phone {} refused: {e}", j.device); }
-    };
-
-    let (mut sink, mut stream) = ws.split();
-    let mut events = j.rt.events.subscribe();
-    let (tx, mut rx) = mpsc::unbounded_channel::<RpcResponse>();
-    let mut seq = 0u64;
-    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + j.timing.ping, j.timing.ping);
-    let mut last_seen = tokio::time::Instant::now();
-    loop {
-        tokio::select! {
-            _ = tick.tick() => {
-                if last_seen.elapsed() > j.timing.idle { bail!("the relay went silent"); }
-                sink.send(Message::Ping(Vec::new().into())).await?;
-            }
-            m = stream.next() => {
-                let Some(m) = m else { return Ok(()) };
-                last_seen = tokio::time::Instant::now();
-                match m? {
-                    Message::Binary(rec) => {
-                        let mut dec = Decoder::default();
-                        dec.push(&chan.open(&rec).map_err(|e| anyhow!("{e}"))?); // a bad record ends the session; the phone reconnects
-                        let f = dec.next_frame().map_err(|e| anyhow!("{e}"))?.context("short frame")?;
-                        if f.channel == Channel::Rpc {
-                            let (api, tx) = (j.api.clone(), tx.clone());
-                            tokio::spawn(async move {
-                                let resp = match serde_json::from_slice::<RpcRequest>(&f.payload) {
-                                    Ok(r) => dispatch(&api, r).await,
-                                    Err(_) => RpcResponse { id: 0, status: 400, body: json!("bad request") },
-                                };
-                                let _ = tx.send(resp);
-                            });
-                        }
-                    }
-                    Message::Close(_) => return Ok(()),
-                    _ => {}
-                }
-            }
-            r = rx.recv() => {
-                let Some(resp) = r else { continue };
-                send(&mut sink, &mut chan, Frame::new(Channel::Rpc, serde_json::to_vec(&resp)?)).await?;
-            }
-            ev = events.recv() => {
-                let Ok(ev) = ev else { continue };
-                let Ok(event) = serde_json::to_value(&ev) else { continue };
-                seq += 1;
-                send(&mut sink, &mut chan, Frame::new(Channel::Events, serde_json::to_vec(&EventEnvelope { seq, event })?)).await?;
-            }
-        }
+    let (in_tx, in_rx) = mpsc::channel(64);
+    let (out_tx, out_rx) = mpsc::channel(64);
+    let ctx = Ctx { device: j.device, host_id: j.host_id, identity: j.identity, verifier: j.verifier, rt: j.rt, api: j.api };
+    tokio::select! {
+        r = run_session(ctx, in_rx, out_tx) => r,
+        r = pump(ws, in_tx, out_rx, j.timing) => r,
     }
-}
-
-async fn send(sink: &mut futures_util::stream::SplitSink<tls::Ws, Message>, chan: &mut Secure, f: Frame) -> Result<()> {
-    let rec = chan.seal(&f.encode()?).map_err(|e| anyhow!("{e}"))?;
-    sink.send(Message::Binary(rec.into())).await?;
-    Ok(())
 }

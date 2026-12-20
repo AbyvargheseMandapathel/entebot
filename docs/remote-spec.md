@@ -54,6 +54,21 @@ Data never passes through the account service. Signal sees only sizes and timing
 - `desktop`: reserved (browser previews).
 - Framing: 1 byte channel, 4 byte length, payload; JSON for text, binary chunks for files.
 
+## Direct path (WebRTC)
+- The phone sends `{"t":"rtc_offer","sdp":...}` to the host through Signal's normal message
+  forwarding; the host answers `{"t":"rtc_answer","sdp":...}`. Each SDP carries all its ICE
+  candidates (no trickle), so setup is two Signal messages. Signal never sees the data.
+- The phone opens one data channel, `ente`. Frames keep their channel byte (rpc, events, files),
+  so the four logical channels share one reliable ordered channel for now.
+- On it the host runs the same handshake and encryption as on the relay (text JSON for the
+  handshake, then binary records). Nothing about the transport is trusted. Binding the DTLS
+  fingerprints into the auth transcript is a later hardening step.
+- The phone keeps its Signal connection open while connected. When Signal closes it (revocation,
+  or the phone leaving) the host ends the direct session, since no bytes pass through Signal.
+- Host settings: `ENTE_RTC_BIND` (local `ip:port` list, default the LAN address) and `ENTE_STUN`
+  (STUN URLs, default none: nothing is asked of a third party unless set). TURN is phase 5.
+- Host uses the `webrtc` crate 0.21 (async, tokio runtime).
+
 ## Relay fallback
 - The phone sends `{"type":"relay_request"}` on its authenticated `/signal` connection. Signal
   replies `relay_grant` to the phone and sends `relay_offer` (with the device id) to the host.
