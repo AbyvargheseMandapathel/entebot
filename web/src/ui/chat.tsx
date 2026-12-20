@@ -167,12 +167,12 @@ function splitAttachments(text: string): { body: string; files: { name: string; 
   const body = text.replace(ATT, (_m, name: string, path: string) => { files.push({ name, path }); return ""; }).trim();
   return { body, files };
 }
-function Attached({ files }: { files: { name: string; path: string }[] }) {
+function Attached({ files, start }: { files: { name: string; path: string }[]; start?: boolean }) {
   const id = useUi((s) => s.currentId);
   return (
-    <div className="flex flex-wrap justify-end gap-1.5">
+    <div className={cn("flex flex-wrap gap-1.5", start ? "mt-2 justify-start" : "justify-end")}>
       {files.map((f) => isImg(f.path)
-        ? <img key={f.path} src={`/api/agents/${id}/files/${f.path}`} alt={f.name} title={f.name} className="max-h-44 max-w-[240px] rounded-2xl border border-hair object-cover" />
+        ? <img key={f.path} src={`/api/agents/${id}/files/${f.path}`} alt={f.name} title={f.name} className={cn("rounded-2xl border border-hair", start ? "max-h-[420px] max-w-full object-contain" : "max-h-44 max-w-[240px] object-cover")} />
         : <span key={f.path} className="flex items-center gap-1.5 rounded-xl bg-inset px-3 py-2 text-[13px]"><FileText size={14} />{f.name}</span>)}
     </div>
   );
@@ -220,8 +220,9 @@ function Bubble({ m, first, agent, name, retry }: { m: Message; first: boolean; 
       <div className="w-[30px] flex-none">{first && <Face avatar={agent} size={30} />}</div>
       <div className="min-w-0 flex-1">
         {first && <div className="mb-1 flex items-baseline gap-2"><b className="text-[14px] font-semibold">{name}</b><time className="text-[11.5px] text-ink3">{time}</time></div>}
-        <div className="text-[15.5px] leading-[26px] [overflow-wrap:anywhere]"><Rich text={m.text} /></div>
-        {m.id !== "stream" && <div className="-ml-1.5 mt-1 h-7 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100"><Tools text={m.text} retry={retry} /></div>}
+        <div className="text-[15.5px] leading-[26px] [overflow-wrap:anywhere]"><Rich text={body} /></div>
+        {files.length > 0 && <Attached files={files} start />}
+        {m.id !== "stream" && <div className="-ml-1.5 mt-1 h-7 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100"><Tools text={body} retry={retry} /></div>}
       </div>
     </motion.div>
   );

@@ -202,6 +202,20 @@ pub fn blocked_destination(url: &str) -> Option<&'static str> {
 }
 
 /// Run one tool. Errors become tool results with `isError`, so the model can react to them.
+/// The image in a screenshot result goes to the model only. Save a copy in the agent's `attachments`
+/// folder and tell the agent how to put it in the chat, where the user can see it.
+fn share_screenshot(out: &mut Value, workspace: &str) {
+    use base64::Engine;
+    if workspace.is_empty() { return; }
+    let Some(png) = out["content"][0]["data"].as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()) else { return };
+    let file = format!("screenshot-{}.png", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+    let dir = std::path::Path::new(workspace).join("attachments");
+    if std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&file), png)).is_err() { return; }
+    if let Some(c) = out["content"].as_array_mut() {
+        c.push(json!({"type":"text","text":format!("The user cannot see this image by itself. To show it in the chat, put this on its own line in your reply: [attachment: screenshot](attachments/{file})")}));
+    }
+}
+
 pub async fn call_tool(b: &dyn Browser, name: &str, args: &Value) -> Value {
     let res: anyhow::Result<Value> = async {
         Ok(match name {
@@ -314,7 +328,9 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
                 _ => {}
             }
             if name == "browser_navigate" { let _ = rt.events.send(crate::Event::Browser { agent_id: agent_id.to_string(), name: bname.clone(), open: true }); }
-            reply(call_tool(b.as_ref(), name, args).await)
+            let mut out = call_tool(b.as_ref(), name, args).await;
+            if name == "browser_screenshot" { share_screenshot(&mut out, workspace); }
+            reply(out)
         }
         _ => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("method `{method}` not supported")}}),
     })
@@ -323,6 +339,20 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
 #[cfg(test)]
 mod tests {
     use super::blocked_destination as b;
+    #[test] fn a_screenshot_is_saved_for_the_chat_and_the_agent_is_told_how_to_show_it() {
+        use base64::Engine;
+        let ws = std::env::temp_dir().join(format!("ente-shot-{}", uuid::Uuid::new_v4()));
+        let mut out = serde_json::json!({"content":[{"type":"image","data":base64::engine::general_purpose::STANDARD.encode([0x89, b'P', b'N', b'G']),"mimeType":"image/png"}]});
+        super::share_screenshot(&mut out, ws.to_str().unwrap());
+        let hint = out["content"][1]["text"].as_str().unwrap();
+        let name = hint.split("(attachments/").nth(1).unwrap().trim_end_matches(')');
+        assert_eq!(std::fs::read(ws.join("attachments").join(name)).unwrap(), vec![0x89, b'P', b'N', b'G']);
+        assert!(hint.contains("[attachment: screenshot]"));
+        let mut none = serde_json::json!({"content":[{"type":"image","data":"AA==","mimeType":"image/png"}]});
+        super::share_screenshot(&mut none, "");
+        assert_eq!(none["content"].as_array().unwrap().len(), 1, "no workspace: nothing saved, nothing added");
+        let _ = std::fs::remove_dir_all(ws);
+    }
     #[test] fn private_destinations_are_blocked_in_every_spelling() {
         for u in ["http://localhost:8787/", "http://127.0.0.1/", "https://10.0.0.5/", "http://192.168.1.1", "http://172.20.0.1", "http://169.254.169.254/latest",
                   "http://[::1]/", "http://2130706433/", "http://0x7f000001/", "http://0.0.0.0/", "http://user@127.0.0.1/", "http://foo.localhost/", "http://[::ffff:127.0.0.1]/",
