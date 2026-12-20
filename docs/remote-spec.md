@@ -72,7 +72,7 @@ Data never passes through the account service. Signal sees only sizes and timing
 - Revocation closes a phone's relays at once, and is checked on every frame. Idle peers are
   pinged and dropped like on `/signal`. Private mode switches the relay off.
 - Signal keeps no history and cannot read or undetectably alter anything.
-- Not yet: the phone app (Flutter) still uses the Signal path; the 2 s direct-first timer
+- Phone app: uses Signal's own path first; after 2 failed attempts in a row it switches to the relay, and goes back after a failed relay attempt. Not yet: the 2 s direct-first timer
   needs WebRTC, which is not built yet.
 
 ## Recovery

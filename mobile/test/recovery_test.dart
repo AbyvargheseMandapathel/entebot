@@ -30,6 +30,7 @@ const cred = Credentials(
 );
 
 void main() {
+  relayAddressTests();
   group('Backoff', () {
     test('doubles up to the ceiling and resets', () {
       final b = Backoff(min: const Duration(seconds: 1), max: const Duration(seconds: 8), jitter: 0);
@@ -129,6 +130,16 @@ void main() {
       conn.reconnectNow();
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(calls, 1);
+    });
+  });
+}
+
+void relayAddressTests() {
+  group('relayUrlFor', () {
+    test('swaps the signal path for the relay path', () {
+      expect(relayUrlFor('wss://sig.example/signal'), 'wss://sig.example/relay');
+      expect(relayUrlFor('ws://127.0.0.1:8789/signal'), 'ws://127.0.0.1:8789/relay');
+      expect(relayUrlFor('wss://sig.example/'), 'wss://sig.example/relay');
     });
   });
 }
