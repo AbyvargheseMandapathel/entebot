@@ -163,3 +163,19 @@ async fn each_agent_drives_its_own_browser() {
     assert!(!logs[&format!("{}/main", a.id)].log.lock().unwrap().iter().any(|l| l.contains("b.example")), "agent a never touches b's browser");
     assert!(logs[&format!("{}/main", b.id)].log.lock().unwrap().contains(&"nav https://b.example".to_string()));
 }
+
+#[tokio::test]
+async fn a_screenshot_is_posted_to_the_chat_so_the_user_sees_it() {
+    let rt = rt();
+    rt.set_browser(Arc::new(SingleBrowser(Arc::new(Fake::default()))));
+    let ws = std::env::temp_dir().join(format!("ente-shot-{}", uuid::Uuid::new_v4()));
+    let a = rt.store.create_agent("shots", "", "opencode", "", ws.to_str().unwrap()).unwrap();
+    let r = handle_mcp(&rt, &a.id, call("browser_screenshot", json!({}))).await.unwrap();
+    assert_eq!(r["result"]["content"][0]["type"], "image");
+    let msgs = rt.store.messages(&a.id, 10).unwrap();
+    let m = msgs.iter().find(|m| m.role == "assistant").expect("a chat message with the screenshot");
+    let path = m.text.split("(attachments/").nth(1).unwrap().trim_end_matches(')');
+    assert!(m.text.starts_with("[attachment: screenshot]"));
+    assert_eq!(std::fs::read(ws.join("attachments").join(path)).unwrap(), vec![0x89, b'P', b'N', b'G']);
+    let _ = std::fs::remove_dir_all(ws);
+}

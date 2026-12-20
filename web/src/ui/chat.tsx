@@ -220,7 +220,7 @@ function Bubble({ m, first, agent, name, retry }: { m: Message; first: boolean; 
       <div className="w-[30px] flex-none">{first && <Face avatar={agent} size={30} />}</div>
       <div className="min-w-0 flex-1">
         {first && <div className="mb-1 flex items-baseline gap-2"><b className="text-[14px] font-semibold">{name}</b><time className="text-[11.5px] text-ink3">{time}</time></div>}
-        <div className="text-[15.5px] leading-[26px] [overflow-wrap:anywhere]"><Rich text={body} /></div>
+        {body && <div className="text-[15.5px] leading-[26px] [overflow-wrap:anywhere]"><Rich text={body} /></div>}
         {files.length > 0 && <Attached files={files} start />}
         {m.id !== "stream" && <div className="-ml-1.5 mt-1 h-7 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100"><Tools text={body} retry={retry} /></div>}
       </div>
