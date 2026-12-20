@@ -11,7 +11,24 @@ fn main() {
             std::fs::create_dir_all(&data)?;
             // Bundled UI (installed) or the workspace build (dev).
             let web = app.path().resource_dir()?.join("web");
-            let web = if web.join("index.html").exists() { web } else { PathBuf::from("web/dist") };
+            let web = if web.join("index.html").exists() { web } else {
+                // A bare exe (not installed) has no resource folder: unpack the UI embedded in the binary,
+                // so it works from any folder, not only the repo root.
+                let out = data.join("web");
+                let _ = std::fs::remove_dir_all(&out);
+                // iter() yields the stored (compressed) bytes; get() returns them decompressed.
+                let resolver = app.asset_resolver();
+                let paths: Vec<String> = resolver.iter().map(|(p, _)| p.to_string()).collect();
+                for path in paths {
+                    let rel = path.trim_start_matches('/');
+                    if rel.is_empty() || rel.split('/').any(|p| p == "..") { continue; }
+                    let Some(asset) = resolver.get(path.clone()) else { continue };
+                    let dest = out.join(rel);
+                    if let Some(dir) = dest.parent() { std::fs::create_dir_all(dir)?; }
+                    std::fs::write(dest, asset.bytes)?;
+                }
+                if out.join("index.html").exists() { out } else { PathBuf::from("web/dist") }
+            };
             // Pick up data from before the rename (Kootu): its folder sits beside ours.
             if let Some(parent) = data.parent() {
                 let _ = entebot_server::migrate_legacy_db(&parent.join("app.kootu.desktop").join("kootu.db"), &data.join("entebot.db"));
