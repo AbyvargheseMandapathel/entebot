@@ -57,3 +57,23 @@ async fn an_agent_can_schedule_a_one_time_reminder_but_not_read_secrets() {
     rt.run_due_tasks().await;
     assert_eq!(rt.store.messages(&a.id, 10).unwrap().len(), 2, "and it does not run again");
 }
+
+#[tokio::test]
+async fn an_agent_hands_a_task_over_and_gets_the_answer_back() {
+    let dir = std::env::temp_dir().join(format!("ente-handoff-{}", std::process::id()));
+    let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
+    let boss = rt.store.create_agent("boss", "", "default", "", dir.to_str().unwrap()).unwrap();
+    let worker = rt.store.create_agent("worker", "", "default", "", dir.to_str().unwrap()).unwrap();
+    let go = |from: &str, to: &str| { let (rt, from, to) = (rt.clone(), from.to_string(), to.to_string()); async move { ente_core::handoff::call(&rt, &from, "delegate_to_agent", &serde_json::json!({"agent": to, "task": "count the files"})).await } };
+    assert!(go(&boss.id, "nobody").await["isError"] == true);
+    assert!(go(&boss.id, &boss.id).await["isError"] == true, "no handing a task to yourself");
+    let r = go(&boss.id, "WORKER").await;
+    assert!(r["isError"].is_null(), "{r}");
+    let back = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop { if rt.store.messages(&boss.id, 10).unwrap().iter().any(|m| m.text.starts_with("[Reply from worker]")) { break; } tokio::time::sleep(std::time::Duration::from_millis(50)).await; }
+    }).await;
+    assert!(back.is_ok(), "the worker's answer reaches the boss");
+    let w = rt.store.messages(&worker.id, 10).unwrap();
+    assert!(w[0].text.starts_with("[Task from boss]") && w[0].text.contains("count the files"));
+    assert!(go(&worker.id, &boss.id).await["isError"].is_null(), "once it is idle again, the worker may hand a task to the boss");
+}

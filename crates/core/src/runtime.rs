@@ -3,6 +3,11 @@ use crate::{acp::AcpClient, backends, broker::Broker, driver::{Driver, TurnCtx, 
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{broadcast, mpsc, Mutex};
 
+/// A task one agent handed to another: the answer goes back to `from`.
+#[derive(Clone, Debug)]
+pub struct Handoff { pub from: String, /// Every agent upstream, `from` included.
+    pub chain: Vec<String> }
+
 pub struct Runtime {
     pub store: Arc<Store>,
     provider: Arc<Provider>,
@@ -23,6 +28,10 @@ pub struct Runtime {
     mcp_tokens: std::sync::Mutex<HashMap<String, String>>,
     /// Messages waiting for their turn, per agent, oldest first. A turn answers the oldest one.
     inbox: std::sync::Mutex<HashMap<String, std::collections::VecDeque<String>>>,
+    /// Per agent, aligned with `inbox`: Some when the message is a task another agent handed over.
+    marks: std::sync::Mutex<HashMap<String, std::collections::VecDeque<Option<Handoff>>>>,
+    /// The handoff chain an agent is serving right now (empty for the user's own messages).
+    serving: std::sync::Mutex<HashMap<String, Vec<String>>>,
     /// Agents whose next turn runs without a provider session (after an edit): it gets the conversation as context.
     rehydrate: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Agents with a turn in progress.
@@ -47,6 +56,8 @@ impl Runtime {
             mcp_base: Default::default(),
             mcp_tokens: Default::default(),
             inbox: Default::default(),
+            marks: Default::default(),
+            serving: Default::default(),
             rehydrate: Default::default(),
             busy: Default::default(),
         })
@@ -78,10 +89,13 @@ impl Runtime {
 
     /// Like `send`, but the agent receives `actual` while the chat history keeps `shown`. Scheduled tasks use it so
     /// a secret filled in from the vault is never written to the saved conversation.
-    async fn send_as(self: &Arc<Self>, agent_id: &str, shown: &str, actual: &str) -> anyhow::Result<()> {
+    async fn send_as(self: &Arc<Self>, agent_id: &str, shown: &str, actual: &str) -> anyhow::Result<()> { self.send_marked(agent_id, shown, actual, None).await }
+
+    pub(crate) async fn send_marked(self: &Arc<Self>, agent_id: &str, shown: &str, actual: &str, mark: Option<Handoff>) -> anyhow::Result<()> {
         self.broker.clear_untrusted(agent_id); // the user is steering again
         let m = self.store.add_message(agent_id, "user", shown)?;
         self.inbox.lock().unwrap().entry(agent_id.to_string()).or_default().push_back(actual.to_string());
+        self.marks.lock().unwrap().entry(agent_id.to_string()).or_default().push_back(mark);
         let _ = self.events.send(Event::Message(m));
         let mut qs = self.queues.lock().await;
         let tx = qs.entry(agent_id.to_string()).or_insert_with(|| self.spawn_worker(agent_id.to_string()));
@@ -100,6 +114,8 @@ impl Runtime {
             }
         });
     }
+    /// The handoff chain `agent_id` is serving right now.
+    pub(crate) fn serving_chain(&self, agent_id: &str) -> Vec<String> { self.serving.lock().unwrap().get(agent_id).cloned().unwrap_or_default() }
     pub async fn run_due_tasks(self: &Arc<Self>) {
         let now = crate::store::now_ms();
         for t in self.store.tasks().into_iter().filter(|t| t.enabled && t.next_run <= now) { let _ = self.run_task(&t.id).await; }
@@ -138,6 +154,7 @@ impl Runtime {
         let m = self.store.delete_messages_from(agent_id, message_id)?.ok_or_else(|| anyhow::anyhow!("message not found"))?;
         if m.role != "user" { anyhow::bail!("only your own messages can be edited"); }
         self.inbox.lock().unwrap().remove(agent_id);
+        self.marks.lock().unwrap().remove(agent_id);
         self.store.set_session_id(agent_id, "")?;
         self.reset(agent_id).await;
         self.rehydrate.lock().unwrap().insert(agent_id.to_string());
@@ -152,8 +169,12 @@ impl Runtime {
             while rx.recv().await.is_some() {
                 let _ = rt.events.send(Event::Thinking { agent_id: agent_id.clone(), on: true });
                 rt.busy.lock().unwrap().insert(agent_id.clone());
+                let mark = rt.marks.lock().unwrap().get_mut(&agent_id).and_then(|q| q.pop_front()).flatten();
+                match &mark { Some(h) => { rt.serving.lock().unwrap().insert(agent_id.clone(), h.chain.clone()); } None => { rt.serving.lock().unwrap().remove(&agent_id); } }
                 let res = rt.turn(&agent_id).await;
                 rt.busy.lock().unwrap().remove(&agent_id);
+                rt.serving.lock().unwrap().remove(&agent_id);
+                if let Some(h) = mark { crate::handoff::reply(&rt, &agent_id, &h, res.as_ref().err().map(|e| e.to_string())).await; }
                 if let Err(e) = res {
                     // Persist the failure so it survives a reload, then tell live clients.
                     let msg = e.to_string();

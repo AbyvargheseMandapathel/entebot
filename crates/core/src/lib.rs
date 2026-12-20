@@ -5,6 +5,7 @@ pub mod browser;
 pub mod broker;
 pub mod chat;
 pub mod driver;
+pub mod handoff;
 pub mod provider;
 pub mod schedule;
 pub mod sdk;
