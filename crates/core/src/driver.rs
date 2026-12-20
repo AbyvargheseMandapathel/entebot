@@ -14,6 +14,8 @@ pub enum TurnEvent {
     Tool { title: String },
     /// A notice that is not an error (for example, a model switch that was refused).
     Note { text: String },
+    /// A piece of the reply as it is written. Sent to clients live, never saved: the final message is.
+    Delta { text: String },
 }
 
 /// Per-turn context handed to a driver: who is asking, and how to answer permission requests.

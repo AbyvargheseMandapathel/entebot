@@ -3,12 +3,11 @@ import type { Agent, Backend } from "./types";
 import { actions, closePanel, getState, openPanel, setState } from "./ui/store";
 import { backendLabel as backendLabelOf, modelLine as modelLineOf } from "./ui/util";
 
-interface Message { id: string; agent_id: string; role: string; text: string; ts: number }
-interface PermOption { id: string; name: string; kind: string }
+import type { Message, PermOption } from "./types";
 type Ev =
   | { type: "message" } & Message
   | { type: "thinking"; agent_id: string; on: boolean }
-  | { type: "turn"; agent_id: string; event: { kind: "tool"; title: string } | { kind: "note"; text: string } }
+  | { type: "turn"; agent_id: string; event: { kind: "tool"; title: string } | { kind: "note"; text: string } | { kind: "delta"; text: string } }
   | { type: "permission"; agent_id: string; request_id: string; title: string; options: PermOption[] }
   | { type: "permission_resolved"; agent_id: string; request_id: string }
   | { type: "error"; agent_id: string; error: string }
@@ -16,11 +15,8 @@ type Ev =
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = (id: string) => $<HTMLInputElement>(id);
-const text = (tag: string, cls: string, t: string) => Object.assign(document.createElement(tag), { className: cls, textContent: t });
 
 let current: Agent | null = null;
-let last: Message | null = null; // previous rendered message, for grouping
-let typing: HTMLElement | null = null;
 const working = new Set<string>(); // agents with a turn in flight
 let browserAvailable = false; // only the desktop app has a browser window
 fetch("/api/browser").then((r) => r.json()).then((j: { available: boolean }) => { browserAvailable = !!j.available; setState({ browserAvailable }); }).catch(() => {});
@@ -29,7 +25,7 @@ fetch("/api/browser").then((r) => r.json()).then((j: { available: boolean }) => 
 const showStopped = (on: boolean) => {
   setState({ estop: on });
   if (on) setStatus("Emergency stop is on. Agents cannot act until you resume.", true);
-  else if ($("status").className === "err" && $("status").textContent?.startsWith("Emergency stop")) setStatus("");
+  else if (getState().status.err && getState().status.text.startsWith("Emergency stop")) setStatus("");
 };
 fetch("/api/emergency").then((r) => r.json()).then((j: { stopped: boolean }) => { setState({ estop: j.stopped }); if (j.stopped) showStopped(true); }).catch(() => {});
 actions.toggleEstop = async () => {
@@ -56,158 +52,39 @@ const face = (a: Agent, size: number, isWorking = false) => mascot(avatarOf(a), 
 const modelLine = (a: Agent) => modelLineOf(backends(), a);
 void backendLabelOf;
 
-// ts may be seconds or milliseconds.
-const toDate = (ts: number) => new Date(ts < 1e12 ? ts * 1000 : ts);
-const nearBottom = () => { const l = $("log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 80; };
-const toBottom = () => { $("log").scrollTop = $("log").scrollHeight; };
-const setStatus = (t: string, err = false) => { $("status").textContent = t; $("status").className = err ? "err" : ""; };
-function shortTime(ts: number): string {
-  const d = toDate(ts), now = new Date();
-  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
+const setStatus = (t: string, err = false) => setState({ status: { text: t, err } });
 
-/** Render reply text: fenced code becomes <pre>, everything else stays plain text. Never innerHTML. */
-function renderText(el: HTMLElement, t: string) {
-  const parts = t.split("```");
-  if (parts.length < 3) { el.append(t); return; }
-  parts.forEach((p, i) => {
-    if (i % 2 === 0) { if (p) el.append(p.replace(/^\n+|\n+$/g, "")); return; }
-    const pre = document.createElement("pre");
-    const code = document.createElement("code");
-    code.textContent = p.replace(/^[^\n]*\n/, "").replace(/\n$/, ""); // drop the language tag line
-    pre.append(code);
-    el.append(pre);
-  });
-}
-
-// ---- messages ------------------------------------------------------------------------
-function addBubble(m: Message) {
-  const log = $("log");
-  log.querySelector(".empty")?.remove();
-  const stick = nearBottom() || m.role === "user";
-  const d = toDate(m.ts);
-  if (!last || toDate(last.ts).toDateString() !== d.toDateString()) {
-    log.append(text("div", "day", d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })));
+async function sendText(t: string): Promise<string | null> {
+  if (!current || !t.trim()) return null;
+  const agent = current;
+  // Show the message at once; the server's copy replaces it when the event arrives.
+  const temp: Message = { id: `tmp-${Date.now()}`, agent_id: agent.id, role: "user", text: t, ts: Date.now() };
+  setState({ messages: [...getState().messages, temp] });
+  try { await api(`/api/agents/${agent.id}/messages`, { method: "POST", body: JSON.stringify({ text: t }) }); return null; }
+  catch (err) {
+    setState({ messages: getState().messages.filter((m) => m.id !== temp.id) });
+    setStatus(`send failed: ${(err as Error).message}`, true);
+    return (err as Error).message;
   }
-  const first = last?.role !== m.role;
-  const el = document.createElement("div");
-  el.className = `m ${m.role}${first ? " first" : ""}`;
-  const time = text("time", "", d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
-  if (m.role === "assistant" && current) {
-    // The mascot sits beside the last bubble of a run, like a chat contact.
-    el.append(text("span", "gap", ""));
-    const bub = document.createElement("div");
-    bub.className = "bub";
-    renderText(bub, m.text);
-    el.append(bub, time);
-    const prev = typing ? typing.previousElementSibling : log.lastElementChild;
-    if (prev?.classList.contains("assistant")) prev.querySelector(".mascot")?.replaceWith(text("span", "gap", ""));
-    el.querySelector(".gap")?.replaceWith(face(current, 30));
-  } else {
-    renderText(el, m.text);
-    el.append(time);
-  }
-  typing ? typing.before(el) : log.append(el);
-  last = m;
-  if (stick) toBottom();
 }
-
-const input = $<HTMLTextAreaElement>("t");
-// The round button is Stop only while the agent works AND the box is empty. With text in the box it
-// sends: the message joins the agent's queue and runs after the current reply (first in, first out).
-function paintSend() {
-  const send = $<HTMLButtonElement>("send");
-  const hasText = !!input.value.trim();
-  const stop = !!typing && !hasText;
-  send.classList.toggle("stop", stop);
-  send.title = stop ? "Stop" : typing ? "Send (queued after the current reply)" : "Send";
-  send.textContent = stop ? "■" : "↑";
-  send.disabled = !stop && !hasText;
-}
-function setTyping(on: boolean) {
-  if (on && !typing && current) {
-    typing = document.createElement("div");
-    typing.className = "typing";
-    const dots = document.createElement("div");
-    dots.className = "dots";
-    dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
-    typing.append(face(current, 30, true), dots);
-    $("log").append(typing);
-    toBottom();
-  } else if (!on && typing) {
-    typing.remove();
-    typing = null;
-  }
-  paintSend();
-}
-
-const kindLabel = (k: string) => ({ allow_once: "Allow once", allow_always: "Always allow", reject_once: "Reject", reject_always: "Always reject" } as Record<string, string>)[k] ?? k;
-
-// Approval card for one parked permission request (Ask first). Text only, never innerHTML.
-function showPermission(p: { request_id: string; title: string; options: PermOption[] }) {
-  if (document.getElementById(`perm-${p.request_id}`)) return;
-  const card = document.createElement("div");
-  card.className = "perm";
-  card.id = `perm-${p.request_id}`;
-  const acts = document.createElement("div");
-  acts.className = "acts";
-  for (const o of p.options) {
-    const b = Object.assign(document.createElement("button"), { type: "button", textContent: o.name || kindLabel(o.kind) });
-    b.className = `btn${o.kind.startsWith("allow") ? " primary" : " deny"}`;
-    b.onclick = async () => {
-      acts.querySelectorAll("button").forEach((x) => ((x as HTMLButtonElement).disabled = true));
-      try { await api(`/api/permissions/${p.request_id}`, { method: "POST", body: JSON.stringify({ option_id: o.id }) }); }
-      catch { card.remove(); } // already answered elsewhere
-    };
-    acts.append(b);
-  }
-  card.append(text("div", "q", "The agent wants to:"), text("div", "tt", p.title), acts);
-  typing ? typing.before(card) : $("log").append(card);
-  toBottom();
-}
-
-const SUGGESTIONS = ["Introduce yourself", "What can you help me with?", "Look around your workspace and tell me what you see"];
-async function sendText(t: string) {
-  if (!current || !t.trim()) return;
-  try { await api(`/api/agents/${current.id}/messages`, { method: "POST", body: JSON.stringify({ text: t }) }); }
-  catch (err) { setStatus(`send failed: ${(err as Error).message}`, true); }
-}
-
-function showEmpty(a: Agent) {
-  const e = document.createElement("div");
-  e.className = "empty";
-  const chips = document.createElement("div");
-  chips.className = "chips";
-  for (const s of SUGGESTIONS) {
-    const c = text("button", "chip", s);
-    (c as HTMLButtonElement).type = "button";
-    c.onclick = () => void sendText(s);
-    chips.append(c);
-  }
-  e.append(face(a, 112), text("b", "", a.name), text("span", "", `${modelLine(a)}. Say hi to start.`), chips);
-  $("log").append(e);
-}
-
-function paintHeader(a: Agent) { input.placeholder = `Message ${a.name}`; }
+actions.send = sendText;
+actions.cancel = async () => {
+  if (!current) return;
+  try { await api(`/api/agents/${current.id}/cancel`, { method: "POST" }); }
+  catch { setStatus("nothing to stop (this backend cannot cancel)"); }
+};
 
 async function select(a: Agent) {
   current = a;
-  setState({ currentId: a.id });
-  last = null;
-  typing = null;
-  $("log").replaceChildren();
-  setStatus("");
-  paintHeader(a);
-  const msgs = await api<Message[]>(`/api/agents/${a.id}/messages`);
-  if (!msgs.length) showEmpty(a);
-  msgs.forEach(addBubble);
-  toBottom();
-  if (working.has(a.id)) setTyping(true);
-  (await api<{ request_id: string; title: string; options: PermOption[] }[]>(`/api/agents/${a.id}/permissions`)).forEach(showPermission);
+  setState({ currentId: a.id, messages: [], perms: [], typing: false, streaming: "", status: { text: "", err: false } });
+  const [msgs, perms] = await Promise.all([
+    api<Message[]>(`/api/agents/${a.id}/messages`),
+    api<{ request_id: string; title: string; options: PermOption[] }[]>(`/api/agents/${a.id}/permissions`),
+  ]);
+  if (current?.id !== a.id) return; // switched again while loading
+  setState({ messages: msgs, perms, typing: working.has(a.id) });
   await renderAgents();
   if (getState().panel.open && getState().panel.agent) openPanel(a);
-  input.focus();
 }
 
 // ---- agents (the sidebar, header and settings panel are React screens in ./ui) ----
@@ -222,41 +99,6 @@ actions.select = (a) => void select(a);
 actions.saved = (a) => void select(a);
 actions.status = setStatus;
 
-// ---- composer ------------------------------------------------------------------------
-const sync = () => {
-  input.style.height = "auto";
-  input.style.height = `${input.scrollHeight}px`;
-  paintSend();
-};
-input.oninput = sync;
-input.onkeydown = (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $<HTMLFormElement>("composer").requestSubmit(); }
-};
-
-$("composer").onsubmit = async (e) => {
-  e.preventDefault();
-  const t = input.value.trim();
-  if (typing && current && !t) {
-    // Working and nothing typed: the button is "Stop".
-    api(`/api/agents/${current.id}/cancel`, { method: "POST" }).catch(() => setStatus("nothing to stop (this backend cannot cancel)"));
-    return;
-  }
-  if (!current || !t) return;
-  if (typing) setStatus("Queued: it runs after the current reply.");
-  input.value = "";
-  sync();
-  try {
-    await api(`/api/agents/${current.id}/messages`, { method: "POST", body: JSON.stringify({ text: t }) });
-  } catch (err) {
-    input.value = t; // restore so nothing is lost
-    sync();
-    setStatus(`send failed: ${(err as Error).message}`, true);
-  }
-};
-
-$("log").onscroll = () => { $("down").style.display = nearBottom() ? "none" : "block"; };
-$("down").onclick = toBottom;
-
 // One SSE stream drives all UI updates, the server is the source of truth.
 new EventSource("/api/events").onmessage = (e) => {
   const ev = JSON.parse(e.data) as Ev;
@@ -267,12 +109,18 @@ new EventSource("/api/events").onmessage = (e) => {
   }
   if (ev.type === "message" || ev.type === "thinking") void renderAgents(); // refreshes previews and the working dot
   if (ev.type !== "message" && ev.agent_id !== current?.id) return;
-  if (ev.type === "message" && ev.agent_id === current?.id) { setStatus(""); addBubble(ev); }
-  if (ev.type === "thinking") { setTyping(ev.on); if (!ev.on) setStatus(""); }
+  if (ev.type === "message" && ev.agent_id === current?.id) {
+    const msgs = getState().messages;
+    // The server's copy of a message we already showed replaces our placeholder.
+    const withoutTemp = ev.role === "user" ? msgs.filter((m) => !(m.id.startsWith("tmp-") && m.text === ev.text)) : msgs;
+    if (!withoutTemp.some((m) => m.id === ev.id)) setState({ messages: [...withoutTemp, ev], streaming: ev.role === "assistant" ? "" : getState().streaming, status: { text: "", err: false } });
+  }
+  if (ev.type === "thinking") { setState(ev.on ? { typing: true } : { typing: false, streaming: "" }); if (!ev.on) setStatus(""); }
+  if (ev.type === "turn" && ev.event.kind === "delta") { setState({ streaming: getState().streaming + ev.event.text }); return; }
   if (ev.type === "turn") setStatus(ev.event.kind === "tool" ? ev.event.title : ev.event.text);
-  if (ev.type === "permission") showPermission(ev);
-  if (ev.type === "permission_resolved") document.getElementById(`perm-${ev.request_id}`)?.remove();
-  if (ev.type === "error") { setTyping(false); setStatus(ev.error.split("\n")[0], true); }
+  if (ev.type === "permission") { if (!getState().perms.some((p) => p.request_id === ev.request_id)) setState({ perms: [...getState().perms, ev] }); }
+  if (ev.type === "permission_resolved") setState({ perms: getState().perms.filter((p) => p.request_id !== ev.request_id) });
+  if (ev.type === "error") { setState({ typing: false, streaming: "" }); setStatus(ev.error.split("\n")[0], true); }
 };
 
 void renderAgents();

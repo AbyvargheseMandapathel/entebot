@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { Agent, Backend } from "../types";
+import type { Agent, Backend, Message, Perm } from "../types";
 
 /** State shared between the plain-TypeScript app and the React screens. main.ts writes it; React reads it. */
 export interface UiState {
@@ -10,6 +10,13 @@ export interface UiState {
   estop: boolean;
   browserAvailable: boolean;
   browserOpen: boolean;
+  /** The open conversation. */
+  messages: Message[];
+  perms: Perm[];
+  typing: boolean;
+  /** The reply so far, while the model is still writing it. */
+  streaming: string;
+  status: { text: string; err: boolean };
   /** The settings panel: `agent` null means "new agent". `nonce` restarts the form each time it opens. */
   panel: { open: boolean; agent: Agent | null; nonce: number };
 }
@@ -17,6 +24,7 @@ export interface UiState {
 let state: UiState = {
   agents: [], currentId: null, working: [], backends: [], estop: false, browserAvailable: false, browserOpen: false,
   panel: { open: false, agent: null, nonce: 0 },
+  messages: [], perms: [], typing: false, streaming: "", status: { text: "", err: false },
 };
 const subs = new Set<() => void>();
 export const getState = () => state;
@@ -31,6 +39,9 @@ export const actions = {
   toggleBrowser: () => {},
   toggleEstop: () => {},
   saved: (_a: Agent) => {},
+  /** Send a message to the open agent. Resolves to an error message, or null when it went through. */
+  send: async (_t: string): Promise<string | null> => null,
+  cancel: async () => {},
   status: (_t: string, _err?: boolean) => {},
 };
 

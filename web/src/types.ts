@@ -5,3 +5,6 @@ export interface Agent {
   command: string; access: string; browser?: boolean; avatar: string; last_text?: string | null; last_ts?: number | null;
 }
 export interface Backend { protocol: string; id: string; label: string; command: string; installed: boolean; install_kind: string; install_ref: string }
+export interface Message { id: string; agent_id: string; role: string; text: string; ts: number }
+export interface PermOption { id: string; name: string; kind: string }
+export interface Perm { request_id: string; title: string; options: PermOption[] }

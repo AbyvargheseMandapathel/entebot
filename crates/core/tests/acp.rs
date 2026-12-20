@@ -124,3 +124,15 @@ async fn full_access_restores_the_start_mode() {
     let back = c.prompt("2", &ctx(), &mut |_| {}).await.unwrap();
     assert!(back.contains("mode=auto"), "{back}");
 }
+
+/// Regression: a resumed session (`session/load`) must still learn that the model is a config option,
+/// or `set_model` falls back to `session/set_model`, which such agents do not have.
+#[tokio::test]
+async fn set_model_works_after_resuming_a_session() {
+    if !node_available() { return; }
+    let cmd = format!("{} --config-model", fake_cmd());
+    let c = AcpClient::start(&cmd, &tmp("resume-model"), Some("s1")).await.unwrap();
+    c.set_model("m-2").await.unwrap();
+    assert!(c.prompt("x", &ctx(), &mut |_| {}).await.unwrap().contains("model=m-2"));
+    assert!(c.models.iter().any(|m| m.id == "m-2"), "model list is learned on resume too");
+}

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { AuditDialog } from "./audit-dialog";
 import { AgentPanel } from "./agent-panel";
+import { Chat } from "./chat";
 import { Header } from "./header";
 import { KeysDialog } from "./keys-dialog";
 import { useUi } from "./store";
@@ -32,7 +33,7 @@ function App() {
 export function mountUi(): void {
   const el = document.getElementById("react-root");
   if (el) createRoot(el).render(<StrictMode><App /></StrictMode>);
-  for (const [id, C] of [["side-root", Sidebar], ["hdr-root", Header], ["panel-root", AgentPanel]] as const) {
+  for (const [id, C] of [["side-root", Sidebar], ["hdr-root", Header], ["panel-root", AgentPanel], ["chat-root", Chat]] as const) {
     const t = document.getElementById(id);
     if (t) createRoot(t).render(<StrictMode><C /></StrictMode>);
   }

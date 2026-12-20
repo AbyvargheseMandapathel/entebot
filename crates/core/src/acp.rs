@@ -169,7 +169,17 @@ impl AcpClient {
                 // A stale session id must not brick the agent: fall back to a fresh session.
                 let p = json!({"sessionId": id, "cwd": cwd_s, "mcpServers": mcp});
                 match this.request("session/load", p, Some(Duration::from_secs(60))).await {
-                    Ok(_) => id.to_string(),
+                    Ok(r) => {
+                        // Same details as a new session, or set_model would use the wrong method.
+                        let (models, current, cfg, modes, mode) = session_info(&r);
+                        this.modes = modes;
+                        *this.mode.lock().unwrap() = mode.clone();
+                        this.initial_mode = mode;
+                        this.models = models;
+                        this.current_model = current;
+                        this.model_config_id = cfg;
+                        id.to_string()
+                    }
                     Err(_) => this.new_session_into(&cwd_s, &mcp).await?,
                 }
             }
@@ -194,29 +204,7 @@ impl AcpClient {
             .request("session/new", json!({"cwd": cwd, "mcpServers": mcp}), Some(Duration::from_secs(60)))
             .await?;
         let sid = r["sessionId"].as_str().ok_or_else(|| anyhow::anyhow!("agent returned no sessionId"))?.to_string();
-        let mut models: Vec<ModelInfo> = r["models"]["availableModels"].as_array().into_iter().flatten().filter_map(|m| {
-            let id = m["modelId"].as_str()?.to_string();
-            Some(ModelInfo { name: m["name"].as_str().unwrap_or(&id).to_string(), id })
-        }).collect();
-        let mut current = r["models"]["currentModelId"].as_str().unwrap_or("").to_string();
-        let mut cfg = None;
-        if models.is_empty() {
-            // Newer ACP: the model is a select-type config option in category "model".
-            if let Some(o) = r["configOptions"].as_array().into_iter().flatten().find(|o| o["category"] == "model") {
-                cfg = o["id"].as_str().map(str::to_string);
-                current = o["currentValue"].as_str().unwrap_or("").to_string();
-                // Options are flat, or grouped as {group, options:[...]}.
-                let flat = o["options"].as_array().into_iter().flatten().flat_map(|x| {
-                    if x["options"].is_array() { x["options"].as_array().unwrap().clone() } else { vec![x.clone()] }
-                });
-                models = flat.filter_map(|m| {
-                    let id = m["value"].as_str()?.to_string();
-                    Some(ModelInfo { name: m["name"].as_str().unwrap_or(&id).to_string(), id })
-                }).collect();
-            }
-        }
-        let modes = r["modes"]["availableModes"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(str::to_string)).collect();
-        let mode = r["modes"]["currentModeId"].as_str().unwrap_or("").to_string();
+        let (models, current, cfg, modes, mode) = session_info(&r);
         Ok((sid, models, current, cfg, modes, mode))
     }
 
@@ -318,6 +306,34 @@ impl AcpClient {
         let l = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}});
         let _ = self.out.send(l.to_string());
     }
+}
+
+/// Models, model config id and modes from a `session/new` or `session/load` response.
+fn session_info(r: &Value) -> (Vec<ModelInfo>, String, Option<String>, Vec<String>, String) {
+    let mut models: Vec<ModelInfo> = r["models"]["availableModels"].as_array().into_iter().flatten().filter_map(|m| {
+        let id = m["modelId"].as_str()?.to_string();
+        Some(ModelInfo { name: m["name"].as_str().unwrap_or(&id).to_string(), id })
+        }).collect();
+    let mut current = r["models"]["currentModelId"].as_str().unwrap_or("").to_string();
+    let mut cfg = None;
+        if models.is_empty() {
+        // Newer ACP: the model is a select-type config option in category "model".
+        if let Some(o) = r["configOptions"].as_array().into_iter().flatten().find(|o| o["category"] == "model") {
+            cfg = o["id"].as_str().map(str::to_string);
+            current = o["currentValue"].as_str().unwrap_or("").to_string();
+            // Options are flat, or grouped as {group, options:[...]}.
+        let flat = o["options"].as_array().into_iter().flatten().flat_map(|x| {
+                if x["options"].is_array() { x["options"].as_array().unwrap().clone() } else { vec![x.clone()] }
+            });
+        models = flat.filter_map(|m| {
+            let id = m["value"].as_str()?.to_string();
+                Some(ModelInfo { name: m["name"].as_str().unwrap_or(&id).to_string(), id })
+            }).collect();
+        }
+        }
+    let modes = r["modes"]["availableModes"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(str::to_string)).collect();
+    let mode = r["modes"]["currentModeId"].as_str().unwrap_or("").to_string();
+    (models, current, cfg, modes, mode)
 }
 
 async fn read_loop(

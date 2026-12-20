@@ -311,6 +311,7 @@ pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router {
         .route("/api/credentials", get(credentials))
         .route("/api/credentials/{id}", axum::routing::put(set_credential).delete(delete_credential))
         .route("/api/claude-auth", axum::routing::put(set_claude_auth))
+        .route("/api/open-url", axum::routing::post(open_url))
         .route("/api/backends/{id}/models", get(models))
         .route("/api/backends/{id}/install", axum::routing::post(install))
         .route("/api/agents/{id}/cancel", axum::routing::post(cancel))
@@ -343,4 +344,22 @@ pub fn migrate_legacy_db(old: &std::path::Path, new: &std::path::Path) -> std::i
         if std::path::Path::new(&o).exists() { std::fs::copy(&o, &n)?; }
     }
     Ok(true)
+}
+
+#[derive(Deserialize)]
+struct OpenUrl { url: String }
+
+/// Open a web link from the chat in the system browser (the app window cannot open new windows itself).
+async fn open_url(Json(b): Json<OpenUrl>) -> impl IntoResponse {
+    let url = b.url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) || url.contains(char::is_whitespace) {
+        return (StatusCode::BAD_REQUEST, "only http and https links can be opened").into_response();
+    }
+    #[cfg(windows)]
+    let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    match r { Ok(_) => StatusCode::NO_CONTENT.into_response(), Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response() }
 }

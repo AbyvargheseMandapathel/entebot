@@ -25,8 +25,9 @@ async fn mock(reply: &'static str) -> (String, tokio::sync::mpsc::UnboundedRecei
                     if m == 0 { break; }
                     n += m;
                 }
-                let body = format!(r#"{{"choices":[{{"message":{{"content":"{reply}"}}}}]}}"#);
-                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                let (a, b) = reply.split_at(reply.len() / 2);
+                let body = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{a}\"}}}}]}}\n\ndata: {{\"choices\":[{{\"delta\":{{\"content\":\"{b}\"}}}}]}}\n\ndata: [DONE]\n\n");
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
             });
         }
     });

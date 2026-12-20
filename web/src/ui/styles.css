@@ -17,6 +17,8 @@
   --color-accent: var(--accent);
   --color-danger: var(--danger);
   --color-ok: var(--ok);
+  --color-own: var(--own);
+  --color-bubble: var(--bubble);
   --font-sans: var(--font);
   --font-mono: var(--mono);
   --shadow-pop: 0 1px 2px rgba(0,0,0,.35), 0 24px 64px rgba(0,0,0,.45);
@@ -31,7 +33,7 @@
 @keyframes pop-out { to { opacity: 0; transform: translate(-50%, -48%) scale(.97) } }
 
 /* Unlayered, so they beat the app's older global rules; utilities are !important and still win over these. */
-:is(#react-root, #side-root, #hdr-root, #panel-root), :is(#react-root, #side-root, #hdr-root, #panel-root) * { box-sizing: border-box; border: 0 solid var(--hair); }
-:is(#react-root, #side-root, #hdr-root, #panel-root) { font-family: var(--font); font-size: 14px; line-height: 20px; letter-spacing: .01em; color: var(--ink); }
-:is(#react-root, #side-root, #hdr-root, #panel-root) button { font: inherit; cursor: pointer; background: none; color: inherit; padding: 0; margin: 0; }
-:is(#react-root, #side-root, #hdr-root, #panel-root) :is(input, textarea) { font: inherit; color: inherit; outline: none; margin: 0; background: none; }
+:is(#react-root, #side-root, #hdr-root, #panel-root, #chat-root), :is(#react-root, #side-root, #hdr-root, #panel-root, #chat-root) * { box-sizing: border-box; border: 0 solid var(--hair); }
+:is(#react-root, #side-root, #hdr-root, #panel-root, #chat-root) { font-family: var(--font); font-size: 14px; line-height: 20px; letter-spacing: .01em; color: var(--ink); }
+:is(#react-root, #side-root, #hdr-root, #panel-root, #chat-root) button { font: inherit; cursor: pointer; background: none; color: inherit; padding: 0; margin: 0; }
+:is(#react-root, #side-root, #hdr-root, #panel-root, #chat-root) :is(input, textarea) { font: inherit; color: inherit; outline: none; margin: 0; background: none; }

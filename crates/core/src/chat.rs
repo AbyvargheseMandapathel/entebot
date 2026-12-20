@@ -98,30 +98,49 @@ impl ChatDriver {
         Self { ep, model: Mutex::new(model), history: Mutex::new(history), system, cancel: Default::default(), running: AtomicBool::new(false) }
     }
 
-    async fn call(&self, model: &str, msgs: &[(String, String)]) -> anyhow::Result<String> {
+    /// One streamed completion: each piece of text goes to `on_event` as it arrives, the full reply is returned.
+    async fn call(&self, model: &str, msgs: &[(String, String)], on_event: &mut (dyn FnMut(TurnEvent) + Send)) -> anyhow::Result<String> {
         let c = reqwest::Client::new();
         let (url, body) = match self.ep.def.wire {
             Wire::Anthropic => (format!("{}/v1/messages", self.ep.base), json!({
-                "model": model, "max_tokens": 4096, "system": self.system,
+                "model": model, "max_tokens": 4096, "system": self.system, "stream": true,
                 "messages": msgs.iter().map(|(r, t)| json!({"role": r, "content": t})).collect::<Vec<_>>()})),
             Wire::OpenAi => {
                 let mut m = vec![];
                 if !self.system.is_empty() { m.push(json!({"role": "system", "content": self.system})); }
                 m.extend(msgs.iter().map(|(r, t)| json!({"role": r, "content": t})));
-                (format!("{}/chat/completions", self.ep.base), json!({"model": model, "messages": m}))
+                (format!("{}/chat/completions", self.ep.base), json!({"model": model, "messages": m, "stream": true}))
             }
         };
-        let res = self.ep.headers(c.post(url).json(&body)).timeout(std::time::Duration::from_secs(300)).send().await?;
+        let mut res = self.ep.headers(c.post(url).json(&body)).timeout(std::time::Duration::from_secs(300)).send().await?;
         let status = res.status();
-        let v: Value = res.json().await.map_err(|e| anyhow::anyhow!("{} sent an unreadable reply (HTTP {status}): {e}", self.ep.def.label))?;
         if !status.is_success() {
+            let v: Value = res.json().await.unwrap_or(Value::Null);
             let msg = v["error"]["message"].as_str().or_else(|| v["error"].as_str()).or_else(|| v["message"].as_str()).unwrap_or("request failed");
             anyhow::bail!("{} error {status}: {msg}", self.ep.def.label);
         }
-        let text = match self.ep.def.wire {
-            Wire::Anthropic => v["content"].as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default(),
-            Wire::OpenAi => v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string(),
-        };
+        let mut text = String::new();
+        let mut buf: Vec<u8> = vec![];
+        while let Some(chunk) = res.chunk().await.map_err(|e| anyhow::anyhow!("{} stream broke: {e}", self.ep.def.label))? {
+            buf.extend_from_slice(&chunk);
+            while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
+                let line = String::from_utf8_lossy(&buf[..nl]).trim().to_string();
+                buf.drain(..=nl);
+                let Some(data) = line.strip_prefix("data:") else { continue };
+                let data = data.trim();
+                if data.is_empty() || data == "[DONE]" { continue; }
+                let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                if let Some(e) = v["error"]["message"].as_str() { anyhow::bail!("{} error: {e}", self.ep.def.label); }
+                let piece = match self.ep.def.wire {
+                    Wire::Anthropic => v["delta"]["text"].as_str(),
+                    Wire::OpenAi => v["choices"][0]["delta"]["content"].as_str(),
+                };
+                if let Some(p) = piece.filter(|p| !p.is_empty()) {
+                    text.push_str(p);
+                    on_event(TurnEvent::Delta { text: p.to_string() });
+                }
+            }
+        }
         if text.is_empty() { anyhow::bail!("{} returned an empty reply", self.ep.def.label); }
         Ok(text)
     }
@@ -131,14 +150,14 @@ impl ChatDriver {
 impl Driver for ChatDriver {
     fn alive(&self) -> bool { true }
     fn session_id(&self) -> String { String::new() }
-    async fn prompt(&self, text: &str, _ctx: &TurnCtx, _on_event: &mut (dyn FnMut(TurnEvent) + Send)) -> anyhow::Result<String> {
+    async fn prompt(&self, text: &str, _ctx: &TurnCtx, on_event: &mut (dyn FnMut(TurnEvent) + Send)) -> anyhow::Result<String> {
         let model = self.model.lock().unwrap().clone();
         if model.is_empty() { anyhow::bail!("Pick a model for this agent first (the provider has no default)."); }
         let mut msgs = self.history.lock().unwrap().clone();
         msgs.push(("user".into(), text.into()));
         self.running.store(true, Ordering::SeqCst);
         let r = tokio::select! {
-            r = self.call(&model, &msgs) => r,
+            r = self.call(&model, &msgs, on_event) => r,
             _ = self.cancel.notified() => Err(anyhow::anyhow!("cancelled")),
         };
         self.running.store(false, Ordering::SeqCst);

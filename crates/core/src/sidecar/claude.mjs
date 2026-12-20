@@ -23,6 +23,8 @@ const DISALLOWED = ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "R
 const BROWSER_PREFIX = "mcp__ente-browser__";
 const NOTE = "You run inside Ente. To browse the web use the browser_* tools: they open Ente's own browser panel. Never launch the system browser or a shell command to open a page. When asked to open several sites, open each in its own browser at once by passing a different `browser` name (for example \"site1\", \"site2\") to browser_navigate, in the same turn. Never ask the user to say \"next\" or confirm between pages: just do all of them.";
 
+const URLNOTE = " When you start a local server or finish a page, do NOT open it in any browser (no start/open/xdg-open commands). Just give the plain URL (for example http://127.0.0.1:8000) in your reply; the user clicks it.";
+
 const pending = new Map(); // permission id -> resolve
 let nextId = 1;
 let abort = null;
@@ -42,7 +44,7 @@ async function turn(m) {
     cwd: m.cwd,
     ...(m.model ? { model: m.model } : {}),
     ...(m.resume ? { resume: m.resume } : {}),
-    systemPrompt: { type: "preset", preset: "claude_code", append: m.browser ? NOTE : "" },
+    systemPrompt: { type: "preset", preset: "claude_code", append: (m.browser ? NOTE : "") + URLNOTE },
     settingSources: [],               // ignore the user's own Claude Code settings
     strictMcpConfig: true,            // ... and their MCP servers
     permissionMode: "default",

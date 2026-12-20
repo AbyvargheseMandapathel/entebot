@@ -259,7 +259,7 @@ impl Runtime {
 
     /// Log a turn event and tell every client.
     fn emit_turn_event(&self, agent_id: &str, event: TurnEvent) {
-        if let Ok(data) = serde_json::to_value(&event) {
+        if let (false, Ok(data)) = (matches!(event, TurnEvent::Delta { .. }), serde_json::to_value(&event)) {
             let _ = self.store.log_event(agent_id, "turn", &data);
         }
         let _ = self.events.send(Event::Turn { agent_id: agent_id.to_string(), event });

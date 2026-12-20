@@ -59,46 +59,8 @@
  /* chat */
  main{flex:1;min-width:360px;display:flex;flex-direction:column}
  header{height:64px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--app) 88%,transparent);backdrop-filter:blur(12px)}
- #wrap{flex:1;position:relative;min-height:0}
- #log{height:100%;overflow:auto;scrollbar-gutter:stable both-edges;padding:22px max(20px,calc((100% - 760px)/2)) 12px;display:flex;flex-direction:column;gap:3px}
- .day{align-self:center;color:var(--ink3);font-size:12px;margin:14px 0 8px}
- .m{overflow-wrap:anywhere;position:relative}
- .m.user{align-self:flex-end;max-width:76%;background:var(--own);line-height:23px;padding:10px 16px;border-radius:var(--radius) var(--radius) 6px var(--radius);white-space:pre-wrap;margin-top:8px}
- .m.assistant{align-self:flex-start;max-width:82%;display:flex;gap:10px;align-items:flex-end;margin-top:2px}
- .m.assistant.first{margin-top:10px}
- .m.assistant .gap{width:30px;flex:none}
- .bub{background:var(--bubble);line-height:23px;padding:10px 16px;border-radius:var(--radius) var(--radius) var(--radius) 6px;white-space:pre-wrap;min-width:0}
- .m.system{align-self:center;font-size:13px;color:var(--danger);border:1px solid var(--hair);border-radius:12px;padding:6px 12px;margin:8px 0;max-width:90%;white-space:pre-wrap}
- .m time{display:none;position:absolute;top:-15px;font-size:11px;color:var(--ink3);white-space:nowrap}
- .m.user time{right:6px}.m.assistant time{left:40px}
- .m:hover time{display:block}
- pre{margin:8px 0;padding:10px 12px;background:var(--inset);border:1px solid var(--hair);border-radius:12px;overflow:auto;font:13px/19px var(--mono);white-space:pre;letter-spacing:0}
- .typing{align-self:flex-start;display:flex;gap:10px;align-items:flex-end;margin-top:10px}
- .typing .dots{background:var(--bubble);border-radius:var(--radius) var(--radius) var(--radius) 6px;padding:14px 16px;display:flex;gap:4px}
- .typing i{width:6px;height:6px;border-radius:50%;background:var(--ink3);animation:b 1.2s infinite}
- .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
  @keyframes b{0%,60%,100%{opacity:.3;transform:none}30%{opacity:1;transform:translateY(-3px)}}
- .empty{margin:auto;text-align:center;color:var(--ink2);display:flex;flex-direction:column;align-items:center;gap:6px;padding:20px}
- .empty .mascot{animation:float 3.2s ease-in-out infinite;margin-bottom:10px}
  @keyframes float{50%{transform:translateY(-8px)}}
- .empty b{color:var(--ink);font-size:22px;letter-spacing:-.015em}
- .chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:16px;max-width:520px}
- .chip{border:1px solid var(--hair);background:var(--card);border-radius:999px;padding:8px 16px;font-size:14px}
- .chip:hover{background:var(--raised)}
- #down{position:absolute;right:26px;bottom:12px;width:38px;height:38px;border-radius:50%;border:1px solid var(--hair);background:var(--card);box-shadow:var(--shadow);color:var(--ink2);display:none}
- #down:hover{color:var(--ink);background:var(--raised)}
- #status{height:20px;padding:0 max(24px,calc((100% - 760px)/2 + 4px));font-size:13px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
- #status.err{color:var(--danger)}
- #composer{margin:0 max(16px,calc((100% - 760px)/2)) 18px;display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 20px;border:1px solid var(--hair);border-radius:28px;background:var(--bubble)}
- #composer{box-shadow:var(--shadow);transition:border-color .15s,box-shadow .15s}
- #composer:focus-within{border-color:color-mix(in srgb,var(--accent) 55%,var(--hair));box-shadow:var(--shadow),0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
- textarea{flex:1;resize:none;border:0;outline:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;max-height:180px;padding:8px 0}
- #send{width:38px;height:38px;border:0;border-radius:50%;background:var(--ink);color:var(--app);font-size:17px;flex:none}
- #send.stop{background:var(--danger);color:#fff}
- #send:disabled{opacity:.25;cursor:default}
- .perm{align-self:stretch;border:1px solid var(--hair);background:var(--card);box-shadow:var(--shadow);border-radius:var(--radius);padding:14px 16px;margin:10px 0;display:flex;flex-direction:column;gap:10px}
- .perm .q{font-size:13px;color:var(--ink2)}.perm .tt{font-weight:600;overflow-wrap:anywhere}
- .perm .acts{display:flex;gap:8px;flex-wrap:wrap}
 
  /* bot panel */
  #bpanel{--bw:520px;position:relative;width:0;flex:none;overflow:hidden;background:var(--panel);transition:width .18s ease}
@@ -135,9 +97,7 @@
 <aside id="side"><div id="side-root" style="height:100%"></div></aside>
 <main>
  <header><div id="hdr-root" style="width:100%;height:100%"></div></header>
- <div id="wrap"><div id="log"></div><button id="down" title="Scroll to latest" aria-label="Scroll to latest">↓</button></div>
- <div id="status" role="status"></div>
- <form id="composer"><textarea id="t" rows="1" placeholder="Message the agent" autocomplete="off" aria-label="Message"></textarea><button id="send" title="Send" aria-label="Send" disabled>↑</button></form>
+ <div id="chat-root" style="flex:1;min-height:0"></div>
 </main>
 <aside id="bpanel" aria-label="Browser"><div id="bgrip" title="Drag to resize"></div><div id="bin">
  <form id="bbar"><button type="button" class="icon" id="ball" title="All browsers" aria-label="All browsers" hidden>▦</button><button type="button" class="icon" id="bback" title="Back" aria-label="Back">‹</button><button type="button" class="icon" id="bfwd" title="Forward" aria-label="Forward">›</button><button type="button" class="icon" id="breload" title="Reload" aria-label="Reload">⟳</button><input id="burl" placeholder="Search or enter address" aria-label="Address" autocomplete="off" spellcheck="false"><button type="button" class="icon" id="bclose" title="Close" aria-label="Close">✕</button></form>
