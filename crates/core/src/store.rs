@@ -27,7 +27,12 @@ impl Store {
              CREATE TABLE IF NOT EXISTS events(
                id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, ts INTEGER NOT NULL,
                kind TEXT NOT NULL, data TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS events_agent ON events(agent_id, id);",
+             CREATE INDEX IF NOT EXISTS events_agent ON events(agent_id, id);
+             CREATE TABLE IF NOT EXISTS audit(
+               seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL,
+               prev TEXT NOT NULL, hash TEXT NOT NULL);
+             CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+             CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;",
         )?;
         // Append-only column migrations (SQLite has no ADD COLUMN IF NOT EXISTS).
         let have: Vec<String> = c
@@ -72,6 +77,25 @@ impl Store {
             params![a.id, a.name, a.instructions, a.backend, a.command, a.workspace, a.model, a.session_id, a.access, a.avatar, if a.browser { "1" } else { "" }],
         )?;
         Ok(())
+    }
+
+    /// Persist one audit entry. The table rejects updates and deletes (see the triggers above).
+    pub fn audit_append(&self, e: &ente_audit::Entry) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO audit(seq,ts,kind,data,prev,hash) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![e.seq as i64, e.ts, e.kind, e.data, e.prev, e.hash],
+        )?;
+        Ok(())
+    }
+
+    /// The whole audit chain in order.
+    pub fn audit_load(&self) -> anyhow::Result<Vec<ente_audit::Entry>> {
+        let c = self.0.lock().unwrap();
+        let mut s = c.prepare("SELECT seq,ts,kind,data,prev,hash FROM audit ORDER BY seq")?;
+        let rows = s.query_map([], |r| Ok(ente_audit::Entry {
+            seq: r.get::<_, i64>(0)? as u64, ts: r.get(1)?, kind: r.get(2)?, data: r.get(3)?, prev: r.get(4)?, hash: r.get(5)?,
+        }))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Append to the per-agent event log (tool use, permissions). Messages live in `messages`.

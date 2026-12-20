@@ -29,13 +29,50 @@ let backends: Backend[] = [];
 let browserAvailable = false; // only the desktop app has a browser window
 fetch("/api/browser").then((r) => r.json()).then((j: { available: boolean }) => { browserAvailable = !!j.available; $("bbtn").hidden = !browserAvailable; }).catch(() => {});
 
+// Emergency stop: halts every agent and denies all permission requests until pressed again.
+const estop = $("estop");
+const showStopped = (on: boolean) => {
+  estop.classList.toggle("on", on); estop.setAttribute("aria-pressed", String(on));
+  estop.title = on ? "Emergency stop is ON: click to resume agents" : "Emergency stop: halt all agents";
+  if (on) setStatus("Emergency stop is on. Agents cannot act until you resume.", true);
+  else if ($("status").className === "err" && $("status").textContent?.startsWith("Emergency stop")) setStatus("");
+};
+fetch("/api/emergency").then((r) => r.json()).then((j: { stopped: boolean }) => showStopped(j.stopped)).catch(() => {});
+estop.onclick = async () => {
+  const turnOn = !estop.classList.contains("on");
+  try { await api(`/api/emergency/${turnOn ? "stop" : "resume"}`, { method: "POST" }); showStopped(turnOn); }
+  catch (err) { setStatus(`emergency stop failed: ${(err as Error).message}`, true); }
+};
+
+// Audit view: the tamper-evident chain of permission decisions, newest first.
+type AuditEntry = { seq: number; ts: number; kind: string; data: string; hash: string };
+const adlg = $<HTMLDialogElement>("adlg");
+async function loadAudit() {
+  const list = $("alist"), badge = $("aint");
+  try {
+    const j = await api<{ intact: boolean; entries: AuditEntry[] }>("/api/audit");
+    badge.textContent = j.intact ? `Chain intact · ${j.entries.length} entries` : "Chain BROKEN: log was altered";
+    badge.className = j.intact ? "ok" : "bad";
+    list.replaceChildren(...(j.entries.length ? [...j.entries].reverse().map((e) => {
+      const row = document.createElement("div"); row.className = "ae";
+      const cell = (c: string, t: string) => { const d = document.createElement("span"); d.className = c; d.textContent = t; row.append(d); };
+      cell("n", `#${e.seq}`); cell("t", new Date(e.ts * 1000).toLocaleString()); cell("k", e.kind.replace(/_/g, " ")); cell("d", e.data);
+      return row;
+    }) : [Object.assign(document.createElement("div"), { textContent: "No entries yet." })]));
+  } catch (err) { badge.textContent = ""; list.textContent = `Could not load the audit log: ${(err as Error).message}`; }
+}
+$("abtn").onclick = () => { adlg.showModal(); void loadAudit(); };
+$("aref").onclick = () => void loadAudit();
+$("aclose").onclick = () => adlg.close();
+adlg.addEventListener("click", (e) => { if (e.target === adlg) adlg.close(); });
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
   if (!r.ok) {
     const t = await r.text();
     try { throw new Error((JSON.parse(t) as { error?: string }).error ?? t); } catch (e) { if (e instanceof SyntaxError) throw new Error(t); throw e; }
   }
-  return r.status === 202 ? (undefined as T) : r.json();
+  return r.status === 202 || r.status === 204 ? (undefined as T) : r.json();
 }
 
 const avatarOf = (a: Agent) => parseAvatar(a.avatar, a.name);

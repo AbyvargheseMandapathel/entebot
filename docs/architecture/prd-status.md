@@ -1,0 +1,21 @@
+# Ente Bot PRD: implementation status
+
+Principle: the model proposes, the policy engine authorizes, the runtime executes.
+
+| PRD area | Status | Where |
+|---|---|---|
+| Policy engine (§13), approval grants bound to exact action (§14) | Done as library, tested | `crates/policy` |
+| Secrets vault, envelope AES-256-GCM, Argon2id + HKDF, broker with expiring grants (§12) | Done as library, tested. OS keychain not wired yet | `crates/vault` |
+| Audit log, hash-chained, secret redaction (§22) | Done as library | `crates/audit` |
+| ACP agents, SQLite, built-in browser (Windows) | Existing | `crates/core`, `crates/desktop` |
+| Policy + audit wired into `core::broker`; REST: `/api/emergency/{stop,resume,revoke-grants}`, `/api/audit` | Done (vault not wired); emergency-stop button in the sidebar | `crates/core/src/broker.rs` |
+| Audit chain persisted to SQLite (append-only triggers, resumes after restart) | Done | `crates/core/src/store.rs` |
+| Persist sealed vault to SQLite; OS keychain | Next | |
+| Emergency controls UI (stop all, lock vault, revoke grants) | Next | engine already has `stop_all`/`revoke_all` |
+| Docker sandbox supervisor, network/resource limits (§11) | Not started | |
+| Native computer daemon + private IPC (§9) | Not started | |
+| Own agent loop, model providers, planner, scheduler, memory (§7, §8, §19, §20) | Not started | |
+| MCP gateway through the dispatcher (§16) | Partial: browser MCP tools only | |
+| Cross-platform CI, packaging (§29 phase 9) | Partial | |
+
+Not adopted from the PRD without your decision: React/Tailwind (UI is plain TypeScript), Apache-2.0 (repo is AGPL-3.0), the 50-crate layout.

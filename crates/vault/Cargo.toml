@@ -1,0 +1,17 @@
+[package]
+name = "ente-vault"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Encrypted secrets vault (envelope AES-256-GCM, Argon2id) and secret broker with expiring grants"
+
+[dependencies]
+aes-gcm = "0.10"
+argon2 = "0.5"
+hkdf = "0.12"
+sha2 = "0.10"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+base64 = "0.22"
+zeroize = "1"
+thiserror = "2.0.21"

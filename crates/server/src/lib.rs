@@ -164,6 +164,18 @@ async fn install(State(rt): State<App>, Path(id): Path<String>) -> impl IntoResp
         Err(e) => (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({"ok": false, "error": e.to_string()}))),
     }
 }
+async fn stop_all(State(rt): State<App>) -> StatusCode {
+    rt.broker.stop_all();
+    if let Ok(agents) = rt.store.agents() { for a in agents { rt.cancel(&a.id).await; } }
+    StatusCode::NO_CONTENT
+}
+async fn emergency_state(State(rt): State<App>) -> impl IntoResponse { Json(serde_json::json!({"stopped": rt.broker.is_stopped()})) }
+async fn resume(State(rt): State<App>) -> StatusCode { rt.broker.resume(); StatusCode::NO_CONTENT }
+async fn revoke_grants(State(rt): State<App>) -> StatusCode { rt.broker.revoke_grants(); StatusCode::NO_CONTENT }
+async fn audit(State(rt): State<App>) -> impl IntoResponse {
+    let (entries, intact) = rt.broker.audit_log();
+    Json(serde_json::json!({"intact": intact, "entries": entries}))
+}
 async fn pending_permissions(State(rt): State<App>, Path(id): Path<String>) -> impl IntoResponse {
     Json(rt.broker.pending(&id))
 }
@@ -205,6 +217,11 @@ pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router {
         .route("/api/agents/{id}/permissions", get(pending_permissions))
         .route("/api/agents/{id}/log", get(event_log))
         .route("/api/permissions/{id}", axum::routing::post(decide))
+        .route("/api/emergency", get(emergency_state))
+        .route("/api/emergency/stop", axum::routing::post(stop_all))
+        .route("/api/emergency/resume", axum::routing::post(resume))
+        .route("/api/emergency/revoke-grants", axum::routing::post(revoke_grants))
+        .route("/api/audit", get(audit))
         .route("/api/browser", get(browser_status))
         .route("/api/browser/layout", axum::routing::post(browser_layout))
         .route("/api/browser/state", get(browser_state))

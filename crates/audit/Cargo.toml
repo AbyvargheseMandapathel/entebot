@@ -1,0 +1,11 @@
+[package]
+name = "ente-audit"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Tamper-evident (hash-chained) audit log with secret redaction"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10"

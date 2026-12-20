@@ -6,6 +6,8 @@ license.workspace = true
 description = "Ente: local-first AI agent workspace"
 
 [dependencies]
+ente-policy = { path = "../policy" }
+ente-audit = { path = "../audit" }
 anyhow = "1.0.105"
 async-trait = "0.1"
 base64 = "0.22"

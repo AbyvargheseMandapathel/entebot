@@ -1,0 +1,10 @@
+[package]
+name = "ente-policy"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Ente policy engine and approval grants: the model proposes, the policy authorizes"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+sha2 = "0.10"

@@ -2,6 +2,8 @@
 //! Full access answers at once with the least permanent "allow"; Ask first parks the request,
 //! tells every client, and waits for `resolve`.
 use crate::{store::Store, Event};
+use ente_audit::AuditLog;
+use ente_policy::{Action, Decision as Verdict, Engine, ExecMode, Grant, Origin, Policy, Risk};
 use serde::Serialize;
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 use tokio::sync::{broadcast, oneshot};
@@ -31,11 +33,43 @@ pub struct Broker {
     events: broadcast::Sender<Event>,
     store: Arc<Store>,
     pending: Mutex<HashMap<String, Waiting>>,
+    /// Central authorization: every request is evaluated here before anything is allowed.
+    engine: Mutex<Engine>,
+    /// Tamper-evident record of every request and decision (in memory; rows also go to the event log).
+    audit: Mutex<AuditLog>,
 }
 
 impl Broker {
     pub fn new(events: broadcast::Sender<Event>, store: Arc<Store>) -> Arc<Self> {
-        Arc::new(Self { events, store, pending: Mutex::new(HashMap::new()) })
+        // Resume the persisted chain so history survives restarts.
+        let audit_rows = store.audit_load().unwrap_or_default();
+        Arc::new(Self { events, store, pending: Mutex::new(HashMap::new()), engine: Mutex::new(Engine::new(Policy::default())), audit: Mutex::new(AuditLog::from_entries(audit_rows)) })
+    }
+
+    fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
+
+    /// Emergency stop, independent of any model: denies every request and cancels all waiting ones.
+    pub fn stop_all(&self) {
+        self.engine.lock().unwrap().stop_all();
+        let ids: Vec<String> = self.pending.lock().unwrap().values().map(|w| w.info.agent_id.clone()).collect();
+        for id in ids { self.cancel_agent(&id); }
+        self.record("emergency_stop", serde_json::json!({}));
+    }
+    pub fn is_stopped(&self) -> bool { self.engine.lock().unwrap().is_stopped() }
+    pub fn resume(&self) { self.engine.lock().unwrap().resume(); }
+    /// Forget every "approve for session" grant.
+    pub fn revoke_grants(&self) { self.engine.lock().unwrap().revoke_all(); }
+    /// Audit chain copy and whether it verifies.
+    pub fn audit_log(&self) -> (Vec<ente_audit::Entry>, bool) {
+        let e = self.audit.lock().unwrap().entries().to_vec();
+        let ok = AuditLog::verify(&e).is_none();
+        (e, ok)
+    }
+    fn record(&self, kind: &str, data: serde_json::Value) {
+        let mut log = self.audit.lock().unwrap();
+        let e = log.append(Self::now(), kind, &data).clone();
+        // Persisted under the same lock so rows land in chain order.
+        if let Err(err) = self.store.audit_append(&e) { eprintln!("audit persist failed: {err}"); }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -50,16 +84,35 @@ impl Broker {
 
     /// Decide one request. `None` means cancelled (no option chosen).
     pub async fn request(&self, agent_id: &str, access: &str, title: &str, options: Vec<PermissionOption>) -> Option<String> {
-        if access != "ask" {
-            return Self::least_permanent_allow(&options);
+        // "full" access is a low-risk request (auto-approved); "ask" is medium, which the default policy gates.
+        let action = Action {
+            agent_id: agent_id.into(), tool: "agent.permission".into(), action: "request".into(), resource: title.into(),
+            workspace: String::new(), mode: ExecMode::Sandbox, origin: Origin::Agent,
+            risk: if access == "ask" { Risk::Medium } else { Risk::Low },
+        };
+        let digest = action.digest();
+        let verdict = self.engine.lock().unwrap().evaluate(&action, Self::now());
+        self.record("permission_evaluated", serde_json::json!({"agent": agent_id, "title": title, "digest": digest, "verdict": verdict}));
+        match verdict {
+            Verdict::Allow => return Self::least_permanent_allow(&options),
+            Verdict::Deny { .. } | Verdict::RequireUserTakeover { .. } => {
+                return options.iter().find(|o| o.kind.starts_with("reject")).map(|o| o.id.clone());
+            }
+            Verdict::RequireApproval { .. } => {}
         }
         let request_id = uuid::Uuid::new_v4().to_string();
+        let kinds: HashMap<String, String> = options.iter().map(|o| (o.id.clone(), o.kind.clone())).collect();
         let info = PendingPermission { request_id: request_id.clone(), agent_id: agent_id.into(), title: title.into(), options };
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(request_id.clone(), Waiting { info: info.clone(), tx });
         let _ = self.store.log_event(agent_id, "permission", &serde_json::json!({"request_id": request_id, "title": title}));
         let _ = self.events.send(Event::Permission(info));
         let chosen = rx.await.ok().flatten();
+        // "Allow always" becomes a session grant bound to this exact request, so it is not asked again.
+        if chosen.as_ref().and_then(|c| kinds.get(c)).is_some_and(|k| k == "allow_always") {
+            self.engine.lock().unwrap().grant(&action, Grant::Session);
+        }
+        self.record("permission_resolved", serde_json::json!({"agent": agent_id, "digest": digest, "option": chosen}));
         let _ = self.store.log_event(agent_id, "permission_resolved", &serde_json::json!({"request_id": request_id, "option": chosen}));
         let _ = self.events.send(Event::PermissionResolved { agent_id: agent_id.into(), request_id });
         chosen
@@ -89,5 +142,70 @@ impl Broker {
 
     pub fn pending(&self, agent_id: &str) -> Vec<PendingPermission> {
         self.pending.lock().unwrap().values().filter(|w| w.info.agent_id == agent_id).map(|w| w.info.clone()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn opts() -> Vec<PermissionOption> {
+        vec![
+            PermissionOption { id: "a".into(), name: "Allow".into(), kind: "allow_once".into() },
+            PermissionOption { id: "r".into(), name: "Reject".into(), kind: "reject_once".into() },
+        ]
+    }
+    fn broker() -> Arc<Broker> {
+        let (ev, _) = broadcast::channel(16);
+        Broker::new(ev, Arc::new(Store::open(":memory:").unwrap()))
+    }
+    #[tokio::test]
+    async fn full_access_allows_and_is_audited() {
+        let b = broker();
+        assert_eq!(b.request("ag", "full", "run ls", opts()).await.as_deref(), Some("a"));
+        let (log, intact) = b.audit_log();
+        assert!(intact && log.len() == 1);
+    }
+    #[tokio::test]
+    async fn emergency_stop_rejects_even_full_access_until_resume() {
+        let b = broker();
+        b.stop_all();
+        assert_eq!(b.request("ag", "full", "run ls", opts()).await.as_deref(), Some("r"));
+        b.resume();
+        assert_eq!(b.request("ag", "full", "run ls", opts()).await.as_deref(), Some("a"));
+        assert!(b.audit_log().1);
+    }
+    #[tokio::test]
+    async fn ask_access_parks_until_resolved() {
+        let b = broker();
+        let b2 = b.clone();
+        let t = tokio::spawn(async move { b2.request("ag", "ask", "rm x", opts()).await });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let p = b.pending("ag");
+        assert_eq!(p.len(), 1);
+        assert!(b.resolve(&p[0].request_id, Some("r".into())));
+        assert_eq!(t.await.unwrap().as_deref(), Some("r"));
+    }
+    #[tokio::test]
+    async fn audit_chain_survives_restart_and_is_append_only() {
+        let path = std::env::temp_dir().join(format!("ente-audit-{}.db", uuid::Uuid::new_v4()));
+        let p = path.to_str().unwrap();
+        {
+            let (ev, _) = broadcast::channel(16);
+            let b = Broker::new(ev, Arc::new(Store::open(p).unwrap()));
+            b.request("ag", "full", "one", opts()).await;
+        }
+        let (ev, _) = broadcast::channel(16);
+        let store = Arc::new(Store::open(p).unwrap());
+        let b = Broker::new(ev, store.clone());
+        b.request("ag", "full", "two", opts()).await;
+        let (log, intact) = b.audit_log();
+        assert_eq!(log.len(), 2);
+        assert!(intact);
+        assert_eq!(store.audit_load().unwrap().len(), 2);
+        let c = rusqlite::Connection::open(p).unwrap();
+        assert!(c.execute("DELETE FROM audit", []).is_err());
+        assert!(c.execute("UPDATE audit SET data='x'", []).is_err());
+        drop((c, b, store));
+        let _ = std::fs::remove_file(&path);
     }
 }
