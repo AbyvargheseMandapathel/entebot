@@ -3,6 +3,7 @@ pub mod acp;
 pub mod backends;
 pub mod browser;
 pub mod broker;
+pub mod chat;
 pub mod driver;
 pub mod provider;
 pub mod sdk;

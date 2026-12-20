@@ -37,7 +37,20 @@ const fn b(id: &'static str, label: &'static str, command: &'static str, protoco
 
 pub const BACKENDS: &[Backend] = &[
     // Claude Agent SDK in a Node sidecar: signs in with your own Claude account, isolated from your Claude Code setup.
-    b("claude-sdk", "Claude (your account, SDK)", "node", "sdk", "npm", "@anthropic-ai/claude-agent-sdk"),
+    b("claude-sdk", "Claude (SDK: API key or your account)", "node", "sdk", "npm", "@anthropic-ai/claude-agent-sdk"),
+    // API providers: plain chat with a key you add in Settings (see chat.rs).
+    b("anthropic", "Anthropic API", "", "api", "none", ""),
+    b("openai", "OpenAI", "", "api", "none", ""),
+    b("gemini", "Google Gemini", "", "api", "none", ""),
+    b("openrouter", "OpenRouter", "", "api", "none", ""),
+    b("groq", "Groq", "", "api", "none", ""),
+    b("mistral", "Mistral", "", "api", "none", ""),
+    b("deepseek", "DeepSeek", "", "api", "none", ""),
+    b("xai", "xAI (Grok)", "", "api", "none", ""),
+    b("together", "Together AI", "", "api", "none", ""),
+    b("ollama", "Ollama (local)", "", "api", "none", ""),
+    b("lmstudio", "LM Studio (local)", "", "api", "none", ""),
+    b("custom", "Custom (OpenAI-compatible)", "", "api", "none", ""),
     b("claude-code", "Claude Code", "npx -y @agentclientprotocol/claude-agent-acp", "acp", "none", ""),
     b("codex", "Codex", "npx -y @zed-industries/codex-acp", "acp", "none", ""),
     b("grok", "Grok CLI", "grok agent stdio", "acp", "manual", "https://x.ai/cli"),
@@ -109,6 +122,7 @@ pub fn runtime_dir(id: &str) -> Option<PathBuf> {
 }
 
 fn is_installed(b: &Backend) -> bool {
+    if b.protocol == "api" { return true; } // nothing to install: it needs a key (see /api/credentials)
     if b.protocol == "sdk" {
         // Needs Node.js plus the SDK package in the managed folder.
         return on_path("node") && runtime_dir(b.id).is_some_and(|d| d.join("node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs").is_file());

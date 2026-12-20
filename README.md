@@ -53,9 +53,13 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 | Agent | Protocol | Installed by Ente |
 |---|---|---|
 | Claude Code | ACP | npm |
-| Claude (your account, SDK) | Claude Agent SDK in a Node sidecar | npm (needs Node.js) |
+| Claude (SDK: API key or your account) | Claude Agent SDK in a Node sidecar | npm (needs Node.js) |
+| Anthropic API, OpenAI, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together AI | Plain chat over the provider's API | none (add a key) |
+| Ollama, LM Studio, Custom (any OpenAI-compatible URL) | Plain chat over a local or custom endpoint | none |
 
-> **Claude account note.** The SDK backend uses whatever login the Claude Agent SDK finds on your machine. Anthropic's terms say products built on the SDK should use API key authentication, and that subscription login is for ordinary use of Claude Code and Anthropic's own apps. Use it for personal local use at your own judgement, and read [Anthropic's legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance). An API-key mode is planned.
+> **Claude sign-in.** The SDK backend has two modes, chosen in Settings (key icon): an **Anthropic API key** (recommended, and what Anthropic asks products built on its SDK to use), or **your own Claude account** for personal use. Anthropic's terms limit subscription login to ordinary use of its own apps, so read [Anthropic's legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) before using account mode.
+>
+> **API providers** are plain chat for now (no tools or browser control). Keys are stored in Ente's local SQLite database on your computer, unencrypted, and are never returned by the API; moving them into the vault is planned.
 | Codex, OpenCode, Gemini, Cline, GitHub Copilot CLI | ACP | npm |
 | Kimi Code, Mistral Vibe | ACP | uv |
 | Grok, Cursor CLI, Devin, Hermes | ACP | install manually (link shown in the app) |
@@ -108,7 +112,7 @@ Browser control is opt-in per agent. Page text is untrusted input to the agent, 
 The server has **no authentication** and binds to loopback only. Do not expose it to a network.
 
 ## Roadmap
-API-key mode for the Claude SDK backend, wiring the vault into agent secrets, workspace-only permission level, per-agent memory and skills, routines, MCP in both directions,
+tools for API providers, wiring the vault into agent secrets, workspace-only permission level, per-agent memory and skills, routines, MCP in both directions,
 multi-agent rooms, context compaction, token streaming, Telegram, signed installers.
 
 ## Contributing

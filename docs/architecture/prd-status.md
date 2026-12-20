@@ -13,7 +13,8 @@ Principle: the model proposes, the policy engine authorizes, the runtime execute
 | Persist sealed vault to SQLite; OS keychain | Next | |
 | Emergency controls UI: stop all (cancels running turns) | Done. Lock vault, revoke grants button: next | `web/src/main.ts` |
 | Audit view in the UI with chain verification | Done | `web/index.html` |
-| Claude Agent SDK sidecar backend (replaces the removed `claude -p` backend) | Done. API-key mode pending | `crates/core/src/sdk.rs` |
+| Claude Agent SDK sidecar backend (replaces the removed `claude -p` backend) | Done, with API-key and account modes | `crates/core/src/sdk.rs` |
+| API providers (OpenAI-compatible and Anthropic), keys in Settings | Done as plain chat. Keys not yet in the vault | `crates/core/src/chat.rs` |
 | Per-agent browsers, several named browsers per agent, card gallery | Done | `crates/desktop/src/browser.rs` |
 | Docker sandbox supervisor, network/resource limits (§11) | Not started | |
 | Native computer daemon + private IPC (§9) | Not started | |

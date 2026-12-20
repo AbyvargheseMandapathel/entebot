@@ -22,11 +22,16 @@ pub struct SdkClient {
 
 impl SdkClient {
     /// `sdk_dir` is the managed install folder that holds `node_modules/@anthropic-ai/claude-agent-sdk`.
-    pub async fn start(sdk_dir: &Path, cwd: &Path, resume: Option<&str>, mcp_url: Option<String>) -> anyhow::Result<Self> {
+    pub async fn start(sdk_dir: &Path, cwd: &Path, resume: Option<&str>, mcp_url: Option<String>, api_key: Option<String>) -> anyhow::Result<Self> {
         let script = sdk_dir.join("ente-claude-sidecar.mjs");
         std::fs::create_dir_all(sdk_dir)?;
         std::fs::write(&script, SCRIPT)?;
         let mut cmd = crate::acp::shell(&format!("node \"{}\"", script.display()));
+        // API-key mode passes the key to the SDK; account mode makes sure no stray key overrides the login.
+        match &api_key {
+            Some(k) => { cmd.env("ANTHROPIC_API_KEY", k); }
+            None => { cmd.env_remove("ANTHROPIC_API_KEY").env_remove("ANTHROPIC_AUTH_TOKEN"); }
+        }
         let mut child = cmd.env("ENTE_SDK_DIR", sdk_dir)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true)
             .spawn().map_err(|e| anyhow::anyhow!("could not start Node.js (is it installed?): {e}"))?;

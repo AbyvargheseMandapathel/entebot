@@ -119,6 +119,14 @@ impl Runtime {
         }
         let list = if backend == "default" {
             self.provider.list_models().await?
+        } else if let Some(def) = crate::chat::provider(backend) {
+            let ep = self.endpoint(def)?;
+            match ep.models().await {
+                Ok(m) if !m.is_empty() => m,
+                Ok(_) => vec![],
+                Err(e) if def.default_model.is_empty() => return Err(e),
+                Err(_) => vec![crate::acp::ModelInfo { id: def.default_model.into(), name: def.default_model.into() }],
+            }
         } else {
             let cmd = backends::command_for(backend, command)
                 .ok_or_else(|| anyhow::anyhow!("unknown backend `{backend}`"))?;
@@ -132,6 +140,30 @@ impl Runtime {
         };
         if !list.is_empty() { self.model_cache.lock().await.insert(key, list.clone()); }
         Ok(list)
+    }
+
+    /// A provider with the key and base URL saved in Settings.
+    pub fn endpoint(&self, def: &'static crate::chat::ApiProvider) -> anyhow::Result<crate::chat::Endpoint> {
+        let key = self.store.setting(&crate::chat::key_setting(def.id)).unwrap_or_default();
+        if def.needs_key && key.is_empty() { anyhow::bail!("Add your {} API key in Settings (key icon in the sidebar) first.", def.label); }
+        let base = if def.id == "custom" { self.store.setting(&crate::chat::url_setting("custom")).unwrap_or_default() } else { def.base.to_string() };
+        if base.is_empty() { anyhow::bail!("Set the base URL for {} in Settings first.", def.label); }
+        Ok(crate::chat::Endpoint { def, key, base: base.trim_end_matches('/').to_string() })
+    }
+
+    /// How the Claude SDK backend signs in: "apikey" (an Anthropic API key) or "account" (your own
+    /// Claude login). With no explicit choice, a saved key wins.
+    pub fn claude_auth(&self) -> String {
+        match self.store.setting("claude.auth").as_deref() {
+            Some(m @ ("apikey" | "account")) => m.to_string(),
+            _ => if self.store.setting(&crate::chat::key_setting("anthropic")).is_some_and(|k| !k.is_empty()) { "apikey".into() } else { "account".into() },
+        }
+    }
+
+    /// Drop every live driver (credentials changed), so the next turn picks up the new ones.
+    pub async fn reset_all(&self) {
+        let ids: Vec<String> = self.drivers.lock().await.keys().cloned().collect();
+        for id in ids { self.reset(&id).await; }
     }
 
     /// Install a backend's CLI (managed folder) and forget cached model lists.
@@ -167,12 +199,27 @@ impl Runtime {
         let ws = std::path::absolute(&agent.workspace)?;
         let resume = Some(agent.session_id.as_str()).filter(|s| !s.is_empty());
         let backend = backends::BACKENDS.iter().find(|b| b.id == agent.backend).expect("checked above");
+        if backend.protocol == "api" {
+            let def = crate::chat::provider(backend.id).ok_or_else(|| anyhow::anyhow!("unknown provider"))?;
+            let ep = self.endpoint(def)?;
+            // Seed with the saved conversation up to the last answered turn (the new message rides in `prompt`).
+            let all = self.store.messages(&agent.id, 60)?;
+            let upto = all.iter().rposition(|m| m.role == "assistant").map(|i| i + 1).unwrap_or(0);
+            let system = if agent.instructions.is_empty() { String::new() } else { agent.instructions.clone() };
+            let driver: Arc<dyn Driver> = Arc::new(crate::chat::ChatDriver::new(ep, system, agent.model.clone(), &all[..upto]));
+            return self.finish_driver(agent, driver).await;
+        }
         if backend.protocol == "sdk" {
             if !backends::catalog().iter().any(|b| b.backend.id == backend.id && b.installed) {
                 anyhow::bail!("Claude (your account, SDK) is not installed. Open Settings and press Install (needs Node.js).");
             }
             let dir = backends::runtime_dir(backend.id).ok_or_else(|| anyhow::anyhow!("runtime folder is not configured"))?;
-            let driver: Arc<dyn Driver> = Arc::new(crate::sdk::SdkClient::start(&dir, &ws, resume, self.mcp_url_for(agent)).await?);
+            let api_key = if self.claude_auth() == "apikey" {
+                let k = self.store.setting(&crate::chat::key_setting("anthropic")).unwrap_or_default();
+                if k.is_empty() { anyhow::bail!("Claude SDK is set to use an API key, but none is saved. Add your Anthropic API key in Settings."); }
+                Some(k)
+            } else { None };
+            let driver: Arc<dyn Driver> = Arc::new(crate::sdk::SdkClient::start(&dir, &ws, resume, self.mcp_url_for(agent), api_key).await?);
             return self.finish_driver(agent, driver).await;
         }
         let cmd = backends::command_for(&agent.backend, &agent.command)

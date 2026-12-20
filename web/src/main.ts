@@ -5,7 +5,7 @@ interface Agent {
   command: string; access: string; browser?: boolean; avatar: string; last_text?: string | null; last_ts?: number | null;
 }
 interface Message { id: string; agent_id: string; role: string; text: string; ts: number }
-interface Backend { id: string; label: string; command: string; installed: boolean; install_kind: string; install_ref: string }
+interface Backend { protocol: string; id: string; label: string; command: string; installed: boolean; install_kind: string; install_ref: string }
 interface PermOption { id: string; name: string; kind: string }
 type Ev =
   | { type: "message" } & Message
@@ -61,6 +61,53 @@ async function loadAudit() {
     }) : [Object.assign(document.createElement("div"), { textContent: "No entries yet." })]));
   } catch (err) { badge.textContent = ""; list.textContent = `Could not load the audit log: ${(err as Error).message}`; }
 }
+// ---- providers and keys ----
+const kdlg = $<HTMLDialogElement>("kdlg");
+type Cred = { id: string; label: string; needs_key: boolean; set: boolean; base_url: string };
+async function loadKeys(): Promise<void> {
+  const box = $("klist");
+  const d = await api<{ claude_auth: string; providers: Cred[] }>("/api/credentials");
+  const el = (tag: string, cls = "", txt = "") => Object.assign(document.createElement(tag), { className: cls, textContent: txt });
+  const parts: HTMLElement[] = [];
+  parts.push(el("h4", "", "Claude (SDK) sign-in"));
+  const auth = el("div", "kauth");
+  for (const [v, t, n] of [
+    ["apikey", "Anthropic API key (recommended)", "Uses the Anthropic API key saved below. This is what Anthropic asks products built on its SDK to use."],
+    ["account", "My own Claude account (personal use)", "Uses the Claude login on this computer. Anthropic limits subscription login to ordinary personal use of its own apps; use it at your own judgement."],
+  ] as const) {
+    const l = el("label"); const r = Object.assign(document.createElement("input"), { type: "radio", name: "cauth", checked: d.claude_auth === v });
+    r.onchange = async () => { await api("/api/claude-auth", { method: "PUT", body: JSON.stringify({ mode: v }) }); };
+    const s = el("span"); s.append(el("b", "", t), el("div", "knote", n)); l.append(r, s); auth.append(l);
+  }
+  parts.push(auth, el("h4", "", "API keys"), el("div", "knote", "Keys are stored in Ente's local database on this computer and sent only to the provider. Providers marked local need no key."));
+  for (const p of d.providers) {
+    const row = el("div", "krow");
+    const input = Object.assign(document.createElement("input"), { type: "password", placeholder: p.needs_key ? (p.set ? "•••••••• (saved, type to replace)" : "API key") : (p.id === "custom" ? "API key (optional)" : "no key needed"), autocomplete: "off", spellcheck: false });
+    row.append(el("span", "kl", p.label));
+    let url: HTMLInputElement | null = null;
+    if (p.id === "custom") { url = Object.assign(document.createElement("input"), { type: "text", placeholder: "Base URL, e.g. http://127.0.0.1:8000/v1", value: p.base_url }); row.append(url); }
+    const st = el("span", "ks" + (p.set || !p.needs_key ? " on" : ""), p.set ? "Saved" : p.needs_key ? "No key" : "Local");
+    const save = el("button", "btn", "Save") as HTMLButtonElement; save.type = "button";
+    save.onclick = async () => {
+      try {
+        await api(`/api/credentials/${p.id}`, { method: "PUT", body: JSON.stringify({ key: input.value, base_url: url?.value }) });
+        input.value = ""; backends = []; await loadKeys();
+      } catch (e) { st.textContent = (e as Error).message; }
+    };
+    row.append(input, st, save);
+    if (p.set) {
+      const del = el("button", "btn", "Remove") as HTMLButtonElement; del.type = "button";
+      del.onclick = async () => { await api(`/api/credentials/${p.id}`, { method: "DELETE" }); backends = []; await loadKeys(); };
+      row.append(del);
+    }
+    parts.push(row);
+  }
+  box.replaceChildren(...parts);
+}
+$("kbtn").onclick = () => { kdlg.showModal(); void loadKeys().catch((e) => { $("klist").textContent = `Could not load: ${(e as Error).message}`; }); };
+$("kclose").onclick = () => kdlg.close();
+kdlg.addEventListener("click", (e) => { if (e.target === kdlg) kdlg.close(); });
+
 $("abtn").onclick = () => { adlg.showModal(); void loadAudit(); };
 $("aref").onclick = () => void loadAudit();
 $("aclose").onclick = () => adlg.close();
@@ -328,6 +375,11 @@ function renderInstall() {
   const b = backends.find((x) => x.id === $<HTMLSelectElement>("pb").value);
   if (!b || b.installed) return;
   const note = document.createElement("span");
+  if (b.protocol === "api") {
+    note.textContent = `${b.label} needs an API key. Add it with the key icon in the sidebar.`;
+    box.append(note);
+    return;
+  }
   if (b.install_kind === "npm" || b.install_kind === "uv") {
     note.textContent = `${b.label} is not installed.`;
     const btn = Object.assign(document.createElement("button"), { type: "button", className: "btn primary", textContent: "Install" });
@@ -364,7 +416,7 @@ async function openPanel(a: Agent | null) {
   backends = await api<Backend[]>("/api/backends");
   $("pb").replaceChildren(
     new Option("Built-in (Anthropic API or echo)", "default"),
-    ...backends.map((b) => new Option(b.installed ? b.label : `${b.label} (not installed)`, b.id)),
+    ...backends.map((b) => new Option(b.installed ? b.label : b.protocol === "api" ? `${b.label} (add key)` : `${b.label} (not installed)`, b.id)),
   );
   draft = a ? avatarOf(a) : randomAvatar();
   paintAvatarEditor();

@@ -172,7 +172,53 @@ async fn mcp(State(rt): State<App>, Path(token): Path<String>, Json(req): Json<s
         None => StatusCode::ACCEPTED.into_response(),
     }
 }
-async fn backends() -> impl IntoResponse { Json(ente_core::backends::catalog()) }
+async fn backends(State(rt): State<App>) -> impl IntoResponse {
+    // An API provider is usable once its key is saved (or when it needs none).
+    let mut list = serde_json::to_value(ente_core::backends::catalog()).unwrap_or_default();
+    for b in list.as_array_mut().into_iter().flatten() {
+        let id = b["id"].as_str().unwrap_or("").to_string();
+        if let Some(p) = ente_core::chat::provider(&id) {
+            let key = rt.store.setting(&ente_core::chat::key_setting(&id)).is_some_and(|k| !k.is_empty());
+            b["installed"] = (key || !p.needs_key).into();
+        }
+    }
+    Json(list)
+}
+/// Which providers have a key saved, and how the Claude SDK signs in. Never returns a key.
+async fn credentials(State(rt): State<App>) -> impl IntoResponse {
+    let providers: Vec<_> = ente_core::chat::PROVIDERS.iter().map(|p| serde_json::json!({
+        "id": p.id, "label": p.label, "needs_key": p.needs_key,
+        "set": rt.store.setting(&ente_core::chat::key_setting(p.id)).is_some_and(|k| !k.is_empty()),
+        "base_url": if p.id == "custom" { rt.store.setting(&ente_core::chat::url_setting("custom")).unwrap_or_default() } else { p.base.to_string() },
+    })).collect();
+    Json(serde_json::json!({"claude_auth": rt.claude_auth(), "providers": providers}))
+}
+#[derive(Deserialize)]
+struct CredBody { key: Option<String>, base_url: Option<String> }
+async fn set_credential(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<CredBody>) -> Result<StatusCode, (StatusCode, String)> {
+    if ente_core::chat::provider(&id).is_none() { return Err((StatusCode::NOT_FOUND, "unknown provider".into())); }
+    if let Some(k) = b.key { let k = k.trim(); if !k.is_empty() { rt.store.set_setting(&ente_core::chat::key_setting(&id), k).map_err(err)?; } }
+    if let (true, Some(u)) = (id == "custom", b.base_url) {
+        let u = u.trim();
+        if !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://")) { return Err((StatusCode::BAD_REQUEST, "the base URL must start with http:// or https://".into())); }
+        rt.store.set_setting(&ente_core::chat::url_setting("custom"), u).map_err(err)?;
+    }
+    rt.reset_all().await;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn delete_credential(State(rt): State<App>, Path(id): Path<String>) -> Result<StatusCode, (StatusCode, String)> {
+    rt.store.delete_setting(&ente_core::chat::key_setting(&id)).map_err(err)?;
+    rt.reset_all().await;
+    Ok(StatusCode::NO_CONTENT)
+}
+#[derive(Deserialize)]
+struct AuthBody { mode: String }
+async fn set_claude_auth(State(rt): State<App>, Json(b): Json<AuthBody>) -> Result<StatusCode, (StatusCode, String)> {
+    if b.mode != "apikey" && b.mode != "account" { return Err((StatusCode::BAD_REQUEST, "mode must be apikey or account".into())); }
+    rt.store.set_setting("claude.auth", &b.mode).map_err(err)?;
+    rt.reset_all().await;
+    Ok(StatusCode::NO_CONTENT)
+}
 #[derive(Deserialize)]
 struct ModelsQuery { command: Option<String>, refresh: Option<bool> }
 async fn models(State(rt): State<App>, Path(id): Path<String>, axum::extract::Query(q): axum::extract::Query<ModelsQuery>) -> impl IntoResponse {
@@ -254,6 +300,9 @@ pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router {
         .route("/api/browser/go", axum::routing::post(browser_go))
         .route("/mcp/{token}", axum::routing::post(mcp))
         .route("/api/backends", get(backends))
+        .route("/api/credentials", get(credentials))
+        .route("/api/credentials/{id}", axum::routing::put(set_credential).delete(delete_credential))
+        .route("/api/claude-auth", axum::routing::put(set_claude_auth))
         .route("/api/backends/{id}/models", get(models))
         .route("/api/backends/{id}/install", axum::routing::post(install))
         .route("/api/agents/{id}/cancel", axum::routing::post(cancel))

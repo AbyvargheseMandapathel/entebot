@@ -28,6 +28,7 @@ impl Store {
                id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, ts INTEGER NOT NULL,
                kind TEXT NOT NULL, data TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS events_agent ON events(agent_id, id);
+             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS audit(
                seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL,
                prev TEXT NOT NULL, hash TEXT NOT NULL);
@@ -47,6 +48,18 @@ impl Store {
         // The `claude -p` backend was removed: those agents move to the Claude Code (ACP) backend and start a fresh session.
         c.execute("UPDATE agents SET backend='claude-code', session_id='' WHERE backend='claude-cli'", [])?;
         Ok(Self(Mutex::new(c)))
+    }
+
+    pub fn setting(&self, key: &str) -> Option<String> {
+        self.0.lock().unwrap().query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0)).ok()
+    }
+    pub fn set_setting(&self, key: &str, value: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value])?;
+        Ok(())
+    }
+    pub fn delete_setting(&self, key: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute("DELETE FROM settings WHERE key=?1", params![key])?;
+        Ok(())
     }
 
     /// `workspace` is the resolved folder for this agent (the caller picks the default).
