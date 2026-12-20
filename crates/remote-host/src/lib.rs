@@ -3,6 +3,7 @@
 //! API and a stream of runtime events. Nothing listens on the network.
 pub mod policy;
 pub mod tls;
+mod relay;
 
 use anyhow::{Context, Result, anyhow, bail};
 use axum::{Router, body::{Body, to_bytes}, http::Request};
@@ -115,7 +116,7 @@ pub async fn pairing_url_as(cfg: &Config, phone_account_url: &str, phone_signal_
 
 /// Signal already checks revocation on every message; the host relies on that and on the
 /// five-minute ticket life.
-struct TrustSignal;
+pub(crate) struct TrustSignal;
 impl EpochSource for TrustSignal { fn min_epoch(&self, _: &str) -> Option<u64> { Some(0) } }
 
 enum Dev {
@@ -164,7 +165,7 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
     let http = http_client();
     let identity = cfg.identity()?;
     let jwks: Jwks = http.get(format!("{}/.well-known/jwks.json", cfg.account_url)).send().await?.error_for_status()?.json().await?;
-    let verifier = TicketVerifier::from_jwks(&jwks).map_err(|e| anyhow!("{e}"))?;
+    let verifier = Arc::new(TicketVerifier::from_jwks(&jwks).map_err(|e| anyhow!("{e}"))?);
     let t: Value = http.post(format!("{}/v1/ticket", cfg.account_url)).bearer_auth(&cfg.session).json(&json!({"host_id": cfg.host_id})).send().await?.error_for_status()?.json().await?;
     tls::check_secure(&cfg.account_url, "http")?;
     let ws = tls::connect(&cfg.signal_url).await?;
@@ -179,6 +180,7 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
     let mut events = rt.events.subscribe();
     let (rpc_tx, mut rpc_rx) = mpsc::unbounded_channel::<(String, RpcResponse)>();
     let mut devs: HashMap<String, Dev> = HashMap::new();
+    let mut relays = relay::Sessions::default(); // dropped with this connection, which ends them
     let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.ping, timing.ping);
     let mut last_seen = tokio::time::Instant::now();
     loop {
@@ -201,6 +203,13 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
                             devs.insert(d.into(), Dev::Challenged { nonce, eph });
                             to_dev(&mut sink, d, json!({"t": "challenge", "c": ch})).await?;
                         } else { devs.remove(d); }
+                    }
+                    Some("relay_offer") => {
+                        // A phone could not reach us directly. One path per session: it will not authenticate over Signal.
+                        let (Some(d), Some(grant)) = (v["device"].as_str(), v["grant"].as_str()) else { continue };
+                        devs.remove(d);
+                        relays.start(relay::Job { url: relay::relay_url(&cfg.signal_url), grant: grant.into(), device: d.into(), host_id: cfg.host_id.clone(),
+                            identity: cfg.identity()?, verifier: verifier.clone(), rt: rt.clone(), api: api.clone(), timing });
                     }
                     Some("msg") => {
                         let Some(d) = v["from"].as_str() else { continue };
@@ -259,7 +268,7 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
     }
 }
 
-fn handshake(id: &Identity, host_id: &str, verifier: &TicketVerifier, nonce: [u8; 32], eph: Ephemeral, data: &Value)
+pub(crate) fn handshake(id: &Identity, host_id: &str, verifier: &TicketVerifier, nonce: [u8; 32], eph: Ephemeral, data: &Value)
     -> Result<(ente_remote::auth::HostAuth, Secure)> {
     let msg: ClientAuth = serde_json::from_value(data["a"].clone())?;
     let client_pub: [u8; 32] = B64.decode(&msg.eph)?.try_into().map_err(|_| anyhow!("bad key"))?;

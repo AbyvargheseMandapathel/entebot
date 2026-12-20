@@ -55,13 +55,25 @@ Data never passes through the account service. Signal sees only sizes and timing
 - Framing: 1 byte channel, 4 byte length, payload; JSON for text, binary chunks for files.
 
 ## Relay fallback
-- Signal issues one grant per peer, single use, valid 20 s.
-- Both open `WSS /relay` and send the grant in the first frame.
+- The phone sends `{"type":"relay_request"}` on its authenticated `/signal` connection. Signal
+  replies `relay_grant` to the phone and sends `relay_offer` (with the device id) to the host.
+  One grant per side, random 256-bit, single use, valid 20 s. At most 4 waiting per phone.
+- Both open `WSS /relay` and send `{"grant": ...}` as the first text frame. Signal answers
+  `{"type":"ready"}` once both are there, then forwards frames unchanged. Whoever arrives first
+  waits up to 20 s. Frames are capped at 1 MiB + 1 KiB; a slow reader slows its sender.
+- The host sends the auth challenge first. The handshake is JSON text; every record afterwards
+  is one binary frame holding the sealed bytes (no base64).
 - Peers exchange fresh X25519 keys, derive two 32-byte keys with HKDF-SHA256 (context includes
-  both keys and the connection id), and encrypt every record with ChaCha20-Poly1305
-  (counter nonce, one counter per direction). The auth transcript signs both keys, so a relay
-  that swaps a key fails authentication.
-- Signal forwards opaque frames and keeps no history.
+  both keys), and encrypt every record with ChaCha20-Poly1305 (counter nonce, one counter per
+  direction). The auth transcript signs both keys, so a relay that swaps a key fails
+  authentication. The same host-key pin and ticket checks apply as on any other path.
+- One path per session: on `relay_offer` the host drops any pending Signal-path handshake for
+  that phone. Relay sessions end when the host's Signal connection ends.
+- Revocation closes a phone's relays at once, and is checked on every frame. Idle peers are
+  pinged and dropped like on `/signal`. Private mode switches the relay off.
+- Signal keeps no history and cannot read or undetectably alter anything.
+- Not yet: the phone app (Flutter) still uses the Signal path; the 2 s direct-first timer
+  needs WebRTC, which is not built yet.
 
 ## Recovery
 - Network change (Wi-Fi to mobile, VPN on/off): restart ICE, check the path with a cheap RPC,

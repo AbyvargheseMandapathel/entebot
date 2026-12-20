@@ -18,7 +18,7 @@ use tokio_tungstenite::tungstenite::Message;
 impl Mailer for Mail { fn send_code(&self, _: &str, c: &str) { self.0.lock().unwrap().push(c.into()); } }
 use common::{Phone, next_json};
 
-struct Stack { rt: Arc<ente_core::runtime::Runtime>, phone: Phone, device_id: String, host_session: String, acct: String, host_id: String, _task: tokio::task::JoinHandle<()> }
+struct Stack { signal: String, ticket: String, device: Identity, pinned: [u8; 32], rt: Arc<ente_core::runtime::Runtime>, phone: Phone, device_id: String, host_session: String, acct: String, host_id: String, _task: tokio::task::JoinHandle<()> }
 
 async fn stack() -> Stack {
     let mail = Arc::new(Mail::default());
@@ -65,7 +65,7 @@ async fn stack() -> Stack {
     let phone = loop {
         match common::handshake(&q["s"], &ticket, &device, pinned).await { Ok(p) => break p, Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await }
     };
-    Stack { rt, phone, device_id, host_session, acct, host_id: q["h"].clone(), _task: task }
+    Stack { signal: q["s"].clone(), ticket, device, pinned, rt, phone, device_id, host_session, acct, host_id: q["h"].clone(), _task: task }
 }
 
 #[tokio::test]
@@ -121,4 +121,56 @@ async fn revoked_phone_loses_access() {
     s.phone.ws.send(Message::Text(json!({"type": "msg", "data": {"t": "rec", "d": B64.encode(rec)}}).to_string().into())).await.unwrap();
     assert_eq!(next_json(&mut s.phone.ws).await["type"], "closed");
     let _ = &s.host_id;
+}
+
+#[tokio::test]
+async fn phone_works_over_the_encrypted_relay() {
+    let s = stack().await;
+    let mut p = common::handshake_relay(&s.signal, &s.ticket, &s.device, s.pinned).await.unwrap();
+    let r = p.rpc("GET", "/api/agents", None).await;
+    assert_eq!((r.status, r.body[0]["name"].as_str()), (200, Some("Aria")));
+    // the same allowlist applies on this path
+    assert_eq!(p.rpc("GET", "/api/vault", None).await.status, 403);
+}
+
+#[tokio::test]
+async fn a_grant_works_once_and_a_wrong_pin_fails_over_the_relay() {
+    let s = stack().await;
+    let wrong = common::handshake_relay(&s.signal, &s.ticket, &s.device, [7u8; 32]).await;
+    assert!(wrong.is_err(), "pinned key mismatch must abort");
+    // a made-up grant is refused
+    let (mut ws, _) = tokio_tungstenite::connect_async(s.signal.replace("/signal", "/relay")).await.unwrap();
+    ws.send(Message::Text(json!({"grant": "nope"}).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut ws).await["code"], "bad_grant");
+}
+
+#[tokio::test]
+async fn revoking_a_phone_closes_its_relay_and_blocks_new_ones() {
+    let s = stack().await;
+    let mut p = common::handshake_relay(&s.signal, &s.ticket, &s.device, s.pinned).await.unwrap();
+    assert_eq!(p.rpc("GET", "/api/agents", None).await.status, 200);
+    let r = reqwest::Client::new().delete(format!("{}/v1/devices/{}", s.acct, s.device_id)).bearer_auth(&s.host_session).send().await.unwrap();
+    assert_eq!(r.status(), 204);
+    let rec = p.chan.seal(&Frame::new(Channel::Rpc, serde_json::to_vec(&RpcRequest { id: 99, method: "GET".into(), path: "/api/agents".into(), body: None }).unwrap()).encode().unwrap()).unwrap();
+    p.send_rec(rec).await;
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(5), async { loop { match futures_util::StreamExt::next(&mut p.ws).await { Some(Ok(Message::Binary(_))) => panic!("answered a revoked phone"), Some(Ok(_)) => {}, _ => break } } }).await;
+    assert!(closed.is_ok(), "relay must close");
+    assert!(common::handshake_relay(&s.signal, &s.ticket, &s.device, s.pinned).await.is_err(), "no new relay for a revoked phone");
+}
+
+#[tokio::test]
+async fn a_grant_cannot_be_used_twice() {
+    let s = stack().await;
+    let (mut sig, _) = tokio_tungstenite::connect_async(&s.signal).await.unwrap();
+    sig.send(Message::Text(json!({"type": "hello", "ticket": s.ticket}).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut sig).await["type"], "ready");
+    sig.send(Message::Text(json!({"type": "relay_request"}).to_string().into())).await.unwrap();
+    let g = loop { let m = next_json(&mut sig).await; if m["type"] == "relay_grant" { break m; } };
+    let url = s.signal.replace("/signal", "/relay");
+    let (mut a, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    a.send(Message::Text(json!({"grant": g["grant"]}).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut a).await["type"], "ready"); // the host side was already waiting with its grant
+    let (mut b, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    b.send(Message::Text(json!({"grant": g["grant"]}).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut b).await["code"], "bad_grant");
 }

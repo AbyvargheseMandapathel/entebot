@@ -5,6 +5,7 @@
 use axum::{Json, Router, extract::{State, WebSocketUpgrade, ws::{Message, WebSocket}}, http::{HeaderMap, StatusCode}, response::Response, routing::{get, post}};
 use sha2::{Digest, Sha256};
 pub mod sync;
+pub mod relay;
 use ente_remote::ticket::{EpochSource, Jwks, TicketClaims, TicketVerifier};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -35,21 +36,26 @@ impl EpochSource for RevocationList {
 
 struct Internal { token: String, list: Arc<RevocationList> }
 
-pub struct Signal { timing: RwLock<Timing>, verifier: RwLock<TicketVerifier>, epochs: Arc<dyn EpochSource>, internal: Option<Internal>, rooms: Mutex<HashMap<String, Room>>, next: AtomicU64 }
+pub struct Signal { timing: RwLock<Timing>, verifier: RwLock<TicketVerifier>, epochs: Arc<dyn EpochSource>, internal: Option<Internal>, rooms: Mutex<HashMap<String, Room>>, next: AtomicU64, pub relay: relay::Relay }
 pub type App = Arc<Signal>;
 
 impl Signal {
     /// Shares revocation state with the caller (tests run the account service in the same process).
     pub fn new(verifier: TicketVerifier, epochs: Arc<dyn EpochSource>) -> App {
-        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs, internal: None, rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1) })
+        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs, internal: None, rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1), relay: relay::Relay::default() })
     }
 
     /// A separate process: keeps its own revocation list, fed through `/internal/revoke` and `sync`.
     /// `token` is the secret shared with the account service.
     pub fn standalone(verifier: TicketVerifier, token: &str) -> App {
         let list = Arc::new(RevocationList::default());
-        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs: list.clone(), internal: Some(Internal { token: token.into(), list }), rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1) })
+        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs: list.clone(), internal: Some(Internal { token: token.into(), list }), rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1), relay: relay::Relay::default() })
     }
+
+    /// False in private mode: no relay grants are issued.
+    pub fn set_relay_enabled(&self, on: bool) { self.relay.set_enabled(on); }
+
+    fn device_valid(&self, sub: &str, epoch: u64) -> bool { matches!(self.epochs.min_epoch(sub), Some(min) if epoch >= min) }
 
     pub fn set_timing(&self, t: Timing) { *self.timing.write().unwrap() = t; }
 
@@ -69,6 +75,7 @@ impl Signal {
 
     /// Close a phone's live connection now (called when the account service revokes it).
     pub fn kick(&self, device_id: &str) {
+        self.relay.kick(device_id);
         for room in self.rooms.lock().unwrap().values() {
             if let Some(p) = room.devices.get(device_id) { let _ = p.tx.send(Out::Close); }
         }
@@ -76,7 +83,7 @@ impl Signal {
 }
 
 pub fn router(s: App) -> Router {
-    Router::new().route("/signal", get(upgrade)).route("/healthz", get(|| async { "ok" })).route("/internal/revoke", post(revoke)).with_state(s)
+    Router::new().route("/signal", get(upgrade)).route("/relay", get(relay_upgrade)).route("/healthz", get(|| async { "ok" })).route("/internal/revoke", post(revoke)).with_state(s)
 }
 
 #[derive(serde::Deserialize)] struct Revoke { sub: String }
@@ -87,6 +94,24 @@ async fn revoke(State(s): State<App>, h: HeaderMap, Json(b): Json<Revoke>) -> St
     if b.sub.is_empty() || b.sub.len() > 128 { return StatusCode::BAD_REQUEST; }
     s.revoke_all([b.sub]);
     StatusCode::NO_CONTENT
+}
+
+async fn relay_upgrade(State(s): State<App>, ws: WebSocketUpgrade) -> Response {
+    ws.max_message_size(relay::MAX_FRAME).on_upgrade(move |sock| relay::handle(s, sock))
+}
+
+/// A phone wants a relay: give each side a grant. The host hears of it as `relay_offer` and opens `/relay` too.
+fn relay_request(s: &Signal, c: &TicketClaims, tx: &Tx<Out>) {
+    if !s.relay.enabled() { let _ = tx.send(Out::Text(err("relay_disabled"))); return; }
+    let host_tx = s.rooms.lock().unwrap().get(&c.host).and_then(|r| r.host.as_ref().map(|h| h.tx.clone()));
+    let Some(host_tx) = host_tx else { let _ = tx.send(Out::Text(err("host_unavailable"))); return };
+    match s.relay.issue(&c.sub, c.epoch) {
+        Ok(g) => {
+            let _ = host_tx.send(Out::Text(json!({"type": "relay_offer", "device": c.sub, "conn": g.conn, "grant": g.host}).to_string()));
+            let _ = tx.send(Out::Text(json!({"type": "relay_grant", "conn": g.conn, "grant": g.phone}).to_string()));
+        }
+        Err(code) => { let _ = tx.send(Out::Text(err(code))); }
+    }
 }
 
 async fn upgrade(State(s): State<App>, ws: WebSocketUpgrade) -> Response {
@@ -162,6 +187,7 @@ async fn handle(s: App, sock: WebSocket) {
         // revocation also takes effect on the next message, in case a push was missed
         if !still_valid(&s, &c) { break; }
         let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
+        if v["type"] == "relay_request" && !is_host { relay_request(&s, &c, &tx); continue; }
         if v["type"] != "msg" { continue; }
         if !forward(&s, &c, is_host, &v) { break; }
     }
