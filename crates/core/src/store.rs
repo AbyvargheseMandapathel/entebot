@@ -97,6 +97,17 @@ impl Store {
         Ok(())
     }
 
+    /// Remove an agent with its messages and event log. The audit chain is append-only and is kept.
+    pub fn delete_agent(&self, id: &str) -> anyhow::Result<()> {
+        let mut c = self.0.lock().unwrap();
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM messages WHERE agent_id=?1", params![id])?;
+        tx.execute("DELETE FROM events WHERE agent_id=?1", params![id])?;
+        tx.execute("DELETE FROM agents WHERE id=?1", params![id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Persist one audit entry. The table rejects updates and deletes (see the triggers above).
     pub fn audit_append(&self, e: &ente_audit::Entry) -> anyhow::Result<()> {
         self.0.lock().unwrap().execute(

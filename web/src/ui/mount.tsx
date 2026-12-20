@@ -6,17 +6,19 @@ import { AgentPanel } from "./agent-panel";
 import { Chat } from "./chat";
 import { Header } from "./header";
 import { KeysDialog } from "./keys-dialog";
+import { UpdateDialog } from "./update-dialog";
 import { useUi } from "./store";
 import { Sidebar } from "./sidebar";
 
 /** React islands: the rest of the app is plain TypeScript, so screens move over one at a time.
  *  They open through these functions and share nothing else with it. */
-type Open = { keys: boolean; audit: boolean };
-let state: Open = { keys: false, audit: false };
+type Open = { keys: boolean; audit: boolean; update: boolean };
+let state: Open = { keys: false, audit: false, update: false };
 const subs = new Set<() => void>();
 const set = (p: Partial<Open>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
 export const openKeys = () => set({ keys: true });
 export const openAudit = () => set({ audit: true });
+export const openUpdate = () => set({ update: true });
 
 function App() {
   const panelOpen = useUi((s) => s.panel.open);
@@ -26,6 +28,7 @@ function App() {
     <>
       <KeysDialog open={s.keys} onOpenChange={(keys) => set({ keys })} />
       <AuditDialog open={s.audit} onOpenChange={(audit) => set({ audit })} />
+      <UpdateDialog open={s.update} onOpenChange={(update) => set({ update })} />
     </>
   );
 }

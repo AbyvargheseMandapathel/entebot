@@ -9,6 +9,7 @@ pub mod provider;
 pub mod sdk;
 pub mod runtime;
 pub mod store;
+pub mod update;
 
 use serde::{Deserialize, Serialize};
 

@@ -1,12 +1,37 @@
-import { Activity, KeyRound, Plus, Search, ShieldCheck, Square } from "lucide-react";
+import * as CM from "@radix-ui/react-context-menu";
+import * as DM from "@radix-ui/react-dropdown-menu";
+import { Activity, ChevronDown, Copy, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, Square, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Agent } from "../types";
 import { cn } from "./cn";
 import { Button } from "./components/button";
 import { Face } from "./components/face";
+import { ConfirmDialog, NameDialog } from "./components/prompts";
+import { openAudit, openKeys, openUpdate } from "./mount";
+import { markSeen, getPrefs, setGroup, setPrefs, toggleCollapsed, togglePin, usePrefs } from "./prefs";
 import { actions, openPanel, useUi } from "./store";
-import { avatarOf, modelLine, shortTime } from "./util";
-import { openAudit, openKeys } from "./mount";
+import { avatarOf, backendLabel, modelLine, shortTime } from "./util";
+
+const portal = () => document.getElementById("react-root") ?? document.body;
+const menuBox = "z-[60] min-w-[200px] overflow-hidden rounded-xl border border-hair bg-card p-1 text-[14px] shadow-pop data-[state=open]:animate-pop-in";
+const item = "flex cursor-default select-none items-center gap-2.5 rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-raised data-[disabled]:opacity-45";
+const sep = "my-1 h-px bg-hair";
+
+async function call(path: string, method: string, body?: unknown): Promise<void> {
+  const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+}
+
+type Dlg = { kind: "rename" | "group" | "delete"; agent: Agent } | null;
+
+/** Day buckets for chats that are not in a group. */
+function bucket(ts: number | null | undefined): string {
+  if (!ts) return "Earlier";
+  const d = new Date(ts < 1e12 ? ts * 1000 : ts), now = new Date();
+  const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 864e5);
+  return days <= 0 ? "Today" : days === 1 ? "Yesterday" : days < 7 ? "This week" : "Earlier";
+}
 
 export function Sidebar() {
   const agents = useUi((s) => s.agents);
@@ -14,61 +39,231 @@ export function Sidebar() {
   const working = useUi((s) => s.working);
   const backends = useUi((s) => s.backends);
   const estop = useUi((s) => s.estop);
+  const { pins, groups, collapsed, seen, rail } = usePrefs((p) => p);
   const [q, setQ] = useState("");
-  const shown = useMemo(() => agents.filter((a) => a.name.toLowerCase().includes(q.trim().toLowerCase())), [agents, q]);
+  const [tab, setTab] = useState<"all" | "unread">("all");
+  const [dlg, setDlg] = useState<Dlg>(null);
+  const [error, setError] = useState("");
+
+  // The rail is a width change on the old shell's #side element.
+  useEffect(() => {
+    const el = document.getElementById("side");
+    if (el) { el.style.width = rail ? "78px" : ""; el.style.padding = rail ? "14px 8px 10px" : ""; }
+  }, [rail]);
+  // First run: treat everything already there as read. After that, the open chat is always read.
+  useEffect(() => {
+    if (!agents.length) return;
+    const p = getPrefs();
+    if (!Object.keys(p.seen).length) setPrefs({ seen: Object.fromEntries(agents.map((a) => [a.id, a.last_ts ?? 0])) });
+    else { const cur = agents.find((a) => a.id === currentId); if (cur?.last_ts) markSeen(cur.id, cur.last_ts); }
+  }, [agents, currentId]);
+
+  const isUnread = (a: Agent) => a.id !== currentId && (a.last_ts ?? 0) > (seen[a.id] ?? 0);
+  const unreadCount = agents.filter(isUnread).length;
+  const ql = q.trim().toLowerCase();
+  const visible = useMemo(() => agents.filter((a) => (!ql || a.name.toLowerCase().includes(ql)) && (tab === "all" || isUnread(a))), [agents, ql, tab, seen, currentId]); // eslint-disable-line
+  const pinned = visible.filter((a) => pins.includes(a.id));
+  const rest = visible.filter((a) => !pins.includes(a.id));
+  const sorted = [...rest].sort((a, b) => (b.last_ts ?? 0) - (a.last_ts ?? 0));
+  const groupNames = [...new Set(Object.values(groups))].filter((g) => agents.some((a) => groups[a.id] === g)).sort();
+  const sections: { name: string; folder: boolean; list: Agent[] }[] = [
+    ...groupNames.map((g) => ({ name: g, folder: true, list: sorted.filter((a) => groups[a.id] === g) })),
+    ...["Today", "Yesterday", "This week", "Earlier"].map((n) => ({ name: n, folder: false, list: sorted.filter((a) => !groups[a.id] && bucket(a.last_ts) === n) })),
+  ].filter((s) => s.list.length);
+
+  const run = async (f: () => Promise<void>) => { setError(""); try { await f(); await actions.refresh(); } catch (e) { setError((e as Error).message); } };
+  const duplicate = (a: Agent) => run(async () => {
+    const r = await fetch("/api/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      name: `${a.name} copy`, instructions: a.instructions, backend: a.backend, command: a.command, model: a.model, access: a.access, avatar: a.avatar, browser: a.browser, fallbacks: a.fallbacks }) });
+    if (!r.ok) throw new Error(await r.text());
+  });
+  const remove = (a: Agent) => run(async () => {
+    await call(`/api/agents/${a.id}`, "DELETE");
+    const p = getPrefs();
+    setPrefs({ pins: p.pins.filter((x) => x !== a.id), groups: Object.fromEntries(Object.entries(p.groups).filter(([k]) => k !== a.id)) });
+    actions.removed(a.id);
+  });
+
+  const menuFor = (a: Agent): ReactNode => (
+    <CM.Portal container={portal()}>
+      <CM.Content className={menuBox}>
+        <CM.Item className={item} onSelect={() => togglePin(a.id)}>{pins.includes(a.id) ? <PinOff size={15} /> : <Pin size={15} />}{pins.includes(a.id) ? "Unpin" : "Pin to top"}</CM.Item>
+        <CM.Item className={item} onSelect={() => setDlg({ kind: "rename", agent: a })}><Pencil size={15} />Rename</CM.Item>
+        <CM.Sub>
+          <CM.SubTrigger className={cn(item, "data-[state=open]:bg-raised")}><FolderInput size={15} />Move to group<ChevronDown size={13} className="-rotate-90 ml-auto" /></CM.SubTrigger>
+          <CM.Portal container={portal()}>
+            <CM.SubContent className={menuBox} sideOffset={6}>
+              {groupNames.map((g) => <CM.Item key={g} className={item} onSelect={() => setGroup(a.id, g)}>{g}</CM.Item>)}
+              {!!groupNames.length && <CM.Separator className={sep} />}
+              <CM.Item className={item} onSelect={() => setDlg({ kind: "group", agent: a })}><FolderPlus size={15} />New group…</CM.Item>
+              {groups[a.id] && <CM.Item className={item} onSelect={() => setGroup(a.id, null)}><X size={15} />Remove from group</CM.Item>}
+            </CM.SubContent>
+          </CM.Portal>
+        </CM.Sub>
+        <CM.Item className={item} onSelect={() => void duplicate(a)}><Copy size={15} />Duplicate</CM.Item>
+        <CM.Item className={item} onSelect={() => openPanel(a)}><Settings2 size={15} />Settings</CM.Item>
+        <CM.Separator className={sep} />
+        <CM.Item className={cn(item, "text-danger")} onSelect={() => setDlg({ kind: "delete", agent: a })}><Trash2 size={15} />Delete</CM.Item>
+      </CM.Content>
+    </CM.Portal>
+  );
+
+  const Row = ({ a }: { a: Agent }) => {
+    const on = a.id === currentId, busy = working.includes(a.id), unread = isUnread(a);
+    const preview = busy ? "Working…" : (a.last_text ?? "").replace(/\s+/g, " ") || modelLine(backends, a);
+    const tag = backendLabel(backends, a.backend).replace(/\s*\(.*$/, "");
+    return (
+      <CM.Root>
+        <CM.Trigger asChild>
+          <motion.button layout="position" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}
+            type="button" onClick={() => actions.select(a)} aria-current={on}
+            className={cn("relative flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors", on ? "bg-raised" : "hover:bg-ink/5")}>
+            {on && <motion.span layoutId="side-bar" transition={{ type: "spring", stiffness: 500, damping: 38 }} className="absolute -left-1.5 bottom-3.5 top-3.5 w-[3px] rounded-full bg-accent" />}
+            <span className="relative flex-none">
+              <Face avatar={avatarOf(a)} size={42} working={busy} />
+              {unread && !busy && <i className="absolute -right-0.5 -top-0.5 size-3 rounded-full border-2 border-panel bg-accent" />}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5">
+                <span className={cn("truncate text-[15px]", unread ? "font-bold" : "font-semibold")}>{a.name}</span>
+                <span className="max-w-[84px] flex-none truncate rounded-md bg-inset px-1.5 py-px text-[11px] text-ink3">{tag}</span>
+                <span className="flex-1" />
+                {a.last_ts ? <span className="flex-none text-[12px] text-ink3">{shortTime(a.last_ts)}</span> : null}
+              </span>
+              <span className={cn("flex items-center gap-1.5 truncate text-[13px] leading-[18px]", busy ? "text-accent" : unread ? "text-ink" : "text-ink2")}>
+                {busy && <Activity size={12} className="flex-none animate-pulse" />}
+                <span className="truncate">{preview}</span>
+              </span>
+            </span>
+          </motion.button>
+        </CM.Trigger>
+        {menuFor(a)}
+      </CM.Root>
+    );
+  };
+
+  const Tile = ({ a }: { a: Agent }) => {
+    const busy = working.includes(a.id), unread = isUnread(a), on = a.id === currentId;
+    return (
+      <CM.Root>
+        <CM.Trigger asChild>
+          <button type="button" title={a.name} onClick={() => actions.select(a)}
+            className={cn("relative flex w-[76px] flex-col items-center gap-1 rounded-2xl px-1 py-1.5 transition-colors", on ? "bg-raised" : "hover:bg-ink/5")}>
+            <span className="relative"><Face avatar={avatarOf(a)} size={50} working={busy} />
+              {unread && !busy && <i className="absolute -right-0.5 -top-0.5 size-3.5 rounded-full border-2 border-panel bg-accent" />}</span>
+            <span className="w-full truncate text-center text-[12.5px] font-medium">{a.name}</span>
+          </button>
+        </CM.Trigger>
+        {menuFor(a)}
+      </CM.Root>
+    );
+  };
+
+  const dialogs = (
+    <>
+      <NameDialog open={dlg?.kind === "rename"} title="Rename agent" label="Name" initial={dlg?.agent.name ?? ""} action="Rename" onClose={() => setDlg(null)}
+        onSubmit={(v) => dlg && void run(() => call(`/api/agents/${dlg.agent.id}`, "PATCH", { name: v }))} />
+      <NameDialog open={dlg?.kind === "group"} title="New group" label="Group name" initial="" action="Create" onClose={() => setDlg(null)} onSubmit={(v) => dlg && setGroup(dlg.agent.id, v)} />
+      <ConfirmDialog open={dlg?.kind === "delete"} title={`Delete ${dlg?.agent.name ?? "agent"}?`} action="Delete" onClose={() => setDlg(null)} onConfirm={() => dlg && void remove(dlg.agent)}
+        body="This removes the agent and its conversation from this device. Its workspace folder and the audit log are kept." />
+    </>
+  );
+
+  const appMenu = (
+    <DM.Root>
+      <DM.Trigger asChild><Button variant="ghost" size="icon" title="Menu" aria-label="Menu"><Menu size={18} /></Button></DM.Trigger>
+      <DM.Portal container={portal()}>
+        <DM.Content align="start" sideOffset={6} className={menuBox}>
+          <DM.Item className={item} onSelect={openKeys}><KeyRound size={15} />Providers and keys</DM.Item>
+          <DM.Item className={item} onSelect={openAudit}><ShieldCheck size={15} />Audit log</DM.Item>
+          <DM.Item className={item} onSelect={actions.toggleEstop}><Square size={13} fill="currentColor" className="text-danger" />{estop ? "Resume agents" : "Emergency stop"}</DM.Item>
+          <DM.Separator className={sep} />
+          <DM.Item className={item} onSelect={openUpdate}><RefreshCw size={15} />Check for updates</DM.Item>
+        </DM.Content>
+      </DM.Portal>
+    </DM.Root>
+  );
+
+  if (rail) {
+    return (
+      <div className="flex h-full flex-col items-center gap-2">
+        <Button variant="ghost" size="icon" title="Expand sidebar" aria-label="Expand sidebar" onClick={() => setPrefs({ rail: false })}><PanelLeftOpen size={18} /></Button>
+        {appMenu}
+        <Button variant="ghost" size="icon" title="New agent" aria-label="New agent" onClick={() => openPanel(null)}><Plus size={19} /></Button>
+        <div className="mt-1 flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto overflow-x-hidden py-1">
+          {[...agents].sort((a, b) => Number(pins.includes(b.id)) - Number(pins.includes(a.id)) || (b.last_ts ?? 0) - (a.last_ts ?? 0)).map((a) => (
+            <CM.Root key={a.id}>
+              <CM.Trigger asChild>
+                <button type="button" title={a.name} onClick={() => actions.select(a)} className={cn("relative rounded-full p-0.5 transition-colors", a.id === currentId ? "bg-raised ring-2 ring-accent" : "hover:bg-ink/5")}>
+                  <Face avatar={avatarOf(a)} size={44} working={working.includes(a.id)} />
+                  {isUnread(a) && <i className="absolute right-0 top-0 size-3 rounded-full border-2 border-panel bg-accent" />}
+                </button>
+              </CM.Trigger>
+              {menuFor(a)}
+            </CM.Root>
+          ))}
+        </div>
+        {dialogs}
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-1 pb-3 pl-2 pr-1">
-        <img src="/logo.svg" alt="" width={30} height={30} className="mr-2" />
+      <div className="flex items-center gap-1 pb-3 pl-1 pr-1">
+        {appMenu}
+        <img src="/logo.svg" alt="" width={26} height={26} className="ml-1 mr-1.5" />
         <span className="flex-1 text-[19px] font-bold tracking-tight">Ente</span>
-        <Button variant="ghost" size="icon" title="Providers and keys" aria-label="Providers and keys" onClick={openKeys}><KeyRound size={17} /></Button>
-        <Button variant="ghost" size="icon" title="Audit log" aria-label="Audit log" onClick={openAudit}><ShieldCheck size={17} /></Button>
         <Button variant={estop ? "primary" : "ghost"} size="icon" aria-pressed={estop} aria-label="Emergency stop" onClick={actions.toggleEstop}
           title={estop ? "Emergency stop is ON: click to resume agents" : "Emergency stop: halt all agents"}
           className={cn(estop ? "bg-danger text-white hover:bg-danger hover:opacity-90" : "text-danger hover:bg-danger/10")}>
           <Square size={14} fill="currentColor" />
         </Button>
+        <Button variant="ghost" size="icon" title="Collapse sidebar" aria-label="Collapse sidebar" onClick={() => setPrefs({ rail: true })}><PanelLeftClose size={18} /></Button>
         <Button variant="ghost" size="icon" title="New agent" aria-label="New agent" onClick={() => openPanel(null)}><Plus size={19} /></Button>
       </div>
 
-      <label className="mb-3 flex h-10 items-center gap-2.5 rounded-xl border border-hair bg-inset px-3 text-ink3 transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25">
+      <label className="mb-2.5 flex h-10 items-center gap-2.5 rounded-xl border border-hair bg-inset px-3 text-ink3 transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25">
         <Search size={15} />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search agents" className="min-w-0 flex-1 bg-transparent text-[14px] text-ink placeholder:text-ink3" />
       </label>
+      <div className="mb-2 flex gap-4 px-1 text-[14px]" role="tablist">
+        {(["all", "unread"] as const).map((t) => (
+          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+            className={cn("relative flex items-center gap-1.5 pb-1.5 font-semibold capitalize transition-colors", tab === t ? "text-ink" : "text-ink3 hover:text-ink2")}>
+            {t}{t === "unread" && unreadCount > 0 && <span className="rounded-full bg-accent/20 px-1.5 text-[11.5px] text-accent">{unreadCount}</span>}
+            {tab === t && <motion.span layoutId="tab-line" className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-accent" />}
+          </button>
+        ))}
+      </div>
 
-      <div className="-mx-1.5 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1.5">
-        {!shown.length && <p className="px-2.5 py-4 text-[13px] text-ink3">{q ? "No agent matches." : "No agents yet."}</p>}
+      {error && <p className="mb-2 rounded-lg border border-danger/40 px-2.5 py-1.5 text-[12.5px] text-danger [overflow-wrap:anywhere]">{error}</p>}
+      <div className="-mx-1.5 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1.5 pb-2">
+        {!visible.length && <p className="px-2.5 py-4 text-[13px] text-ink3">{ql ? "No agent matches." : tab === "unread" ? "You're all caught up." : "No agents yet."}</p>}
+        {!!pinned.length && (
+          <div className="mb-1 flex flex-wrap gap-x-0.5 gap-y-0.5 border-b border-hair pb-2">{pinned.map((a) => <Tile key={a.id} a={a} />)}</div>
+        )}
         <AnimatePresence initial={false}>
-          {shown.map((a) => {
-            const on = a.id === currentId, busy = working.includes(a.id);
-            const preview = busy ? "Working…" : (a.last_text ?? "").replace(/\s+/g, " ") || modelLine(backends, a);
+          {sections.map((s) => {
+            const shut = collapsed.includes(s.name) && !ql;
             return (
-              <motion.button key={a.id} layout="position" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}
-                type="button" onClick={() => actions.select(a)} aria-current={on}
-                className={cn("relative flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors", on ? "bg-raised" : "hover:bg-ink/5")}>
-                {on && <motion.span layoutId="side-bar" transition={{ type: "spring", stiffness: 500, damping: 38 }} className="absolute -left-1.5 bottom-3.5 top-3.5 w-[3px] rounded-full bg-accent" />}
-                <Face avatar={avatarOf(a)} size={44} working={busy} />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-baseline gap-2">
-                    <span className="flex-1 truncate text-[15px] font-semibold">{a.name}</span>
-                    {a.last_ts ? <span className="flex-none text-[12px] text-ink3">{shortTime(a.last_ts)}</span> : null}
-                  </span>
-                  <span className={cn("flex items-center gap-1.5 truncate text-[13px] leading-[18px]", busy ? "text-accent" : "text-ink2")}>
-                    {busy && <Activity size={12} className="flex-none animate-pulse" />}
-                    <span className="truncate">{preview}</span>
-                  </span>
-                </span>
-              </motion.button>
+              <div key={s.name} className="flex flex-col gap-0.5">
+                <button type="button" onClick={() => toggleCollapsed(s.name)} className="mt-1.5 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold text-ink3 transition-colors hover:text-ink2">
+                  {s.name}<span className="font-normal">{s.list.length}</span>
+                  <ChevronDown size={14} className={cn("ml-auto transition-transform", shut && "-rotate-90")} />
+                </button>
+                {!shut && s.list.map((a) => <Row key={a.id} a={a} />)}
+              </div>
             );
           })}
         </AnimatePresence>
       </div>
 
-      <button type="button" onClick={() => openPanel(null)} className="mt-2 flex items-center gap-3 rounded-2xl border-t border-hair px-2.5 pb-1 pt-3 text-ink2 transition-colors hover:text-ink">
-        <span className="grid size-11 place-items-center rounded-full bg-raised"><Plus size={20} /></span>
+      <button type="button" onClick={() => openPanel(null)} className="mt-1 flex items-center gap-3 rounded-2xl border-t border-hair px-2.5 pb-1 pt-3 text-ink2 transition-colors hover:text-ink">
+        <span className="grid size-10 place-items-center rounded-full bg-raised"><Plus size={20} /></span>
         <span className="text-[15px] font-semibold">New agent</span>
       </button>
+      {dialogs}
     </div>
   );
 }

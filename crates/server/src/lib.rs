@@ -289,7 +289,8 @@ async fn events(State(rt): State<App>) -> impl IntoResponse {
 pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router {
     let mut app = Router::new()
         .route("/api/agents", get(list_agents).post(create_agent))
-        .route("/api/agents/{id}", axum::routing::patch(edit_agent))
+        .route("/api/agents/{id}", axum::routing::patch(edit_agent).delete(delete_agent))
+        .route("/api/update-check", get(update_check))
         .route("/api/agents/{id}/messages", get(history).post(send))
         .route("/api/agents/{id}/permissions", get(pending_permissions))
         .route("/api/agents/{id}/log", get(event_log))
@@ -362,4 +363,15 @@ async fn open_url(Json(b): Json<OpenUrl>) -> impl IntoResponse {
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = std::process::Command::new("xdg-open").arg(url).spawn();
     match r { Ok(_) => StatusCode::NO_CONTENT.into_response(), Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response() }
+}
+
+async fn delete_agent(State(rt): State<App>, Path(id): Path<String>) -> Res<impl IntoResponse> {
+    rt.store.agent(&id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "agent not found".to_string()))?;
+    rt.reset(&id).await;
+    rt.store.delete_agent(&id).map_err(err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn update_check() -> Res<impl IntoResponse> {
+    ente_core::update::check().await.map(Json).map_err(|e| (StatusCode::BAD_GATEWAY, format!("could not check for updates: {e}")))
 }

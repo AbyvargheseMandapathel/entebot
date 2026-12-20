@@ -96,6 +96,14 @@ async function renderAgents() {
   if (!current && list[0]) await select(list[0]);
 }
 actions.select = (a) => void select(a);
+actions.refresh = renderAgents;
+actions.removed = (id) => {
+  if (current?.id !== id) return;
+  current = null;
+  const next = getState().agents.find((a) => a.id !== id);
+  if (next) void select(next);
+  else setState({ currentId: null, messages: [], perms: [], typing: false, streaming: "" });
+};
 actions.saved = (a) => void select(a);
 actions.status = setStatus;
 

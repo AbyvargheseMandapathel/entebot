@@ -42,6 +42,10 @@ export const actions = {
   /** Send a message to the open agent. Resolves to an error message, or null when it went through. */
   send: async (_t: string): Promise<string | null> => null,
   cancel: async () => {},
+  /** Reload the agent list. */
+  refresh: async () => {},
+  /** An agent was deleted. */
+  removed: (_id: string) => {},
   status: (_t: string, _err?: boolean) => {},
 };
 
