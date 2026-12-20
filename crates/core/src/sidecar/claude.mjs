@@ -47,6 +47,9 @@ async function turn(m) {
     permissionMode: "default",
     persistSession: true,
     disallowedTools: DISALLOWED,
+    // Ente's policy engine already authorizes every browser call inside the MCP endpoint, so skip the
+    // SDK's own approval step for them (it can refuse a repeated call after an interruption).
+    ...(m.mcp_url ? { allowedTools: ["mcp__ente-browser"] } : {}),
     abortController: abort,
     mcpServers: m.mcp_url ? { "ente-browser": { type: "http", url: m.mcp_url, alwaysLoad: true } } : {},
     canUseTool: async (tool, input, { signal }) => {

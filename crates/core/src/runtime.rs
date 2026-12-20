@@ -21,6 +21,8 @@ pub struct Runtime {
     mcp_base: std::sync::RwLock<Option<String>>,
     /// agent id -> secret path segment of its MCP endpoint, so one agent cannot use another's.
     mcp_tokens: std::sync::Mutex<HashMap<String, String>>,
+    /// Messages waiting for their turn, per agent, oldest first. A turn answers the oldest one.
+    inbox: std::sync::Mutex<HashMap<String, std::collections::VecDeque<String>>>,
 }
 
 impl Runtime {
@@ -40,6 +42,7 @@ impl Runtime {
             browser: Default::default(),
             mcp_base: Default::default(),
             mcp_tokens: Default::default(),
+            inbox: Default::default(),
         })
     }
 
@@ -68,6 +71,7 @@ impl Runtime {
     pub async fn send(self: &Arc<Self>, agent_id: &str, text: &str) -> anyhow::Result<()> {
         self.broker.clear_untrusted(agent_id); // the user is steering again
         let m = self.store.add_message(agent_id, "user", text)?;
+        self.inbox.lock().unwrap().entry(agent_id.to_string()).or_default().push_back(text.to_string());
         let _ = self.events.send(Event::Message(m));
         let mut qs = self.queues.lock().await;
         let tx = qs.entry(agent_id.to_string()).or_insert_with(|| self.spawn_worker(agent_id.to_string()));
@@ -211,18 +215,22 @@ impl Runtime {
             let system = format!("You are {}. {}", agent.name, agent.instructions);
             self.provider.complete(&system, &history, &agent.model).await?
         } else {
-            self.driver_turn(&agent).await?
+            let queued = self.inbox.lock().unwrap().get_mut(agent_id).and_then(|q| q.pop_front());
+            self.driver_turn(&agent, queued).await?
         };
         let m = self.store.add_message(agent_id, "assistant", &reply)?;
         let _ = self.events.send(Event::Message(m));
         Ok(())
     }
 
-    async fn driver_turn(&self, agent: &crate::Agent) -> anyhow::Result<String> {
+    async fn driver_turn(&self, agent: &crate::Agent, queued: Option<String>) -> anyhow::Result<String> {
         let driver = self.driver_for(agent).await?;
-        // The provider session holds the conversation, so send only the newest user message.
-        let last = self.store.messages(&agent.id, 1)?;
-        let text = last.last().map(|m| m.text.clone()).unwrap_or_default();
+        // The provider session holds the conversation, so send only this turn's message: the oldest
+        // queued one (first in, first out). After a restart the queue is empty: use the last user message.
+        let text = match queued {
+            Some(t) => t,
+            None => self.store.messages(&agent.id, 20)?.into_iter().rev().find(|m| m.role == "user").map(|m| m.text).unwrap_or_default(),
+        };
         // The agent's instructions ride along on the first turn of a fresh session.
         let text = if agent.session_id.is_empty() && !agent.instructions.is_empty() {
             format!("{}\n\n{}", agent.instructions, text)

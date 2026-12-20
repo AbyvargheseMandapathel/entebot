@@ -138,12 +138,18 @@ function addBubble(m: Message) {
 }
 
 const input = $<HTMLTextAreaElement>("t");
-function setTyping(on: boolean) {
+// The round button is Stop only while the agent works AND the box is empty. With text in the box it
+// sends: the message joins the agent's queue and runs after the current reply (first in, first out).
+function paintSend() {
   const send = $<HTMLButtonElement>("send");
-  send.classList.toggle("stop", on);
-  send.title = on ? "Stop" : "Send";
-  send.textContent = on ? "■" : "↑";
-  send.disabled = on ? false : !input.value.trim();
+  const hasText = !!input.value.trim();
+  const stop = !!typing && !hasText;
+  send.classList.toggle("stop", stop);
+  send.title = stop ? "Stop" : typing ? "Send (queued after the current reply)" : "Send";
+  send.textContent = stop ? "■" : "↑";
+  send.disabled = !stop && !hasText;
+}
+function setTyping(on: boolean) {
   if (on && !typing && current) {
     typing = document.createElement("div");
     typing.className = "typing";
@@ -157,6 +163,7 @@ function setTyping(on: boolean) {
     typing.remove();
     typing = null;
   }
+  paintSend();
 }
 
 const kindLabel = (k: string) => ({ allow_once: "Allow once", allow_always: "Always allow", reject_once: "Reject", reject_always: "Always reject" } as Record<string, string>)[k] ?? k;
@@ -409,7 +416,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel
 const sync = () => {
   input.style.height = "auto";
   input.style.height = `${input.scrollHeight}px`;
-  if (!typing) $<HTMLButtonElement>("send").disabled = !input.value.trim();
+  paintSend();
 };
 input.oninput = sync;
 input.onkeydown = (e) => {
@@ -418,13 +425,14 @@ input.onkeydown = (e) => {
 
 $("composer").onsubmit = async (e) => {
   e.preventDefault();
-  if (typing && current) {
-    // While the agent works the button is "Stop".
+  const t = input.value.trim();
+  if (typing && current && !t) {
+    // Working and nothing typed: the button is "Stop".
     api(`/api/agents/${current.id}/cancel`, { method: "POST" }).catch(() => setStatus("nothing to stop (this backend cannot cancel)"));
     return;
   }
-  const t = input.value.trim();
   if (!current || !t) return;
+  if (typing) setStatus("Queued: it runs after the current reply.");
   input.value = "";
   sync();
   try {
