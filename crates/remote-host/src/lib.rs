@@ -55,6 +55,12 @@ pub async fn revoke_device(cfg: &Config, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// How often the desktop pings Signal, and how long without any sign of life before it calls the link dead and
+/// reconnects. After Wi-Fi changes or a sleep, the old connection dies without a word; this finds out.
+#[derive(Clone, Copy)]
+pub struct Timing { pub ping: Duration, pub idle: Duration, pub max_retry: Duration }
+impl Default for Timing { fn default() -> Self { Timing { ping: Duration::from_secs(15), idle: Duration::from_secs(40), max_retry: Duration::from_secs(30) } } }
+
 const MAX_RPC_BODY: usize = 256 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -128,26 +134,33 @@ async fn send_frame(sink: &mut Sink, dev: &str, chan: &mut Secure, f: Frame) -> 
 }
 
 /// Run forever, reconnecting with backoff.
-pub async fn run(cfg: Config, rt: Arc<Runtime>, api: Router, status: Status) {
+pub async fn run(cfg: Config, rt: Arc<Runtime>, api: Router, status: Status) { run_timed(cfg, rt, api, status, Timing::default()).await }
+
+pub async fn run_timed(cfg: Config, rt: Arc<Runtime>, api: Router, status: Status, timing: Timing) {
     let mut wait = 1u64;
     loop {
         let started = std::time::Instant::now();
         set(&status, LinkStatus::Connecting);
-        let end = connect_with(&cfg, &rt, &api, &status).await;
+        let end = connect_with(&cfg, &rt, &api, &status, timing).await;
         let error = match end { Ok(()) => "Disconnected from the relay.".to_string(), Err(e) => { eprintln!("remote: {e:#}"); e.to_string() } };
         set(&status, LinkStatus::Offline { error });
         if started.elapsed() > Duration::from_secs(60) { wait = 1; }
         tokio::time::sleep(Duration::from_secs(wait)).await;
-        wait = (wait * 2).min(300);
+        wait = (wait * 2).min(timing.max_retry.as_secs().max(1));
     }
 }
 
 /// One connection to Signal, until it drops.
 pub async fn connect_once(cfg: &Config, rt: &Arc<Runtime>, api: &Router) -> Result<()> {
-    connect_with(cfg, rt, api, &new_status()).await
+    connect_with(cfg, rt, api, &new_status(), Timing::default()).await
 }
 
-async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &Status) -> Result<()> {
+/// Like `connect_once` with explicit timing (tests use short intervals).
+pub async fn connect_timed(cfg: &Config, rt: &Arc<Runtime>, api: &Router, timing: Timing) -> Result<()> {
+    connect_with(cfg, rt, api, &new_status(), timing).await
+}
+
+async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &Status, timing: Timing) -> Result<()> {
     let http = http_client();
     let identity = cfg.identity()?;
     let jwks: Jwks = http.get(format!("{}/.well-known/jwks.json", cfg.account_url)).send().await?.error_for_status()?.json().await?;
@@ -166,10 +179,17 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
     let mut events = rt.events.subscribe();
     let (rpc_tx, mut rpc_rx) = mpsc::unbounded_channel::<(String, RpcResponse)>();
     let mut devs: HashMap<String, Dev> = HashMap::new();
+    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.ping, timing.ping);
+    let mut last_seen = tokio::time::Instant::now();
     loop {
         tokio::select! {
+            _ = tick.tick() => {
+                if last_seen.elapsed() > timing.idle { bail!("the connection to the relay went silent"); }
+                sink.send(Message::Ping(Vec::new().into())).await?;
+            }
             m = stream.next() => {
                 let Some(Ok(m)) = m else { return Ok(()) };
+                last_seen = tokio::time::Instant::now(); // any frame, a pong included, proves the relay is there
                 let Message::Text(m) = m else { continue };
                 let Ok(v) = serde_json::from_str::<Value>(&m) else { continue };
                 match v["type"].as_str() {

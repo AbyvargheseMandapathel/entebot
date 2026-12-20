@@ -39,6 +39,7 @@ dependencies:
   mobile_scanner: ^7.5.1
   web_socket_channel: ^3.0.3
   http: ^1.7.0
+  connectivity_plus: ^7.3.2
 
 dev_dependencies:
   flutter_test:

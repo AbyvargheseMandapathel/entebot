@@ -14,7 +14,14 @@ use tokio::sync::mpsc::{UnboundedSender as Tx, unbounded_channel};
 const MAX_MESSAGE: usize = 64 * 1024;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
-enum Out { Text(String), Close }
+enum Out { Text(String), Close, Ping }
+
+/// How often Signal pings each peer, and how long it waits for any sign of life before dropping it.
+/// A phone that changed networks or lost power never says goodbye; without this its place in a room would
+/// stay taken until the operating system gave up on the connection, which can take hours.
+#[derive(Clone, Copy)]
+pub struct Timing { pub ping: Duration, pub idle: Duration }
+impl Default for Timing { fn default() -> Self { Timing { ping: Duration::from_secs(20), idle: Duration::from_secs(50) } } }
 struct Peer { conn: u64, tx: Tx<Out> }
 #[derive(Default)]
 struct Room { host: Option<Peer>, devices: HashMap<String, Peer> }
@@ -28,21 +35,23 @@ impl EpochSource for RevocationList {
 
 struct Internal { token: String, list: Arc<RevocationList> }
 
-pub struct Signal { verifier: RwLock<TicketVerifier>, epochs: Arc<dyn EpochSource>, internal: Option<Internal>, rooms: Mutex<HashMap<String, Room>>, next: AtomicU64 }
+pub struct Signal { timing: RwLock<Timing>, verifier: RwLock<TicketVerifier>, epochs: Arc<dyn EpochSource>, internal: Option<Internal>, rooms: Mutex<HashMap<String, Room>>, next: AtomicU64 }
 pub type App = Arc<Signal>;
 
 impl Signal {
     /// Shares revocation state with the caller (tests run the account service in the same process).
     pub fn new(verifier: TicketVerifier, epochs: Arc<dyn EpochSource>) -> App {
-        Arc::new(Signal { verifier: RwLock::new(verifier), epochs, internal: None, rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1) })
+        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs, internal: None, rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1) })
     }
 
     /// A separate process: keeps its own revocation list, fed through `/internal/revoke` and `sync`.
     /// `token` is the secret shared with the account service.
     pub fn standalone(verifier: TicketVerifier, token: &str) -> App {
         let list = Arc::new(RevocationList::default());
-        Arc::new(Signal { verifier: RwLock::new(verifier), epochs: list.clone(), internal: Some(Internal { token: token.into(), list }), rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1) })
+        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs: list.clone(), internal: Some(Internal { token: token.into(), list }), rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1) })
     }
+
+    pub fn set_timing(&self, t: Timing) { *self.timing.write().unwrap() = t; }
 
     /// Replace the keys tickets are checked with (the account service published new ones).
     pub fn set_keys(&self, jwks: &Jwks) -> Result<(), ente_remote::auth::AuthError> {
@@ -96,6 +105,7 @@ async fn handle(s: App, sock: WebSocket) {
         while let Some(o) = rx.recv().await {
             match o {
                 Out::Text(t) => { if sink.send(Message::Text(t.into())).await.is_err() { break; } }
+                Out::Ping => { if sink.send(Message::Ping(Vec::new().into())).await.is_err() { break; } }
                 Out::Close => { let _ = sink.send(Message::Close(None)).await; break; }
             }
         }
@@ -117,7 +127,12 @@ async fn handle(s: App, sock: WebSocket) {
         let mut rooms = s.rooms.lock().unwrap();
         if is_host {
             let room = rooms.entry(c.host.clone()).or_default();
-            if let Some(old) = room.host.replace(Peer { conn, tx: tx.clone() }) { let _ = old.tx.send(Out::Close); } // newest host connection wins
+            if let Some(old) = room.host.replace(Peer { conn, tx: tx.clone() }) { // newest host connection wins
+                let _ = old.tx.send(Out::Close);
+                // The new host connection knows none of the phones in the room (their encryption keys lived in the old
+                // one), so they would hang. Send them away to reconnect and authenticate afresh.
+                for (_, d) in room.devices.drain() { let _ = d.tx.send(Out::Text(err("host_unavailable"))); let _ = d.tx.send(Out::Close); }
+            }
             true
         } else if let Some(h) = rooms.get_mut(&c.host).filter(|r| r.host.is_some()) {
             if let Some(old) = h.devices.insert(c.sub.clone(), Peer { conn, tx: tx.clone() }) { let _ = old.tx.send(Out::Close); }
@@ -128,9 +143,21 @@ async fn handle(s: App, sock: WebSocket) {
     if !admitted { let _ = tx.send(Out::Text(err("host_unavailable"))); let _ = tx.send(Out::Close); let _ = writer.await; return; }
     let _ = tx.send(Out::Text(json!({"type": "ready", "role": c.role}).to_string()));
 
+    let timing = *s.timing.read().unwrap();
+    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.ping, timing.ping);
+    let mut last_seen = tokio::time::Instant::now();
     loop {
-        let m = tokio::select! { m = stream.next() => m, _ = &mut closed => break };
+        let m = tokio::select! {
+            m = stream.next() => m,
+            _ = &mut closed => break,
+            _ = tick.tick() => {
+                if last_seen.elapsed() > timing.idle { break; } // nothing, not even a pong: the link is dead
+                let _ = tx.send(Out::Ping);
+                continue;
+            }
+        };
         let Some(Ok(m)) = m else { break };
+        last_seen = tokio::time::Instant::now(); // any frame, including a pong, proves the peer is there
         let Message::Text(t) = m else { continue };
         // revocation also takes effect on the next message, in case a push was missed
         if !still_valid(&s, &c) { break; }

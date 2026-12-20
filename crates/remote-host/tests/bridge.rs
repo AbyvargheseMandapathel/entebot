@@ -1,59 +1,22 @@
 //! Whole stack, in process: account service, Signal, a real Ente runtime with its API, the
 //! host bridge, and a phone client written here against the same wire format.
+mod common;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ente_account::{Account, Mailer};
-use ente_remote::auth::*;
-use ente_remote::frame::{Channel, Decoder, Frame};
 use ente_remote::identity::Identity;
-use ente_remote::rpc::{EventEnvelope, RpcRequest, RpcResponse};
-use ente_remote::secure::{Channel as Secure, Ephemeral};
+use ente_remote::frame::{Channel, Frame};
+use ente_remote::rpc::{EventEnvelope, RpcRequest};
 use ente_remote::ticket::TicketVerifier;
 use ente_remote_host::{Config, connect_once, enroll, pairing_url};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio_tungstenite::tungstenite::Message;
 
 #[derive(Default)] struct Mail(Mutex<Vec<String>>);
 impl Mailer for Mail { fn send_code(&self, _: &str, c: &str) { self.0.lock().unwrap().push(c.into()); } }
-type Ws = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
-
-struct Phone { ws: Ws, chan: Secure, next: u64, events: Vec<EventEnvelope> }
-
-async fn next_json(ws: &mut Ws) -> Value {
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(5), ws.next()).await.expect("timed out") {
-            Some(Ok(Message::Text(t))) => return serde_json::from_str(&t).unwrap(),
-            Some(Ok(_)) => {}
-            _ => return json!({"type": "closed"}),
-        }
-    }
-}
-
-impl Phone {
-    async fn rpc(&mut self, method: &str, path: &str, body: Option<Value>) -> RpcResponse {
-        self.next += 1;
-        let req = RpcRequest { id: self.next, method: method.into(), path: path.into(), body };
-        let rec = self.chan.seal(&Frame::new(Channel::Rpc, serde_json::to_vec(&req).unwrap()).encode().unwrap()).unwrap();
-        self.ws.send(Message::Text(json!({"type": "msg", "data": {"t": "rec", "d": B64.encode(rec)}}).to_string().into())).await.unwrap();
-        loop {
-            let f = self.frame().await;
-            match f.channel {
-                Channel::Rpc => { let r: RpcResponse = serde_json::from_slice(&f.payload).unwrap(); assert_eq!(r.id, self.next); return r; }
-                Channel::Events => self.events.push(serde_json::from_slice(&f.payload).unwrap()),
-                _ => {}
-            }
-        }
-    }
-    async fn frame(&mut self) -> Frame {
-        let m = next_json(&mut self.ws).await;
-        let rec = B64.decode(m["data"]["d"].as_str().expect("record")).unwrap();
-        let mut d = Decoder::default();
-        d.push(&self.chan.open(&rec).unwrap());
-        d.next_frame().unwrap().unwrap()
-    }
-}
+use common::{Phone, next_json};
 
 struct Stack { rt: Arc<ente_core::runtime::Runtime>, phone: Phone, device_id: String, host_session: String, acct: String, host_id: String, _task: tokio::task::JoinHandle<()> }
 
@@ -99,24 +62,10 @@ async fn stack() -> Stack {
     let ticket = t["ticket"].as_str().unwrap().to_string();
 
     // wait for the host to be online, then connect and authenticate
-    let mut ws = loop {
-        let (mut ws, _) = connect_async(&q["s"]).await.unwrap();
-        ws.send(Message::Text(json!({"type": "hello", "ticket": ticket}).to_string().into())).await.unwrap();
-        let first = next_json(&mut ws).await;
-        if first["type"] == "ready" { break ws; }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let phone = loop {
+        match common::handshake(&q["s"], &ticket, &device, pinned).await { Ok(p) => break p, Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await }
     };
-    let m = next_json(&mut ws).await;
-    let ch: Challenge = serde_json::from_value(m["data"]["c"].clone()).unwrap();
-    let eph = Ephemeral::generate();
-    let host_pub: [u8; 32] = B64.decode(&ch.eph).unwrap().try_into().unwrap();
-    let bind = Binding { client: eph.public(), host: host_pub };
-    ws.send(Message::Text(json!({"type": "msg", "data": {"t": "auth", "a": client_auth(&device, &ticket, &ch, &bind).unwrap()}}).to_string().into())).await.unwrap();
-    let m = next_json(&mut ws).await;
-    let reply: HostAuth = serde_json::from_value(m["data"]["a"].clone()).expect("host_auth");
-    client_finish(&pinned, &ch, &ticket, &bind, &reply).unwrap();
-    let chan = eph.establish(&host_pub, &bind.client, &host_pub, true).unwrap();
-    Stack { rt, phone: Phone { ws, chan, next: 0, events: vec![] }, device_id, host_session, acct, host_id: q["h"].clone(), _task: task }
+    Stack { rt, phone, device_id, host_session, acct, host_id: q["h"].clone(), _task: task }
 }
 
 #[tokio::test]

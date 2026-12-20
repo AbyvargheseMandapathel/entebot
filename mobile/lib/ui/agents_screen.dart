@@ -106,7 +106,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
           MaterialBanner(
             content: Text(s == LinkState.connecting ? 'Connecting to your desktop…' : (widget.conn.lastError ?? 'Offline')),
             leading: s == LinkState.connecting ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.cloud_off),
-            actions: const [SizedBox.shrink()],
+            actions: [if (s != LinkState.connecting) TextButton(onPressed: widget.conn.reconnectNow, child: const Text('Retry now'))],
           ),
         if (_stopped)
           MaterialBanner(content: const Text('All agents are stopped.'), leading: const Icon(Icons.pan_tool), actions: [TextButton(onPressed: () async { await _call('/api/emergency/resume'); _load(); }, child: const Text('Resume'))]),

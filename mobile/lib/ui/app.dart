@@ -27,7 +27,7 @@ class Root extends StatefulWidget {
   State<Root> createState() => _RootState();
 }
 
-class _RootState extends State<Root> {
+class _RootState extends State<Root> with WidgetsBindingObserver {
   final _store = CredentialStore();
   Credentials? _cred;
   RemoteConnection? _conn;
@@ -36,6 +36,7 @@ class _RootState extends State<Root> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _store.load().then((c) {
       if (!mounted) return;
       setState(() {
@@ -70,8 +71,15 @@ class _RootState extends State<Root> {
     if (mounted) setState(() {});
   }
 
+  // Back in the foreground: the link may have died while the phone slept, so check it.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _conn?.onResumed();
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _conn?.close();
     super.dispose();
   }
