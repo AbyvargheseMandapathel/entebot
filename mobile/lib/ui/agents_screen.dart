@@ -86,7 +86,24 @@ class _AgentsScreenState extends State<AgentsScreen> {
     final online = s == LinkState.online;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Ente'),
+        title: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Ente'),
+          if (widget.conn.pathLabel != null) ...[
+            const SizedBox(width: 10),
+            Tooltip(
+              message: switch (widget.conn.pathLabel) {
+                'Direct' => 'Connected straight to your computer',
+                'Relay' => 'Connected through the encrypted relay',
+                _ => 'Connected through the server (encrypted end to end)',
+              },
+              child: Chip(
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(widget.conn.pathLabel == 'Direct' ? Icons.bolt : Icons.swap_horiz, size: 16),
+                label: Text(widget.conn.pathLabel!, style: t.textTheme.labelSmall),
+              ),
+            ),
+          ],
+        ]),
         actions: [
           IconButton(tooltip: 'Stop all agents', icon: const Icon(Icons.stop_circle_outlined), onPressed: online ? _stopAll : null),
           PopupMenuButton<String>(

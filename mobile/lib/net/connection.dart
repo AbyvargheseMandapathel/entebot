@@ -88,6 +88,9 @@ class RemoteConnection extends ChangeNotifier {
   /// Whether the current (or last) connection is a direct WebRTC channel.
   bool viaDirect = false;
   int _directFailures = 0;
+
+  /// Which path carries the current connection, for display. Null unless online.
+  String? get pathLabel => state != LinkState.online ? null : viaDirect ? 'Direct' : viaRelay ? 'Relay' : 'Server';
   DirectLink? _direct;
   int _pathFailures = 0;
 
