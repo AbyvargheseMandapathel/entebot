@@ -1,10 +1,11 @@
-import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, RotateCcw, Square, Wrench } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, FileText, Paperclip, Pencil, RotateCcw, Square, Wrench, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Message, Perm } from "../types";
 import { send } from "./api";
 import { cn } from "./cn";
 import { Face } from "./components/face";
+import { Button } from "./components/button";
 import { actions, getState, openPanel, setState, useUi } from "./store";
 import { avatarOf, modelLine } from "./util";
 
@@ -143,7 +144,7 @@ function Steps({ items, secs, live }: { items: string[]; secs?: number; live?: b
   );
 }
 
-function Tools({ text, retry }: { text: string; retry?: () => void; align?: string }) {
+function Tools({ text, retry, onEdit }: { text: string; retry?: () => void; onEdit?: () => void }) {
   const [done, setDone] = useState(false);
   const b = "grid size-7 place-items-center rounded-lg text-ink3 transition-colors hover:bg-raised hover:text-ink";
   return (
@@ -151,12 +152,36 @@ function Tools({ text, retry }: { text: string; retry?: () => void; align?: stri
       <button type="button" title="Copy" aria-label="Copy reply" className={b} onClick={() => { void navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1400); }}>
         {done ? <Check size={14} /> : <Copy size={14} />}
       </button>
+      {onEdit && <button type="button" title="Edit and resend" aria-label="Edit and resend" className={b} onClick={onEdit}><Pencil size={14} /></button>}
       {retry && <button type="button" title="Try again" aria-label="Try again" className={b} onClick={retry}><RotateCcw size={14} /></button>}
     </div>
   );
 }
 
+const ATT = /\n*\[attachment: ([^\]]+)\]\((attachments\/[^)\s]+)\)/g;
+const isImg = (p: string) => /\.(png|jpe?g|gif|webp)$/i.test(p);
+const marker = (f: { name: string; path: string }) => `[attachment: ${f.name}](${f.path})`;
+/** Pull the attachment markers out of a message: the text, and the files it carried. */
+function splitAttachments(text: string): { body: string; files: { name: string; path: string }[] } {
+  const files: { name: string; path: string }[] = [];
+  const body = text.replace(ATT, (_m, name: string, path: string) => { files.push({ name, path }); return ""; }).trim();
+  return { body, files };
+}
+function Attached({ files }: { files: { name: string; path: string }[] }) {
+  const id = useUi((s) => s.currentId);
+  return (
+    <div className="flex flex-wrap justify-end gap-1.5">
+      {files.map((f) => isImg(f.path)
+        ? <img key={f.path} src={`/api/agents/${id}/files/${f.path}`} alt={f.name} title={f.name} className="max-h-44 max-w-[240px] rounded-2xl border border-hair object-cover" />
+        : <span key={f.path} className="flex items-center gap-1.5 rounded-xl bg-inset px-3 py-2 text-[13px]"><FileText size={14} />{f.name}</span>)}
+    </div>
+  );
+}
+
 function Bubble({ m, first, agent, name, retry }: { m: Message; first: boolean; agent: ReturnType<typeof avatarOf>; name: string; retry?: () => void }) {
+  const { body, files } = splitAttachments(m.text);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(body);
   const d = toDate(m.ts);
   const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   const anim = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.22, ease: "easeOut" as const } };
@@ -164,18 +189,34 @@ function Bubble({ m, first, agent, name, retry }: { m: Message; first: boolean; 
     return <motion.div {...anim} className="mx-auto my-2 max-w-[90%] whitespace-pre-wrap rounded-xl border border-danger/30 bg-danger/5 px-3.5 py-2 text-[13px] text-danger [overflow-wrap:anywhere]">{m.text}</motion.div>;
   }
   if (m.role === "user") {
+    const save = () => { const t = [draft.trim(), ...files.map(marker)].filter(Boolean).join("\n\n"); if (!t) return; setEditing(false); void actions.resend(m.id, t); };
+    if (editing) {
+      return (
+        <motion.div {...anim} data-mid={m.id} className="mt-4 flex w-[min(680px,80%)] flex-col gap-2 self-end rounded-3xl border border-accent/50 bg-card p-3 shadow-[var(--shadow)]">
+          <textarea autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Edit message"
+            onKeyDown={(e) => { if (e.key === "Escape") setEditing(false); if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
+            className="min-h-[72px] w-full resize-y bg-transparent text-[15px] leading-[23px]" />
+          <div className="flex items-center justify-end gap-2">
+            <span className="mr-auto text-[12px] text-ink3">This and everything after it is replaced.</span>
+            <Button size="sm" onClick={() => setEditing(false)}>Cancel</Button>
+            <Button size="sm" variant="primary" onClick={save} disabled={!draft.trim() && !files.length}>Save and resend</Button>
+          </div>
+        </motion.div>
+      );
+    }
     return (
-      <motion.div {...anim} title={time} className="group mt-4 flex max-w-[70%] flex-col items-end gap-1 self-end">
-        <div className="whitespace-pre-wrap rounded-3xl rounded-br-lg bg-own px-4 py-2.5 text-[15px] leading-[23px] [overflow-wrap:anywhere]"><Body text={m.text} /></div>
+      <motion.div {...anim} data-mid={m.id} title={time} className="group mt-4 flex max-w-[70%] flex-col items-end gap-1 self-end">
+        {files.length > 0 && <Attached files={files} />}
+        {body && <div className="whitespace-pre-wrap rounded-3xl rounded-br-lg bg-own px-4 py-2.5 text-[15px] leading-[23px] [overflow-wrap:anywhere]"><Body text={body} /></div>}
         <div className="flex h-5 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
           <time className="mr-1 text-[11.5px] text-ink3">{time}</time>
-          <Tools text={m.text} />
+          <Tools text={body} onEdit={m.id.startsWith("tmp-") ? undefined : () => { setDraft(body); setEditing(true); }} />
         </div>
       </motion.div>
     );
   }
   return (
-    <motion.div {...anim} className={cn("group flex gap-3.5 self-stretch", first ? "mt-6" : "mt-1")}>
+    <motion.div {...anim} data-mid={m.id} className={cn("group flex gap-3.5 self-stretch", first ? "mt-6" : "mt-1")}>
       <div className="w-[30px] flex-none">{first && <Face avatar={agent} size={30} />}</div>
       <div className="min-w-0 flex-1">
         {first && <div className="mb-1 flex items-baseline gap-2"><b className="text-[14px] font-semibold">{name}</b><time className="text-[11.5px] text-ink3">{time}</time></div>}
@@ -250,6 +291,16 @@ function Log() {
   const [away, setAway] = useState(false);
   const av = useMemo(() => (agent ? avatarOf(agent) : null), [agent?.avatar, agent?.name]); // eslint-disable-line
 
+  const focus = useUi((s) => s.focus);
+  useEffect(() => {
+    if (!focus) return;
+    const el = ref.current?.querySelector(`[data-mid="${CSS.escape(focus.id)}"]`);
+    if (!el) return;
+    stick.current = false;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.animate([{ background: "color-mix(in srgb, var(--accent) 24%, transparent)" }, { background: "transparent" }], { duration: 2000 });
+  }, [focus?.n]); // eslint-disable-line
+
   const near = () => { const l = ref.current!; return l.scrollHeight - l.scrollTop - l.clientHeight < 80; };
   useLayoutEffect(() => {
     const l = ref.current; if (!l) return;
@@ -265,12 +316,13 @@ function Log() {
     if (!prev || toDate(prev.ts).toDateString() !== toDate(m.ts).toDateString())
       items.push(<div key={`d${m.id}`} className="my-5 flex items-center gap-3 self-stretch text-[12px] text-ink3 before:h-px before:flex-1 before:bg-hair after:h-px after:flex-1 after:bg-hair">{toDate(m.ts).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</div>);
     if (m.role === "assistant" && steps[m.id]) items.push(<Steps key={`s${m.id}`} items={steps[m.id].items} secs={steps[m.id].secs} />);
-    items.push(<Bubble key={m.id} m={m} first={prev?.role !== m.role} agent={av!} name={agent?.name ?? ""} retry={m.role === "assistant" && i === messages.length - 1 && !typing ? () => { const u = [...messages].reverse().find((x) => x.role === "user"); if (u) void actions.send(u.text); } : undefined} />);
+    items.push(<Bubble key={m.id} m={m} first={prev?.role !== m.role} agent={av!} name={agent?.name ?? ""} retry={m.role === "assistant" && i === messages.length - 1 && !typing ? () => { const u = [...messages].reverse().find((x) => x.role === "user"); if (u) void actions.resend(u.id); } : undefined} />);
   });
 
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={ref} onScroll={() => { stick.current = near(); setAway(!stick.current); }}
+        onLoadCapture={() => { const l = ref.current; if (l && stick.current) l.scrollTop = l.scrollHeight; }}
         className="flex h-full flex-col overflow-y-auto px-[max(20px,calc((100%-1100px)/2))] pb-6 pt-5 [scrollbar-gutter:stable_both-edges]">
         {!messages.length && !typing && !perms.length ? <Empty /> : null}
         {av && items}
@@ -302,46 +354,93 @@ function Log() {
   );
 }
 
+type Att = { key: string; name: string; path?: string; image: boolean; url: string; busy: boolean; err?: string };
+/** The composer registers itself here so the drop zone around the chat can hand it files. */
+let addFilesTo: ((f: File[]) => void) | null = null;
+
 function Composer() {
   const agent = useUi((s) => s.agents.find((x) => x.id === s.currentId));
   const typing = useUi((s) => s.typing);
   const panelOpen = useUi((s) => s.panel.open);
+  const backends = useUi((s) => s.backends);
   const [value, setValue] = useState("");
+  const [atts, setAtts] = useState<Att[]>([]);
   const ta = useRef<HTMLTextAreaElement>(null);
-  const has = !!value.trim();
-  const stop = typing && !has;
+  const pick = useRef<HTMLInputElement>(null);
+  const ready = atts.length === 0 || atts.every((a) => !a.busy);
+  const has = !!value.trim() || atts.some((a) => a.path);
+  const stop = typing && !has && atts.length === 0;
 
   useLayoutEffect(() => { const t = ta.current; if (!t) return; t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight, 180)}px`; }, [value]);
   useEffect(() => { if (!panelOpen) ta.current?.focus(); }, [agent?.id, panelOpen]);
+  useEffect(() => { setAtts((l) => { l.forEach((a) => a.url && URL.revokeObjectURL(a.url)); return []; }); }, [agent?.id]);
+
+  const addFiles = async (list: File[]) => {
+    if (!agent) return;
+    for (const f of list) {
+      const key = crypto.randomUUID(), image = f.type.startsWith("image/");
+      const name = f.name || `pasted-${Date.now()}.${f.type.split("/")[1] || "bin"}`;
+      setAtts((l) => [...l, { key, name, image, url: image ? URL.createObjectURL(f) : "", busy: true }]);
+      try {
+        const r = await fetch(`/api/agents/${agent.id}/attachments?name=${encodeURIComponent(name)}`, { method: "POST", body: f });
+        if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+        const j = (await r.json()) as { name: string; path: string };
+        setAtts((l) => l.map((a) => (a.key === key ? { ...a, busy: false, path: j.path, name: j.name } : a)));
+      } catch (e) { setAtts((l) => l.map((a) => (a.key === key ? { ...a, busy: false, err: (e as Error).message.slice(0, 140) } : a))); }
+    }
+  };
+  useEffect(() => { addFilesTo = (f) => void addFiles(f); return () => { addFilesTo = null; }; }); // eslint-disable-line
 
   const submit = async () => {
     if (stop) { await actions.cancel(); return; }
-    const t = value.trim(); if (!t || !agent) return;
+    if (!has || !ready || !agent) return;
+    const sent = atts.filter((a) => a.path);
+    const t = [value.trim(), ...sent.map((a) => marker({ name: a.name, path: a.path! }))].filter(Boolean).join("\n\n");
     if (typing) setState({ status: { text: "Queued: it runs after the current reply.", err: false } });
-    setValue("");
+    const before = { value, atts };
+    setValue(""); setAtts([]);
     const err = await actions.send(t);
-    if (err) setValue(t); // restore so nothing is lost
+    if (err) { setValue(before.value); setAtts(before.atts); } // restore so nothing is lost
+    else before.atts.forEach((a) => a.url && URL.revokeObjectURL(a.url));
   };
 
-  const backends = useUi((s) => s.backends);
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit(); }}
       className="mx-[max(16px,calc((100%-1100px)/2))] mb-3 flex flex-col rounded-[26px] border border-hair bg-card px-4 pb-2.5 pt-3 shadow-[var(--shadow)] transition-[border-color,box-shadow] focus-within:border-accent/55 focus-within:shadow-[var(--shadow),0_0_0_3px_color-mix(in_srgb,var(--accent)_16%,transparent)]">
+      {atts.length > 0 && (
+        <div className="mb-2.5 flex flex-wrap gap-2">
+          {atts.map((a) => (
+            <div key={a.key} title={a.err ?? a.name} className={cn("group/att relative overflow-hidden rounded-xl border bg-inset", a.err ? "border-danger/60" : "border-hair")}>
+              {a.image && a.url
+                ? <img src={a.url} alt={a.name} className={cn("size-16 object-cover", a.busy && "opacity-50")} />
+                : <span className={cn("flex h-16 max-w-[200px] items-center gap-2 px-3 text-[13px]", a.busy && "opacity-50")}><FileText size={16} className="flex-none" /><span className="truncate">{a.name}</span></span>}
+              {a.busy && <span className="absolute inset-0 grid place-items-center"><i className="size-4 animate-spin rounded-full border-2 border-ink3 border-t-transparent" /></span>}
+              {a.err && <span className="absolute inset-x-0 bottom-0 truncate bg-danger px-1 text-[10px] text-white">failed</span>}
+              <button type="button" aria-label={`Remove ${a.name}`} onClick={() => { if (a.url) URL.revokeObjectURL(a.url); setAtts((l) => l.filter((x) => x.key !== a.key)); }}
+                className="absolute right-0.5 top-0.5 grid size-5 place-items-center rounded-full bg-black/60 text-white opacity-0 transition-opacity focus-visible:opacity-100 group-hover/att:opacity-100"><X size={12} /></button>
+            </div>
+          ))}
+        </div>
+      )}
       <textarea ref={ta} rows={1} value={value} onChange={(e) => setValue(e.target.value)} aria-label="Message" autoComplete="off"
         placeholder={agent ? `Message ${agent.name}…` : "Message the agent"}
+        onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); void addFiles(f); } }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}
         className="max-h-[200px] min-h-[28px] w-full resize-none bg-transparent text-[15.5px] leading-[26px] placeholder:text-ink3" />
       <div className="mt-1.5 flex items-center gap-2">
+        <input ref={pick} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
+        <button type="button" title="Attach files (or paste or drop them)" aria-label="Attach files" onClick={() => pick.current?.click()}
+          className="grid size-8 flex-none place-items-center rounded-full text-ink3 transition-colors hover:bg-raised hover:text-ink"><Paperclip size={17} /></button>
         {agent && (
           <button type="button" onClick={() => openPanel(agent)} title="Agent settings"
-            className="flex h-7 max-w-[60%] items-center gap-1.5 rounded-full bg-inset px-2.5 text-[12.5px] text-ink2 transition-colors hover:bg-raised hover:text-ink">
+            className="flex h-7 max-w-[55%] items-center gap-1.5 rounded-full bg-inset px-2.5 text-[12.5px] text-ink2 transition-colors hover:bg-raised hover:text-ink">
             <i className="size-1.5 flex-none rounded-full bg-ok" /><span className="truncate">{modelLine(backends, agent)}</span>
           </button>
         )}
         <span className="flex-1" />
         <span className="hidden text-[12px] text-ink3 sm:block">{typing ? "Enter queues your message" : "Enter to send · Shift+Enter for a new line"}</span>
-        <motion.button type="submit" whileTap={{ scale: 0.92 }} disabled={!stop && !has}
-          title={stop ? "Stop" : typing ? "Send (queued after the current reply)" : "Send"} aria-label={stop ? "Stop" : "Send"}
+        <motion.button type="submit" whileTap={{ scale: 0.92 }} disabled={!stop && (!has || !ready)}
+          title={stop ? "Stop" : !ready ? "Uploading…" : typing ? "Send (queued after the current reply)" : "Send"} aria-label={stop ? "Stop" : "Send"}
           className={cn("grid size-9 flex-none place-items-center rounded-full transition-[background,opacity,transform] disabled:opacity-25", stop ? "bg-danger text-white" : "bg-accent text-app")}>
           {stop ? <Square size={13} fill="currentColor" /> : <ArrowUp size={18} strokeWidth={2.5} />}
         </motion.button>
@@ -352,11 +451,25 @@ function Composer() {
 
 export function Chat() {
   const status = useUi((s) => s.status);
+  const [drag, setDrag] = useState(false);
+  const depth = useRef(0);
+  const hasFiles = (e: React.DragEvent) => [...e.dataTransfer.types].includes("Files");
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col"
+      onDragEnter={(e) => { if (hasFiles(e)) { depth.current++; setDrag(true); } }}
+      onDragOver={(e) => { if (hasFiles(e)) e.preventDefault(); }}
+      onDragLeave={(e) => { if (hasFiles(e) && --depth.current <= 0) { depth.current = 0; setDrag(false); } }}
+      onDrop={(e) => { if (!hasFiles(e)) return; e.preventDefault(); depth.current = 0; setDrag(false); addFilesTo?.([...e.dataTransfer.files]); }}>
       <Log />
       <div role="status" className={cn("h-5 flex-none truncate px-[max(28px,calc((100%-1100px)/2+12px))] text-[13px]", status.err ? "text-danger" : "text-ink3")}>{status.text}</div>
       <Composer />
+      <AnimatePresence>
+        {drag && (
+          <motion.div key="drop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-3xl border-2 border-dashed border-accent bg-app/80 backdrop-blur-sm">
+            <div className="flex items-center gap-2.5 text-[16px] font-semibold text-accent"><Paperclip size={20} />Drop files to attach</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

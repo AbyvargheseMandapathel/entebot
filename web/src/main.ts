@@ -116,6 +116,24 @@ async function renderAgents() {
 }
 actions.select = (a) => void select(a);
 actions.refresh = renderAgents;
+actions.jump = async (agentId, mid) => {
+  const a = getState().agents.find((x) => x.id === agentId);
+  if (!a) return;
+  if (current?.id !== agentId) await select(a);
+  if (!getState().messages.some((m) => m.id === mid)) {
+    try { setState({ messages: await api<Message[]>(`/api/agents/${agentId}/messages?limit=5000`) }); } catch { return; }
+  }
+  setState({ focus: { id: mid, n: Date.now() } });
+};
+actions.resend = async (mid, text) => {
+  if (!current) return;
+  const id = current.id, msgs = getState().messages, i = msgs.findIndex((m) => m.id === mid);
+  if (i < 0) return;
+  const keep = msgs.slice(0, i), gone = new Set(msgs.slice(i).map((m) => m.id));
+  setState({ messages: keep, perms: [], streaming: "", live: [], steps: Object.fromEntries(Object.entries(getState().steps).filter(([k]) => !gone.has(k))), typing: true });
+  try { await api(`/api/agents/${id}/messages/${mid}/resend`, { method: "POST", body: JSON.stringify({ text }) }); }
+  catch (e) { setStatus((e as Error).message, true); if (current?.id === id) await select(current); }
+};
 actions.removed = (id) => {
   if (current?.id !== id) return;
   current = null;

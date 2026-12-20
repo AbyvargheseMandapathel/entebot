@@ -90,6 +90,8 @@ impl Vault {
     }
     /// Metadata only; works while locked and never exposes values.
     pub fn list(&self) -> Vec<(&str, &Meta)> { self.sealed.records.iter().map(|(k, r)| (k.as_str(), &r.meta)).collect() }
+    /// Read one secret (the vault must be unlocked). Records with an expiry are not read here.
+    pub fn get(&self, id: &str) -> Result<Zeroizing<String>, VaultError> { self.reveal(id, 0) }
     fn reveal(&self, id: &str, now: i64) -> Result<Zeroizing<String>, VaultError> {
         let dek = self.dek.as_ref().ok_or(VaultError::Locked)?;
         let r = self.sealed.records.get(id).ok_or(VaultError::NotFound)?;

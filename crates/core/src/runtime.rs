@@ -23,6 +23,10 @@ pub struct Runtime {
     mcp_tokens: std::sync::Mutex<HashMap<String, String>>,
     /// Messages waiting for their turn, per agent, oldest first. A turn answers the oldest one.
     inbox: std::sync::Mutex<HashMap<String, std::collections::VecDeque<String>>>,
+    /// Agents whose next turn runs without a provider session (after an edit): it gets the conversation as context.
+    rehydrate: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Agents with a turn in progress.
+    busy: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl Runtime {
@@ -43,6 +47,8 @@ impl Runtime {
             mcp_base: Default::default(),
             mcp_tokens: Default::default(),
             inbox: Default::default(),
+            rehydrate: Default::default(),
+            busy: Default::default(),
         })
     }
 
@@ -79,6 +85,26 @@ impl Runtime {
         Ok(())
     }
 
+    /// Go back to just before a user message: it and everything after it are deleted, the agent forgets them
+    /// (its provider session restarts and gets the earlier conversation as context). Returns the deleted message.
+    pub async fn rewind(&self, agent_id: &str, message_id: &str) -> anyhow::Result<crate::Message> {
+        if self.busy.lock().unwrap().contains(agent_id) {
+            self.cancel(agent_id).await;
+            for _ in 0..100 {
+                if !self.busy.lock().unwrap().contains(agent_id) { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            if self.busy.lock().unwrap().contains(agent_id) { anyhow::bail!("the agent is still busy; try again in a moment"); }
+        }
+        let m = self.store.delete_messages_from(agent_id, message_id)?.ok_or_else(|| anyhow::anyhow!("message not found"))?;
+        if m.role != "user" { anyhow::bail!("only your own messages can be edited"); }
+        self.inbox.lock().unwrap().remove(agent_id);
+        self.store.set_session_id(agent_id, "")?;
+        self.reset(agent_id).await;
+        self.rehydrate.lock().unwrap().insert(agent_id.to_string());
+        Ok(m)
+    }
+
     fn spawn_worker(self: &Arc<Self>, agent_id: String) -> mpsc::UnboundedSender<()> {
         let (tx, mut rx) = mpsc::unbounded_channel::<()>();
         let rt = self.clone();
@@ -86,7 +112,10 @@ impl Runtime {
             // One wake-up per queued user message, handled strictly in order.
             while rx.recv().await.is_some() {
                 let _ = rt.events.send(Event::Thinking { agent_id: agent_id.clone(), on: true });
-                if let Err(e) = rt.turn(&agent_id).await {
+                rt.busy.lock().unwrap().insert(agent_id.clone());
+                let res = rt.turn(&agent_id).await;
+                rt.busy.lock().unwrap().remove(&agent_id);
+                if let Err(e) = res {
                     // Persist the failure so it survives a reload, then tell live clients.
                     let msg = e.to_string();
                     if let Ok(m) = rt.store.add_message(&agent_id, "system", &format!("Error: {msg}")) {
@@ -130,7 +159,7 @@ impl Runtime {
             }
         } else if backends::BACKENDS.iter().any(|b| b.id == backend && b.protocol == "sdk") {
             // The Claude SDK has no model-list call of its own: use the API key's live list when there is one.
-            let key = self.store.setting(&crate::chat::key_setting("anthropic")).unwrap_or_default();
+            let key = self.store.secret("anthropic").unwrap_or_default();
             let live = match (self.claude_auth() == "apikey" && !key.is_empty(), crate::chat::provider("anthropic")) {
                 (true, Some(def)) => crate::chat::Endpoint { def, key, base: def.base.to_string() }.models().await.unwrap_or_default(),
                 _ => vec![],
@@ -153,7 +182,7 @@ impl Runtime {
 
     /// A provider with the key and base URL saved in Settings.
     pub fn endpoint(&self, def: &'static crate::chat::ApiProvider) -> anyhow::Result<crate::chat::Endpoint> {
-        let key = self.store.setting(&crate::chat::key_setting(def.id)).unwrap_or_default();
+        let key = self.store.secret(def.id).unwrap_or_default();
         if def.needs_key && key.is_empty() { anyhow::bail!("Add your {} API key in Settings (key icon in the sidebar) first.", def.label); }
         let base = if def.id == "custom" { self.store.setting(&crate::chat::url_setting("custom")).unwrap_or_default() } else { def.base.to_string() };
         if base.is_empty() { anyhow::bail!("Set the base URL for {} in Settings first.", def.label); }
@@ -165,7 +194,7 @@ impl Runtime {
     pub fn claude_auth(&self) -> String {
         match self.store.setting("claude.auth").as_deref() {
             Some(m @ ("apikey" | "account")) => m.to_string(),
-            _ => if self.store.setting(&crate::chat::key_setting("anthropic")).is_some_and(|k| !k.is_empty()) { "apikey".into() } else { "account".into() },
+            _ => if self.store.has_secret("anthropic") { "apikey".into() } else { "account".into() },
         }
     }
 
@@ -216,8 +245,11 @@ impl Runtime {
             // Seed with the saved conversation up to the last answered turn (the new message rides in `prompt`).
             let all = self.store.messages(&agent.id, 60)?;
             let upto = all.iter().rposition(|m| m.role == "assistant").map(|i| i + 1).unwrap_or(0);
-            let system = if agent.instructions.is_empty() { String::new() } else { agent.instructions.clone() };
-            let driver: Arc<dyn Driver> = Arc::new(crate::chat::ChatDriver::new(ep, system, agent.model.clone(), &all[..upto]));
+            let mut system = agent.instructions.clone();
+            if !system.is_empty() { system.push_str("\n\n"); }
+            system.push_str("You work in your own workspace folder and can use tools to list, read and write files there. Files the user attaches are saved in the `attachments` folder of your workspace; images are also shown to you directly.");
+            if self.mcp_url_for(agent).is_some() { system.push_str(" You can also browse the web with the browser_* tools: they open Ente's own browser panel. When you start a local server, give the plain URL instead of opening it."); }
+            let driver: Arc<dyn Driver> = Arc::new(crate::chat::ChatDriver::new(ep, system, agent.model.clone(), &all[..upto]).with_tools(crate::chat::ChatTools { workspace: std::path::PathBuf::from(&agent.workspace), mcp_url: self.mcp_url_for(agent) }));
             return self.finish_driver(agent, key, driver).await;
         }
         if backend.protocol == "sdk" {
@@ -226,7 +258,7 @@ impl Runtime {
             }
             let dir = backends::runtime_dir(backend.id).ok_or_else(|| anyhow::anyhow!("runtime folder is not configured"))?;
             let api_key = if self.claude_auth() == "apikey" {
-                let k = self.store.setting(&crate::chat::key_setting("anthropic")).unwrap_or_default();
+                let k = self.store.secret("anthropic").unwrap_or_default();
                 if k.is_empty() { anyhow::bail!("Claude SDK is set to use an API key, but none is saved. Add your Anthropic API key in Settings."); }
                 Some(k)
             } else { None };
@@ -275,7 +307,8 @@ impl Runtime {
             Some(t) => t,
             None => self.store.messages(agent_id, 20)?.into_iter().rev().find(|m| m.role == "user").map(|m| m.text).unwrap_or_default(),
         };
-        let reply = match self.attempt(&agent, agent_id, &text, true).await {
+        let first = if self.rehydrate.lock().unwrap().remove(agent_id) { agent.session_id.clear(); self.with_context(&agent, agent_id, &text) } else { text.clone() };
+        let reply = match self.attempt(&agent, agent_id, &first, true).await {
             Ok(r) => r,
             Err(e) if agent.fallbacks.is_empty() || e.to_string().to_lowercase().contains("cancel") => return Err(e),
             Err(first) => {

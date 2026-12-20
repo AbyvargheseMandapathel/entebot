@@ -3,7 +3,7 @@ use crate::{Agent, Message};
 use rusqlite::{params, Connection};
 use std::sync::Mutex;
 
-pub struct Store(Mutex<Connection>);
+pub struct Store(Mutex<Connection>, Mutex<Option<ente_vault::Vault>>, bool);
 
 fn now() -> i64 {
     std::time::SystemTime::now()
@@ -49,8 +49,67 @@ impl Store {
         c.execute("UPDATE agents SET backend='claude-code', session_id='' WHERE backend='claude-cli'", [])?;
         // The per-provider API backends became one `openai-compat` backend; the provider moved to `command`.
         c.execute("UPDATE agents SET command=backend, backend='openai-compat' WHERE backend IN ('openai','gemini','openrouter','groq','mistral','deepseek','xai','together','ollama','lmstudio','custom')", [])?;
-        Ok(Self(Mutex::new(c)))
+        Ok(Self(Mutex::new(c), Mutex::new(None), path == ":memory:"))
     }
+
+    /// The secret that unlocks the vault. It lives in the OS credential store (never in the database), so a copy of
+    /// the database alone reveals nothing. `ENTE_MASTER_KEY` overrides it for headless use. None: no secure place for it.
+    fn master(&self) -> Option<String> {
+        if let Ok(k) = std::env::var("ENTE_MASTER_KEY") { if !k.is_empty() { return Some(k); } }
+        if self.2 { return Some("in-memory".into()); }
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        {
+            let e = keyring::Entry::new("ente", "vault-master").ok()?;
+            if let Ok(k) = e.get_password() { return Some(k); }
+            let k = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+            e.set_password(&k).ok()?;
+            return Some(k);
+        }
+        #[allow(unreachable_code)]
+        None
+    }
+
+    /// Run `f` on the unlocked vault, saving it afterwards. Ok(None) when no master secret is available.
+    fn with_vault<R>(&self, f: impl FnOnce(&mut ente_vault::Vault) -> Result<R, ente_vault::VaultError>) -> anyhow::Result<Option<R>> {
+        let mut slot = self.1.lock().unwrap();
+        if slot.is_none() {
+            let Some(master) = self.master() else { return Ok(None) };
+            let v = match self.setting("vault.sealed").and_then(|j| serde_json::from_str::<ente_vault::Sealed>(&j).ok()) {
+                Some(sealed) => { let mut v = ente_vault::Vault::from_sealed(sealed); v.unlock(&master).map_err(|e| anyhow::anyhow!("could not unlock the key vault: {e}"))?; v }
+                None => ente_vault::Vault::create(&master).map_err(|e| anyhow::anyhow!("{e}"))?,
+            };
+            *slot = Some(v);
+        }
+        let v = slot.as_mut().unwrap();
+        let r = f(v).map_err(|e| anyhow::anyhow!("{e}"))?;
+        self.set_setting("vault.sealed", &serde_json::to_string(v.sealed())?)?;
+        Ok(Some(r))
+    }
+
+    /// A saved API key. Older plaintext keys move into the vault the first time they are read.
+    pub fn secret(&self, id: &str) -> Option<String> {
+        let sid = format!("key.{id}");
+        if let Ok(Some(v)) = self.with_vault(|v| Ok(v.get(&sid).ok().map(|s| s.to_string()))) { if v.is_some() { return v; } }
+        let legacy = self.setting(&sid)?;
+        if self.set_secret(id, &legacy).is_ok() && self.encrypted() { /* moved */ }
+        Some(legacy)
+    }
+    pub fn set_secret(&self, id: &str, value: &str) -> anyhow::Result<()> {
+        let sid = format!("key.{id}");
+        let meta = ente_vault::Meta { name: sid.clone(), category: "api-key".into(), expires: None };
+        match self.with_vault(|v| v.put(&sid, meta, value))? {
+            Some(()) => { let _ = self.delete_setting(&sid); Ok(()) } // the plaintext copy goes
+            None => self.set_setting(&sid, value),
+        }
+    }
+    pub fn delete_secret(&self, id: &str) -> anyhow::Result<()> {
+        let sid = format!("key.{id}");
+        let _ = self.with_vault(|v| { let _ = v.delete(&sid); Ok(()) });
+        self.delete_setting(&sid)
+    }
+    pub fn has_secret(&self, id: &str) -> bool { self.secret(id).is_some_and(|k| !k.is_empty()) }
+    /// Whether keys are encrypted at rest here (false: no OS credential store, keys stay as plain settings).
+    pub fn encrypted(&self) -> bool { self.1.lock().unwrap().is_some() || self.master().is_some() }
 
     pub fn setting(&self, key: &str) -> Option<String> {
         self.0.lock().unwrap().query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0)).ok()
@@ -182,6 +241,28 @@ impl Store {
             params![m.id, m.agent_id, m.role, m.text, m.ts],
         )?;
         Ok(m)
+    }
+
+    /// Messages from every chat that contain `q`, newest first, with the agent's name.
+    pub fn search(&self, q: &str, limit: usize) -> anyhow::Result<Vec<(Message, String)>> {
+        let like = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let c = self.0.lock().unwrap();
+        let mut s = c.prepare(
+            "SELECT m.id,m.agent_id,m.role,m.text,m.ts,a.name FROM messages m JOIN agents a ON a.id=m.agent_id
+             WHERE m.role IN ('user','assistant') AND m.text LIKE ?1 ESCAPE '\\' ORDER BY m.ts DESC LIMIT ?2")?;
+        let rows = s.query_map(params![like, limit as i64], |r| Ok((Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)? }, r.get::<_, String>(5)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Delete a message and everything after it (and the tool log from that moment). Returns the deleted message.
+    pub fn delete_messages_from(&self, agent_id: &str, message_id: &str) -> anyhow::Result<Option<Message>> {
+        let c = self.0.lock().unwrap();
+        let m = c.query_row("SELECT id,agent_id,role,text,ts FROM messages WHERE id=?1 AND agent_id=?2", params![message_id, agent_id],
+            |r| Ok(Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)? })).ok();
+        let Some(m) = m else { return Ok(None) };
+        c.execute("DELETE FROM messages WHERE agent_id=?1 AND ts>=?2", params![agent_id, m.ts])?;
+        c.execute("DELETE FROM events WHERE agent_id=?1 AND ts>=?2", params![agent_id, m.ts])?;
+        Ok(Some(m))
     }
 
     /// Last `limit` messages, oldest first.

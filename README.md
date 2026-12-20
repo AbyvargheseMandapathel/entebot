@@ -13,7 +13,7 @@ Every agent gets its own mascot, conversation, session and workspace folder.</p>
   <img alt="Platform" src="https://img.shields.io/badge/desktop-Tauri%202-24c8db.svg">
 </p>
 
-<p align="center"><img src="docs/screenshots/chat-dark.png" alt="Ente chat window (dark theme)" width="860"></p>
+<p align="center"><img src="docs/screenshots/chat-dark.png" alt="Ente chat window (dark theme): pinned agents, groups, tool steps and a table in a reply" width="860"></p>
 
 Ente lets you run the coding agents you already use (Claude Code, Codex, Gemini, OpenCode and more)
 side by side in one calm, fast window. Each agent keeps its own history and works in its own folder.
@@ -33,6 +33,16 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 - **Emergency stop.** One button cancels every running turn, denies new tool calls and revokes grants until you resume.
 - **Tamper-evident audit log.** Each decision is written to a hash-chained log stored in SQLite (append-only triggers) and viewable in the app, which also verifies the chain.
 - **Message queue.** Send while an agent is working and your messages are answered in order; nothing is cancelled.
+- **Replies stream in.** Text appears as the model writes it, for API providers, the Claude SDK and ACP agents.
+- **Tool steps.** Each reply has a collapsible "4 steps · 24s" row listing what the agent did before answering.
+- **Search every chat.** The sidebar search also looks inside conversations and jumps to the message.
+- **Attachments.** Paste, drop or pick files and images. They are saved in the agent's workspace (`attachments/`), shown as thumbnails, and images are sent to models that can see them.
+- **Edit and regenerate.** Edit a message of yours, or regenerate a reply; it and everything after it are replaced, and the agent carries on from the earlier conversation.
+- **Organised sidebar.** Pin agents, group them, filter unread, right-click to rename, duplicate, move or delete, or collapse the sidebar to a column of avatars.
+- **Backup models.** Give an agent up to 15 fallback models, tried in order, with an optional approval card before each switch.
+- **API agents can act.** Agents on OpenAI, Gemini, Anthropic and the other API providers can list, read and write files in their own workspace and, when allowed, use the browser. Writes follow the agent's permission level.
+- **Encrypted API keys.** Keys live in an encrypted vault; its master secret is kept in your system credential store (Windows Credential Manager, macOS Keychain or Linux Secret Service), never in the database.
+- **Update check.** Menu, then *Check for updates*, looks up the newest GitHub release.
 - **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now). Each agent gets its own browser profile, and can open several named browsers, shown as a card gallery with live previews. Browsers and their logins stay until you close them, including across restarts. Drag the panel edge to resize it. Browser actions go through the policy engine: reads are low risk, navigating, clicking and typing need approval under *Ask first*, localhost and private network addresses are blocked, and pages the agent has read are treated as untrusted until your next message.
 - **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
 - **Local-first and private.** Loopback-only server, SQLite storage, no telemetry.
@@ -43,9 +53,11 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 
 <p align="center"><img src="docs/screenshots/browser.png" alt="Ente with the built-in browser open in the sidebar" width="860"><br><sub>The built-in browser in the sidebar. Agents with Browser control can drive it too.</sub></p>
 
-| Light theme | Agent settings and mascot editor |
+| Light theme | Agent settings: backup models |
 |---|---|
-| <img src="docs/screenshots/chat-light.png" alt="Chat in the light theme"> | <img src="docs/screenshots/agent-panel.png" alt="Agent settings panel with the mascot editor"> |
+| <img src="docs/screenshots/chat-light.png" alt="Chat in the light theme"> | <img src="docs/screenshots/agent-panel.png" alt="Agent settings panel with backup models and the ask-before-switching option"> |
+
+<p align="center"><img src="docs/screenshots/search.png" alt="Sidebar search showing matching messages from several conversations" width="860"><br><sub>Search finds messages across every conversation. Click a result to jump to it.</sub></p>
 
 <p align="center"><img src="docs/screenshots/audit.png" alt="Audit log with chain verification" width="860"><br><sub>The audit view. Screenshots use demo data.</sub></p>
 
@@ -54,12 +66,12 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 |---|---|---|
 | Claude Code | ACP | npm |
 | Claude (SDK: API key or your account) | Claude Agent SDK in a Node sidecar | npm (needs Node.js) |
-| Anthropic API | Plain chat over the Messages API | none (add a key) |
-| OpenAI-compatible: OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together, Ollama, LM Studio, or any custom URL | One backend with a provider preset per agent; plain chat | none (add a key, or none for local) |
+| Anthropic API | Messages API with file and browser tools | none (add a key) |
+| OpenAI-compatible: OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together, Ollama, LM Studio, or any custom URL | One backend with a provider preset per agent; file and browser tools | none (add a key, or none for local) |
 
 > **Claude sign-in.** The SDK backend has two modes, chosen in Settings (key icon): an **Anthropic API key** (recommended, and what Anthropic asks products built on its SDK to use), or **your own Claude account** for personal use. Anthropic's terms limit subscription login to ordinary use of its own apps, so read [Anthropic's legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) before using account mode.
 >
-> **API providers** are plain chat for now (no tools or browser control). Keys are stored in Ente's local SQLite database on your computer, unencrypted, and are never returned by the API; moving them into the vault is planned.
+> **API providers** get file tools (list, read, write inside the agent's own workspace) and, when *Browser control* is on, the browser tools. A model that cannot call tools falls back to plain chat. Keys are kept in an encrypted vault inside Ente's local database; the secret that unlocks it is stored in your operating system's credential store. If none is available the keys stay as plain local settings, and the Providers screen says so. Keys are never returned by the API.
 | Codex, OpenCode, Gemini, Cline, GitHub Copilot CLI | ACP | npm |
 | Kimi Code, Mistral Vibe | ACP | uv |
 | Grok, Cursor CLI, Devin, Hermes | ACP | install manually (link shown in the app) |
@@ -94,12 +106,12 @@ desktop (Tauri) embeds the server              |- store.rs     SQLite: agents, m
                                                '- backends.rs  backend catalog and managed installs
 
 crates: ente-policy (decision engine), ente-audit (hash-chained log),
-        ente-vault (encrypted secrets, library only, not wired in yet)
+        ente-vault (encrypted secrets: holds the API keys)
 ```
 - Messages are **saved first**, then the agent's worker is woken, so a crash never loses a request.
 - Agents run in parallel; each agent handles its messages strictly first in, first out.
 - One SSE stream (`/api/events`) drives every UI update; the server is the source of truth.
-- Model output is untrusted: the UI renders it with `textContent` only.
+- Model output is untrusted: the UI renders it as text nodes only, never as HTML.
 
 ## Configuration
 | Variable | Purpose | Default |
@@ -112,8 +124,8 @@ Browser control is opt-in per agent. Page text is untrusted input to the agent, 
 The server has **no authentication** and binds to loopback only. Do not expose it to a network.
 
 ## Roadmap
-tools for API providers, wiring the vault into agent secrets, workspace-only permission level, per-agent memory and skills, routines, MCP in both directions,
-multi-agent rooms, context compaction, token streaming, Telegram, signed installers.
+shell and code-run tools for API providers, workspace-only permission level, per-agent memory and skills, routines, MCP in both directions,
+multi-agent rooms, context compaction, voice, usage and cost tracking, Telegram, signed installers with auto-update.
 
 ## Contributing
 Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first and

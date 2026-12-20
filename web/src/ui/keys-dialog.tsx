@@ -9,7 +9,7 @@ import { Dialog } from "./components/dialog";
 import { Input } from "./components/input";
 
 type Cred = { id: string; label: string; needs_key: boolean; set: boolean; base_url: string };
-type Data = { claude_auth: "apikey" | "account"; providers: Cred[] };
+type Data = { claude_auth: "apikey" | "account"; providers: Cred[]; encrypted?: boolean };
 
 const AUTH = [
   { id: "apikey", title: "Anthropic API key", tag: "Recommended", text: "Uses the Anthropic API key saved below. This is what Anthropic asks products built on its SDK to use." },
@@ -93,7 +93,7 @@ export function KeysDialog({ open, onOpenChange }: { open: boolean; onOpenChange
             </R.Root>
           </Section>
           <div className="mx-5 h-px bg-hair" />
-          <Section title="API keys" note="Stored in Ente's local database on this computer and sent only to the provider. Local providers need no key.">
+          <Section title="API keys" note={data.encrypted ? "Encrypted on this computer with a key kept in your system credential store, and sent only to the provider. Local providers need no key." : "Saved in Ente's local database on this computer (no system credential store was found, so they are not encrypted) and sent only to the provider. Local providers need no key."}>
             <div className="-mx-3 flex flex-col">{data.providers.map((p) => <ProviderRow key={p.id} p={p} onChange={load} />)}</div>
           </Section>
         </>

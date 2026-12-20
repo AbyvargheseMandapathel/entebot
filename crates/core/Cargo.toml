@@ -8,6 +8,7 @@ description = "Ente: local-first AI agent workspace"
 [dependencies]
 ente-policy = { path = "../policy" }
 ente-audit = { path = "../audit" }
+ente-vault = { path = "../vault" }
 anyhow = "1.0.105"
 async-trait = "0.1"
 base64 = "0.22"
@@ -18,3 +19,10 @@ serde_json = "1.0.157"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util"] }
 uuid = { version = "1.29.3", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service"] }

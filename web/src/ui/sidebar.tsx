@@ -23,6 +23,7 @@ async function call(path: string, method: string, body?: unknown): Promise<void>
   if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
 }
 
+type Hit = { id: string; agent_id: string; agent: string; role: string; ts: number; snippet: string; lead: boolean };
 type Dlg = { kind: "rename" | "group" | "delete"; agent: Agent } | null;
 
 /** Day buckets for chats that are not in a group. */
@@ -31,6 +32,20 @@ function bucket(ts: number | null | undefined): string {
   const d = new Date(ts < 1e12 ? ts * 1000 : ts), now = new Date();
   const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 864e5);
   return days <= 0 ? "Today" : days === 1 ? "Yesterday" : days < 7 ? "This week" : "Earlier";
+}
+
+function HitRow({ h, q }: { h: Hit; q: string }) {
+  const snippet = h.snippet.replace(/\[attachment: ([^\]]*)\]\([^)]*\)?/g, "📎 $1").replace(/[*`#>]+/g, "").replace(/\s+/g, " ");
+  const i = snippet.toLowerCase().indexOf(q.toLowerCase());
+  return (
+    <button type="button" onClick={() => void actions.jump(h.agent_id, h.id)} className="flex w-full flex-col gap-0.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-ink/5">
+      <span className="flex items-baseline gap-2"><span className="truncate text-[13.5px] font-semibold">{h.agent}</span><span className="text-[11.5px] text-ink3">{h.role === "user" ? "you" : "reply"}</span><span className="flex-1" /><span className="flex-none text-[12px] text-ink3">{shortTime(h.ts)}</span></span>
+      <span className="line-clamp-2 text-[13px] leading-[18px] text-ink2 [overflow-wrap:anywhere]">
+        {h.lead && "…"}
+        {i < 0 ? snippet : <>{snippet.slice(0, i)}<mark className="rounded bg-accent/25 px-0.5 text-ink">{snippet.slice(i, i + q.length)}</mark>{snippet.slice(i + q.length)}</>}
+      </span>
+    </button>
+  );
 }
 
 export function Sidebar() {
@@ -44,6 +59,7 @@ export function Sidebar() {
   const [tab, setTab] = useState<"all" | "unread">("all");
   const [dlg, setDlg] = useState<Dlg>(null);
   const [error, setError] = useState("");
+  const [hits, setHits] = useState<Hit[]>([]);
 
   // The rail is a width change on the old shell's #side element.
   useEffect(() => {
@@ -57,6 +73,17 @@ export function Sidebar() {
     if (!Object.keys(p.seen).length) setPrefs({ seen: Object.fromEntries(agents.map((a) => [a.id, a.last_ts ?? 0])) });
     else { const cur = agents.find((a) => a.id === currentId); if (cur?.last_ts) markSeen(cur.id, cur.last_ts); }
   }, [agents, currentId]);
+
+  // Search inside the conversations too, a moment after the user stops typing.
+  useEffect(() => {
+    const term = q.trim();
+    if (term.length < 2) { setHits([]); return; }
+    let live = true;
+    const t = setTimeout(() => {
+      fetch(`/api/search?q=${encodeURIComponent(term)}`).then((r) => (r.ok ? r.json() : [])).then((h: Hit[]) => { if (live) setHits(h); }).catch(() => {});
+    }, 220);
+    return () => { live = false; clearTimeout(t); };
+  }, [q]);
 
   const isUnread = (a: Agent) => a.id !== currentId && (a.last_ts ?? 0) > (seen[a.id] ?? 0);
   const unreadCount = agents.filter(isUnread).length;
@@ -239,7 +266,7 @@ export function Sidebar() {
 
       {error && <p className="mb-2 rounded-lg border border-danger/40 px-2.5 py-1.5 text-[12.5px] text-danger [overflow-wrap:anywhere]">{error}</p>}
       <div className="-mx-1.5 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1.5 pb-2">
-        {!visible.length && <p className="px-2.5 py-4 text-[13px] text-ink3">{ql ? "No agent matches." : tab === "unread" ? "You're all caught up." : "No agents yet."}</p>}
+        {!visible.length && !hits.length && <p className="px-2.5 py-4 text-[13px] text-ink3">{ql ? "No agent matches." : tab === "unread" ? "You're all caught up." : "No agents yet."}</p>}
         {!!pinned.length && (
           <div className="mb-1 flex flex-wrap gap-x-0.5 gap-y-0.5 border-b border-hair pb-2">{pinned.map((a) => <Tile key={a.id} a={a} />)}</div>
         )}
@@ -257,6 +284,12 @@ export function Sidebar() {
             );
           })}
         </AnimatePresence>
+        {hits.length > 0 && (
+          <div className="mt-2 flex flex-col gap-0.5 border-t border-hair pt-2">
+            <div className="px-2.5 py-1 text-[12.5px] font-semibold text-ink3">In conversations <span className="font-normal">{hits.length}</span></div>
+            {hits.map((h) => <HitRow key={h.id} h={h} q={q.trim()} />)}
+          </div>
+        )}
       </div>
 
       <button type="button" onClick={() => openPanel(null)} className="mt-1 flex items-center gap-3 rounded-2xl border-t border-hair px-2.5 pb-1 pt-3 text-ink2 transition-colors hover:text-ink">

@@ -88,3 +88,53 @@ async fn a_failing_primary_falls_back_to_the_next_model() {
     }).await.expect("a reply");
     assert!(reply.contains("hello there"), "{reply}"); // the echo provider answered
 }
+
+
+/// A model that asks for a tool, gets the result, then answers. Checks the loop, the sandbox and the approval path.
+#[tokio::test]
+async fn the_model_can_call_tools_in_the_workspace() {
+    use ente_core::chat::ChatTools;
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", l.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let seen2 = seen.clone();
+    tokio::spawn(async move {
+        let mut n = 0;
+        loop {
+            let Ok((mut s, _)) = l.accept().await else { break };
+            let mut buf = vec![0u8; 131072];
+            let mut got = s.read(&mut buf).await.unwrap_or(0);
+            loop {
+                let t = String::from_utf8_lossy(&buf[..got]).to_string();
+                if let Some((h, b)) = t.split_once("\r\n\r\n") {
+                    let len = h.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                    if b.len() >= len { seen2.lock().unwrap().push(t); break; }
+                }
+                let m = s.read(&mut buf[got..]).await.unwrap_or(0);
+                if m == 0 { break; }
+                got += m;
+            }
+            n += 1;
+            let body = if n == 1 {
+                // Two tool calls in one answer: a write, and an escape attempt.
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"write_file\",\"arguments\":\"{\\\"path\\\":\\\"notes.txt\\\",\\\"content\\\":\\\"hello\\\"}\"}},{\"index\":1,\"id\":\"c2\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"../secret.txt\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n".to_string()
+            } else {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"all done\"}}]}\n\ndata: [DONE]\n\n".to_string()
+            };
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+        }
+    });
+    let ws = std::env::temp_dir().join(format!("ente-tools-{}", std::process::id()));
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.parent().unwrap().join("secret.txt"), "top secret").unwrap();
+    let ep = Endpoint { def: provider("custom").unwrap(), key: String::new(), base };
+    let d = ChatDriver::new(ep, String::new(), "m".into(), &[]).with_tools(ChatTools { workspace: ws.clone(), mcp_url: None });
+    let mut tools = vec![];
+    let r = d.prompt("make a note", &TurnCtx::auto(), &mut |e| if let ente_core::driver::TurnEvent::Tool { title } = e { tools.push(title) }).await.unwrap();
+    assert_eq!(r, "all done");
+    assert_eq!(std::fs::read_to_string(ws.join("notes.txt")).unwrap(), "hello", "the file was written inside the workspace");
+    assert_eq!(tools.len(), 2);
+    let second = seen.lock().unwrap()[1].clone();
+    assert!(second.contains("Wrote 5 bytes"), "the tool result went back to the model");
+    assert!(second.contains("outside the workspace") && !second.contains("top secret"), "an escape attempt is refused");
+}

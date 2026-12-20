@@ -190,7 +190,7 @@ async fn backends(State(rt): State<App>) -> impl IntoResponse {
     let mut list = serde_json::to_value(ente_core::backends::catalog()).unwrap_or_default();
     for b in list.as_array_mut().into_iter().flatten() {
         // Anthropic needs its key; the OpenAI-compatible backend checks the chosen preset per agent.
-        if b["id"] == "anthropic" { b["installed"] = rt.store.setting(&ente_core::chat::key_setting("anthropic")).is_some_and(|k| !k.is_empty()).into(); }
+        if b["id"] == "anthropic" { b["installed"] = rt.store.has_secret("anthropic").into(); }
     }
     Json(list)
 }
@@ -198,16 +198,16 @@ async fn backends(State(rt): State<App>) -> impl IntoResponse {
 async fn credentials(State(rt): State<App>) -> impl IntoResponse {
     let providers: Vec<_> = ente_core::chat::PROVIDERS.iter().map(|p| serde_json::json!({
         "id": p.id, "label": p.label, "needs_key": p.needs_key,
-        "set": rt.store.setting(&ente_core::chat::key_setting(p.id)).is_some_and(|k| !k.is_empty()),
+        "set": rt.store.has_secret(p.id),
         "base_url": if p.id == "custom" { rt.store.setting(&ente_core::chat::url_setting("custom")).unwrap_or_default() } else { p.base.to_string() },
     })).collect();
-    Json(serde_json::json!({"claude_auth": rt.claude_auth(), "providers": providers}))
+    Json(serde_json::json!({"claude_auth": rt.claude_auth(), "providers": providers, "encrypted": rt.store.encrypted()}))
 }
 #[derive(Deserialize)]
 struct CredBody { key: Option<String>, base_url: Option<String> }
 async fn set_credential(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<CredBody>) -> Result<StatusCode, (StatusCode, String)> {
     if ente_core::chat::provider(&id).is_none() { return Err((StatusCode::NOT_FOUND, "unknown provider".into())); }
-    if let Some(k) = b.key { let k = k.trim(); if !k.is_empty() { rt.store.set_setting(&ente_core::chat::key_setting(&id), k).map_err(err)?; } }
+    if let Some(k) = b.key { let k = k.trim(); if !k.is_empty() { rt.store.set_secret(&id, k).map_err(err)?; } }
     if let (true, Some(u)) = (id == "custom", b.base_url) {
         let u = u.trim();
         if !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://")) { return Err((StatusCode::BAD_REQUEST, "the base URL must start with http:// or https://".into())); }
@@ -217,7 +217,7 @@ async fn set_credential(State(rt): State<App>, Path(id): Path<String>, Json(b): 
     Ok(StatusCode::NO_CONTENT)
 }
 async fn delete_credential(State(rt): State<App>, Path(id): Path<String>) -> Result<StatusCode, (StatusCode, String)> {
-    rt.store.delete_setting(&ente_core::chat::key_setting(&id)).map_err(err)?;
+    rt.store.delete_secret(&id).map_err(err)?;
     rt.reset_all().await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -269,14 +269,42 @@ async fn event_log(State(rt): State<App>, Path(id): Path<String>, axum::extract:
 async fn cancel(State(rt): State<App>, Path(id): Path<String>) -> impl IntoResponse {
     if rt.cancel(&id).await { StatusCode::ACCEPTED } else { StatusCode::CONFLICT }
 }
-async fn history(State(rt): State<App>, Path(id): Path<String>) -> Res<impl IntoResponse> {
-    Ok(Json(rt.store.messages(&id, 200).map_err(err)?))
+#[derive(Deserialize)]
+struct HistoryQuery { limit: Option<usize> }
+async fn history(State(rt): State<App>, Path(id): Path<String>, axum::extract::Query(q): axum::extract::Query<HistoryQuery>) -> Res<impl IntoResponse> {
+    Ok(Json(rt.store.messages(&id, q.limit.unwrap_or(200).clamp(1, 5000)).map_err(err)?))
+}
+#[derive(Deserialize)]
+struct SearchQuery { q: String }
+/// Search every conversation. Each hit carries a short snippet around the match.
+async fn search(State(rt): State<App>, axum::extract::Query(q): axum::extract::Query<SearchQuery>) -> Res<impl IntoResponse> {
+    let needle = q.q.trim();
+    if needle.chars().count() < 2 { return Ok(Json(vec![])); }
+    let hits = rt.store.search(needle, 40).map_err(err)?;
+    let lower = needle.to_lowercase();
+    Ok(Json(hits.into_iter().map(|(m, agent)| {
+        let chars: Vec<char> = m.text.chars().collect();
+        let low: Vec<char> = m.text.to_lowercase().chars().collect();
+        let pos = if low.len() == chars.len() { low.windows(lower.chars().count().max(1)).position(|w| w.iter().collect::<String>() == lower) } else { None }.unwrap_or(0);
+        let from = pos.saturating_sub(40);
+        let snippet: String = chars[from..(pos + 80).min(chars.len())].iter().collect::<String>().replace('\n', " ");
+        serde_json::json!({"id": m.id, "agent_id": m.agent_id, "agent": agent, "role": m.role, "ts": m.ts, "snippet": snippet, "lead": from > 0})
+    }).collect::<Vec<_>>()))
 }
 async fn send(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<NewMessage>) -> Res<StatusCode> {
     if rt.store.agent(&id).map_err(err)?.is_none() {
         return Err((StatusCode::NOT_FOUND, "agent not found".into()));
     }
     rt.send(&id, &b.text).await.map_err(err)?;
+    Ok(StatusCode::ACCEPTED)
+}
+#[derive(Deserialize)]
+struct Resend { text: Option<String> }
+/// Edit a message of yours (or send it again): it and everything after it are replaced by the new turn.
+async fn resend(State(rt): State<App>, Path((id, mid)): Path<(String, String)>, Json(b): Json<Resend>) -> Res<StatusCode> {
+    let old = rt.rewind(&id, &mid).await.map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
+    let text = b.text.filter(|t| !t.trim().is_empty()).unwrap_or(old.text);
+    rt.send(&id, &text).await.map_err(err)?;
     Ok(StatusCode::ACCEPTED)
 }
 async fn events(State(rt): State<App>) -> impl IntoResponse {
@@ -294,6 +322,10 @@ pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router {
         .route("/api/agents/{id}", axum::routing::patch(edit_agent).delete(delete_agent))
         .route("/api/update-check", get(update_check))
         .route("/api/agents/{id}/messages", get(history).post(send))
+        .route("/api/agents/{id}/messages/{mid}/resend", axum::routing::post(resend))
+        .route("/api/search", get(search))
+        .route("/api/agents/{id}/attachments", axum::routing::post(attach).layer(axum::extract::DefaultBodyLimit::max(MAX_ATTACHMENT)))
+        .route("/api/agents/{id}/files/{*path}", get(attachment_file))
         .route("/api/agents/{id}/permissions", get(pending_permissions))
         .route("/api/agents/{id}/log", get(event_log))
         .route("/api/permissions/{id}", axum::routing::post(decide))
@@ -376,4 +408,38 @@ async fn delete_agent(State(rt): State<App>, Path(id): Path<String>) -> Res<impl
 
 async fn update_check() -> Res<impl IntoResponse> {
     ente_core::update::check().await.map(Json).map_err(|e| (StatusCode::BAD_GATEWAY, format!("could not check for updates: {e}")))
+}
+
+const MAX_ATTACHMENT: usize = 25 * 1024 * 1024;
+
+fn image_type(name: &str) -> Option<&'static str> {
+    match name.rsplit('.').next()?.to_lowercase().as_str() { "png" => Some("image/png"), "jpg" | "jpeg" => Some("image/jpeg"), "gif" => Some("image/gif"), "webp" => Some("image/webp"), _ => None }
+}
+#[derive(Deserialize)]
+struct AttachQuery { name: String }
+/// Save a dropped or pasted file in the agent's workspace (`attachments/`), where the agent can read it.
+async fn attach(State(rt): State<App>, Path(id): Path<String>, axum::extract::Query(q): axum::extract::Query<AttachQuery>, body: axum::body::Bytes) -> Res<impl IntoResponse> {
+    let a = rt.store.agent(&id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "agent not found".to_string()))?;
+    if a.workspace.trim().is_empty() { return Err((StatusCode::CONFLICT, "this agent has no workspace yet: send it a message first".into())); }
+    if body.is_empty() { return Err((StatusCode::BAD_REQUEST, "the file is empty".into())); }
+    let clean: String = q.name.rsplit(['/', '\\']).next().unwrap_or("file").chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
+    let clean = clean.trim_matches('.').to_string();
+    let clean = if clean.is_empty() { "file".to_string() } else { clean.chars().take(80).collect() };
+    let dir = std::path::Path::new(&a.workspace).join("attachments");
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let (stem, ext) = match clean.rsplit_once('.') { Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")), _ => (clean.clone(), String::new()) };
+    let mut name = clean.clone();
+    let mut n = 1;
+    while dir.join(&name).exists() { n += 1; name = format!("{stem}-{n}{ext}"); }
+    std::fs::write(dir.join(&name), &body).map_err(err)?;
+    Ok(Json(serde_json::json!({"name": name, "path": format!("attachments/{name}"), "size": body.len(), "image": image_type(&name).is_some()})))
+}
+/// Serve a saved attachment (only from `attachments/`, only inside the workspace).
+async fn attachment_file(State(rt): State<App>, Path((id, path)): Path<(String, String)>) -> axum::response::Response {
+    let Ok(Some(a)) = rt.store.agent(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(rest) = path.strip_prefix("attachments/") else { return StatusCode::NOT_FOUND.into_response() };
+    if rest.contains("..") || rest.contains('/') || rest.contains('\\') { return StatusCode::BAD_REQUEST.into_response(); }
+    let Ok(bytes) = std::fs::read(std::path::Path::new(&a.workspace).join("attachments").join(rest)) else { return StatusCode::NOT_FOUND.into_response() };
+    let ct = image_type(rest).unwrap_or("application/octet-stream");
+    ([("content-type", ct), ("x-content-type-options", "nosniff"), ("content-disposition", if image_type(rest).is_some() { "inline" } else { "attachment" })], bytes).into_response()
 }

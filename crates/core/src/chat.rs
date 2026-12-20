@@ -1,5 +1,5 @@
-//! Plain chat with an API provider (no tools): OpenAI-compatible endpoints and Anthropic's own
-//! Messages API. Keys come from the settings table; the conversation lives in memory and is
+//! Chat with an API provider: OpenAI-compatible endpoints and Anthropic's own Messages API, with a tool loop
+//! (files in the agent's workspace, plus the browser when the agent may use it). Keys come from the settings table; the conversation lives in memory and is
 //! rebuilt from the saved messages after a restart.
 use crate::{driver::{Driver, TurnCtx, TurnEvent}, Message};
 use serde_json::{json, Value};
@@ -81,6 +81,16 @@ impl Endpoint {
     }
 }
 
+/// What an API agent may touch: its own workspace folder, and the browser through Ente's MCP endpoint.
+#[derive(Clone)]
+pub struct ChatTools { pub workspace: std::path::PathBuf, pub mcp_url: Option<String> }
+
+struct ToolDef { name: String, description: String, schema: Value }
+struct ToolCall { id: String, name: String, args: String }
+
+const MAX_TOOL_STEPS: usize = 15;
+const MAX_TOOL_OUTPUT: usize = 20_000;
+
 pub struct ChatDriver {
     ep: Endpoint,
     model: Mutex<String>,
@@ -88,6 +98,42 @@ pub struct ChatDriver {
     system: String,
     cancel: tokio::sync::Notify,
     running: AtomicBool,
+    tools: Option<ChatTools>,
+    /// Set when the model refused a request that carried tools: later requests leave them out.
+    no_tools: AtomicBool,
+}
+
+/// `[attachment: name](attachments/file)` markers the composer adds to a message.
+pub fn attachments_in(text: &str) -> Vec<(String, String)> {
+    let mut out = vec![];
+    let mut rest = text;
+    while let Some(i) = rest.find("[attachment: ") {
+        let after = &rest[i + 13..];
+        let Some(j) = after.find("](attachments/") else { break };
+        let name = after[..j].to_string();
+        let tail = &after[j + 2..];
+        let Some(k) = tail.find(')') else { break };
+        out.push((name, tail[..k].to_string()));
+        rest = &tail[k..];
+    }
+    out
+}
+
+fn image_mime(path: &str) -> Option<&'static str> {
+    match path.rsplit('.').next()?.to_lowercase().as_str() { "png" => Some("image/png"), "jpg" | "jpeg" => Some("image/jpeg"), "gif" => Some("image/gif"), "webp" => Some("image/webp"), _ => None }
+}
+
+/// A path inside the workspace: relative, no `..`, no drive or root.
+fn inside(ws: &std::path::Path, rel: &str) -> anyhow::Result<std::path::PathBuf> {
+    use std::path::Component;
+    let p = std::path::Path::new(rel.trim());
+    if p.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) { anyhow::bail!("`{rel}` is outside the workspace: use a path relative to it"); }
+    Ok(ws.join(p))
+}
+
+fn clip(mut s: String) -> String {
+    if s.len() > MAX_TOOL_OUTPUT { let mut n = MAX_TOOL_OUTPUT; while !s.is_char_boundary(n) { n -= 1; } s.truncate(n); s.push_str("\n…(cut)"); }
+    s
 }
 
 impl ChatDriver {
@@ -95,21 +141,65 @@ impl ChatDriver {
     pub fn new(ep: Endpoint, system: String, model: String, seed: &[Message]) -> Self {
         let history = seed.iter().filter(|m| m.role == "user" || m.role == "assistant").map(|m| (m.role.clone(), m.text.clone())).collect();
         let model = if model.is_empty() { ep.def.default_model.to_string() } else { model };
-        Self { ep, model: Mutex::new(model), history: Mutex::new(history), system, cancel: Default::default(), running: AtomicBool::new(false) }
+        Self { ep, model: Mutex::new(model), history: Mutex::new(history), system, cancel: Default::default(), running: AtomicBool::new(false), tools: None, no_tools: AtomicBool::new(false) }
+    }
+    pub fn with_tools(mut self, t: ChatTools) -> Self { self.tools = Some(t); self }
+
+    fn tool_defs(&self) -> Vec<ToolDef> {
+        let Some(t) = &self.tools else { return vec![] };
+        if self.no_tools.load(Ordering::SeqCst) { return vec![]; }
+        let mut v = vec![
+            ToolDef { name: "list_files".into(), description: "List the files and folders in a folder of your workspace (default: the workspace root).".into(),
+                schema: json!({"type":"object","properties":{"path":{"type":"string","description":"Folder, relative to the workspace"}}}) },
+            ToolDef { name: "read_file".into(), description: "Read a text file from your workspace.".into(),
+                schema: json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}) },
+            ToolDef { name: "write_file".into(), description: "Create or overwrite a text file in your workspace. The user may be asked to approve it.".into(),
+                schema: json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}) },
+        ];
+        if t.mcp_url.is_some() {
+            for b in crate::browser::tool_list().as_array().into_iter().flatten() {
+                v.push(ToolDef { name: b["name"].as_str().unwrap_or("").into(), description: b["description"].as_str().unwrap_or("").into(), schema: b["inputSchema"].clone() });
+            }
+        }
+        v
     }
 
-    /// One streamed completion: each piece of text goes to `on_event` as it arrives, the full reply is returned.
-    async fn call(&self, model: &str, msgs: &[(String, String)], on_event: &mut (dyn FnMut(TurnEvent) + Send)) -> anyhow::Result<String> {
+    /// The user's message as the provider wants it: plain text, or text plus the images attached to it.
+    fn user_content(&self, text: &str) -> Value {
+        let imgs: Vec<(String, &'static str)> = match &self.tools {
+            Some(t) => attachments_in(text).into_iter().filter_map(|(_, rel)| {
+                let mime = image_mime(&rel)?;
+                let bytes = std::fs::read(inside(&t.workspace, &rel).ok()?).ok()?;
+                use base64::Engine as _;
+                (bytes.len() <= 5 * 1024 * 1024).then(|| (base64::engine::general_purpose::STANDARD.encode(bytes), mime))
+            }).collect(),
+            None => vec![],
+        };
+        if imgs.is_empty() { return json!(text); }
+        let mut parts: Vec<Value> = imgs.into_iter().map(|(data, mime)| match self.ep.def.wire {
+            Wire::Anthropic => json!({"type":"image","source":{"type":"base64","media_type":mime,"data":data}}),
+            Wire::OpenAi => json!({"type":"image_url","image_url":{"url":format!("data:{mime};base64,{data}")}}),
+        }).collect();
+        parts.push(json!({"type": "text", "text": text}));
+        json!(parts)
+    }
+
+    /// One streamed request. Text goes to `on_event` as it arrives; tool calls are collected and returned.
+    async fn stream_once(&self, model: &str, msgs: &[Value], tools: &[ToolDef], on_event: &mut (dyn FnMut(TurnEvent) + Send)) -> anyhow::Result<(String, Vec<ToolCall>)> {
         let c = reqwest::Client::new();
         let (url, body) = match self.ep.def.wire {
-            Wire::Anthropic => (format!("{}/v1/messages", self.ep.base), json!({
-                "model": model, "max_tokens": 4096, "system": self.system, "stream": true,
-                "messages": msgs.iter().map(|(r, t)| json!({"role": r, "content": t})).collect::<Vec<_>>()})),
+            Wire::Anthropic => {
+                let mut b = json!({"model": model, "max_tokens": 8192, "system": self.system, "stream": true, "messages": msgs});
+                if !tools.is_empty() { b["tools"] = json!(tools.iter().map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.schema})).collect::<Vec<_>>()); }
+                (format!("{}/v1/messages", self.ep.base), b)
+            }
             Wire::OpenAi => {
                 let mut m = vec![];
                 if !self.system.is_empty() { m.push(json!({"role": "system", "content": self.system})); }
-                m.extend(msgs.iter().map(|(r, t)| json!({"role": r, "content": t})));
-                (format!("{}/chat/completions", self.ep.base), json!({"model": model, "messages": m, "stream": true}))
+                m.extend(msgs.iter().cloned());
+                let mut b = json!({"model": model, "messages": m, "stream": true});
+                if !tools.is_empty() { b["tools"] = json!(tools.iter().map(|t| json!({"type":"function","function":{"name": t.name, "description": t.description, "parameters": t.schema}})).collect::<Vec<_>>()); }
+                (format!("{}/chat/completions", self.ep.base), b)
             }
         };
         let mut res = self.ep.headers(c.post(url).json(&body)).timeout(std::time::Duration::from_secs(300)).send().await?;
@@ -120,6 +210,7 @@ impl ChatDriver {
             anyhow::bail!("{} error {status}: {msg}", self.ep.def.label);
         }
         let mut text = String::new();
+        let mut calls: Vec<(usize, ToolCall)> = vec![];
         let mut buf: Vec<u8> = vec![];
         while let Some(chunk) = res.chunk().await.map_err(|e| anyhow::anyhow!("{} stream broke: {e}", self.ep.def.label))? {
             buf.extend_from_slice(&chunk);
@@ -131,18 +222,133 @@ impl ChatDriver {
                 if data.is_empty() || data == "[DONE]" { continue; }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 if let Some(e) = v["error"]["message"].as_str() { anyhow::bail!("{} error: {e}", self.ep.def.label); }
-                let piece = match self.ep.def.wire {
-                    Wire::Anthropic => v["delta"]["text"].as_str(),
-                    Wire::OpenAi => v["choices"][0]["delta"]["content"].as_str(),
-                };
+                let mut piece: Option<&str> = None;
+                match self.ep.def.wire {
+                    Wire::Anthropic => {
+                        let idx = v["index"].as_u64().unwrap_or(0) as usize;
+                        match v["type"].as_str() {
+                            Some("content_block_start") if v["content_block"]["type"] == "tool_use" => calls.push((idx, ToolCall { id: v["content_block"]["id"].as_str().unwrap_or("").into(), name: v["content_block"]["name"].as_str().unwrap_or("").into(), args: String::new() })),
+                            Some("content_block_delta") => match v["delta"]["type"].as_str() {
+                                Some("text_delta") => piece = v["delta"]["text"].as_str(),
+                                Some("input_json_delta") => if let Some(c) = calls.iter_mut().rev().find(|(i, _)| *i == idx) { c.1.args.push_str(v["delta"]["partial_json"].as_str().unwrap_or("")); },
+                                _ => {}
+                            },
+                            _ => {}
+                        }
+                    }
+                    Wire::OpenAi => {
+                        piece = v["choices"][0]["delta"]["content"].as_str();
+                        for tc in v["choices"][0]["delta"]["tool_calls"].as_array().into_iter().flatten() {
+                            let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                            if !calls.iter().any(|(i, _)| *i == idx) { calls.push((idx, ToolCall { id: String::new(), name: String::new(), args: String::new() })); }
+                            let c = &mut calls.iter_mut().find(|(i, _)| *i == idx).unwrap().1;
+                            if let Some(id) = tc["id"].as_str() { c.id = id.into(); }
+                            if let Some(n) = tc["function"]["name"].as_str() { c.name.push_str(n); }
+                            if let Some(a) = tc["function"]["arguments"].as_str() { c.args.push_str(a); }
+                        }
+                    }
+                }
                 if let Some(p) = piece.filter(|p| !p.is_empty()) {
                     text.push_str(p);
                     on_event(TurnEvent::Delta { text: p.to_string() });
                 }
             }
         }
-        if text.is_empty() { anyhow::bail!("{} returned an empty reply", self.ep.def.label); }
-        Ok(text)
+        calls.sort_by_key(|(i, _)| *i);
+        let mut calls: Vec<ToolCall> = calls.into_iter().map(|(_, c)| c).filter(|c| !c.name.is_empty()).collect();
+        for (n, c) in calls.iter_mut().enumerate() { if c.id.is_empty() { c.id = format!("call_{n}"); } }
+        Ok((text, calls))
+    }
+
+    async fn run_tool(&self, name: &str, args: &Value, ctx: &TurnCtx) -> String {
+        let Some(t) = &self.tools else { return "Error: no tools".into() };
+        let ask = |title: String| async move {
+            let opts = vec![
+                crate::broker::PermissionOption { id: "allow".into(), name: "Allow".into(), kind: "allow_once".into() },
+                crate::broker::PermissionOption { id: "reject".into(), name: "Reject".into(), kind: "reject_once".into() },
+            ];
+            ctx.broker.request(&ctx.agent_id, &ctx.access, &title, opts).await.as_deref() == Some("allow")
+        };
+        let path = args["path"].as_str().unwrap_or("");
+        let r: anyhow::Result<String> = async {
+            match name {
+                "list_files" => {
+                    let dir = inside(&t.workspace, if path.is_empty() { "." } else { path })?;
+                    let mut names: Vec<String> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).map(|e| format!("{}{}", e.file_name().to_string_lossy(), if e.path().is_dir() { "/" } else { "" })).collect();
+                    names.sort();
+                    Ok(if names.is_empty() { "(empty)".into() } else { names.join("\n") })
+                }
+                "read_file" => {
+                    let p = inside(&t.workspace, path)?;
+                    let bytes = std::fs::read(&p)?;
+                    Ok(String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("`{path}` is not a text file"))?)
+                }
+                "write_file" => {
+                    let p = inside(&t.workspace, path)?;
+                    let content = args["content"].as_str().unwrap_or("");
+                    if !ask(format!("Write file: {path} ({} bytes)", content.len())).await { return Ok("The user declined this action.".into()); }
+                    if let Some(d) = p.parent() { std::fs::create_dir_all(d)?; }
+                    std::fs::write(&p, content)?;
+                    Ok(format!("Wrote {} bytes to {path}", content.len()))
+                }
+                n if n.starts_with("browser_") => {
+                    let Some(url) = &t.mcp_url else { anyhow::bail!("the browser is not enabled for this agent") };
+                    let (risk, _, title) = crate::browser::classify(n, args);
+                    if ctx.access == "ask" && !matches!(risk, ente_policy::Risk::Low) && !ask(title).await { return Ok("The user declined this action.".into()); }
+                    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":n,"arguments":args}});
+                    let v: Value = reqwest::Client::new().post(url).json(&body).timeout(std::time::Duration::from_secs(120)).send().await?.json().await?;
+                    let parts = v["result"]["content"].as_array().cloned().unwrap_or_default();
+                    let text = parts.iter().map(|p| p["text"].as_str().unwrap_or("[image]")).collect::<Vec<_>>().join("\n");
+                    Ok(if v["result"]["isError"] == true { format!("Error: {text}") } else { text })
+                }
+                other => Ok(format!("Error: unknown tool `{other}`")),
+            }
+        }.await;
+        clip(r.unwrap_or_else(|e| format!("Error: {e}")))
+    }
+
+    /// The whole turn: ask, run any tools the model calls, and ask again until it answers in text.
+    async fn run(&self, model: &str, hist: &[(String, String)], text: &str, ctx: &TurnCtx, on_event: &mut (dyn FnMut(TurnEvent) + Send)) -> anyhow::Result<String> {
+        let mut msgs: Vec<Value> = hist.iter().map(|(r, t)| json!({"role": r, "content": t})).collect();
+        msgs.push(json!({"role": "user", "content": self.user_content(text)}));
+        for _ in 0..MAX_TOOL_STEPS {
+            let defs = self.tool_defs();
+            let (reply, calls) = match self.stream_once(model, &msgs, &defs, on_event).await {
+                Err(e) if !defs.is_empty() && e.to_string().to_lowercase().contains("tool") => {
+                    // This model cannot call tools: carry on as plain chat.
+                    self.no_tools.store(true, Ordering::SeqCst);
+                    on_event(TurnEvent::Note { text: "This model does not support tools, so it will only chat.".into() });
+                    self.stream_once(model, &msgs, &[], on_event).await?
+                }
+                r => r?,
+            };
+            if calls.is_empty() {
+                if reply.is_empty() { anyhow::bail!("{} returned an empty reply", self.ep.def.label); }
+                return Ok(reply);
+            }
+            let mut results = vec![];
+            for c in &calls {
+                let args: Value = if c.args.trim().is_empty() { json!({}) } else { serde_json::from_str(&c.args).unwrap_or_else(|_| json!({})) };
+                let short = args.as_object().and_then(|o| o.values().find_map(|v| v.as_str())).unwrap_or("").chars().take(60).collect::<String>();
+                on_event(TurnEvent::Tool { title: if short.is_empty() { c.name.clone() } else { format!("{} {short}", c.name) } });
+                results.push(self.run_tool(&c.name, &args, ctx).await);
+            }
+            match self.ep.def.wire {
+                Wire::OpenAi => {
+                    msgs.push(json!({"role":"assistant","content": if reply.is_empty() { Value::Null } else { json!(reply) },
+                        "tool_calls": calls.iter().map(|c| json!({"id": c.id, "type":"function","function":{"name": c.name, "arguments": if c.args.trim().is_empty() { "{}".to_string() } else { c.args.clone() }}})).collect::<Vec<_>>()}));
+                    for (c, r) in calls.iter().zip(results) { msgs.push(json!({"role":"tool","tool_call_id": c.id, "content": r})); }
+                }
+                Wire::Anthropic => {
+                    let mut blocks = vec![];
+                    if !reply.is_empty() { blocks.push(json!({"type":"text","text":reply})); }
+                    for c in &calls { blocks.push(json!({"type":"tool_use","id":c.id,"name":c.name,"input": serde_json::from_str::<Value>(&c.args).unwrap_or_else(|_| json!({}))})); }
+                    msgs.push(json!({"role":"assistant","content":blocks}));
+                    msgs.push(json!({"role":"user","content": calls.iter().zip(results).map(|(c, r)| json!({"type":"tool_result","tool_use_id":c.id,"content":r})).collect::<Vec<_>>()}));
+                }
+            }
+        }
+        anyhow::bail!("stopped after {MAX_TOOL_STEPS} tool steps without an answer")
     }
 }
 
@@ -150,14 +356,13 @@ impl ChatDriver {
 impl Driver for ChatDriver {
     fn alive(&self) -> bool { true }
     fn session_id(&self) -> String { String::new() }
-    async fn prompt(&self, text: &str, _ctx: &TurnCtx, on_event: &mut (dyn FnMut(TurnEvent) + Send)) -> anyhow::Result<String> {
+    async fn prompt(&self, text: &str, ctx: &TurnCtx, on_event: &mut (dyn FnMut(TurnEvent) + Send)) -> anyhow::Result<String> {
         let model = self.model.lock().unwrap().clone();
         if model.is_empty() { anyhow::bail!("Pick a model for this agent first (the provider has no default)."); }
-        let mut msgs = self.history.lock().unwrap().clone();
-        msgs.push(("user".into(), text.into()));
+        let hist = self.history.lock().unwrap().clone();
         self.running.store(true, Ordering::SeqCst);
         let r = tokio::select! {
-            r = self.call(&model, &msgs, on_event) => r,
+            r = self.run(&model, &hist, text, ctx, on_event) => r,
             _ = self.cancel.notified() => Err(anyhow::anyhow!("cancelled")),
         };
         self.running.store(false, Ordering::SeqCst);
