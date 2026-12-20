@@ -17,7 +17,7 @@ fn main() {
                 let _ = entebot_server::migrate_legacy_db(&parent.join("app.kootu.desktop").join("kootu.db"), &data.join("entebot.db"));
             }
             let rt = entebot_server::open_runtime(&data.join("entebot.db"))?;
-            let router = entebot_server::router(rt.clone(), Some(web));
+            let (router, remote) = entebot_server::router_and_remote(rt.clone(), Some(web));
             // Bind before opening the window so the page never loads against a dead port.
             let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
             listener.set_nonblocking(true)?;
@@ -29,6 +29,7 @@ fn main() {
             std::thread::spawn(move || {
                 tokio::runtime::Runtime::new().unwrap().block_on(async move {
                     rt2.start_scheduler();
+                    remote.start(); // reconnects phones if this computer is signed in to Ente Remote
                     let l = tokio::net::TcpListener::from_std(listener).unwrap();
                     entebot_server::serve(l, router).await;
                 });

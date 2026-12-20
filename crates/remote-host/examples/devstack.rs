@@ -39,7 +39,7 @@ async fn main() -> anyhow::Result<()> {
     let rt = entebot_server::open_runtime(&dir.join("ente.db"))?;
     rt.store.create_agent("Aria", "You are a helpful assistant.", "default", "", dir.to_str().unwrap())?;
     let api = entebot_server::router(rt.clone(), None);
-    tokio::spawn(ente_remote_host::run(cfg.clone(), rt, api));
+    tokio::spawn(ente_remote_host::run(cfg.clone(), rt, api, ente_remote_host::new_status()));
 
     println!("devstack ready (phone reaches {phone_acct}). Pairing links last 2 minutes and work once.");
     loop {

@@ -1,4 +1,5 @@
 pub use axum::Router as AxumRouter;
+pub mod remote;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -354,7 +355,11 @@ async fn events(State(rt): State<App>) -> impl IntoResponse {
 }
 
 /// Build the HTTP app: REST + SSE API, plus the built web UI when `web_dir` exists.
-pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router {
+pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router { router_and_remote(rt, web_dir).0 }
+
+/// Same, also returning the phone-access manager. Call `start()` on it from inside the async runtime
+/// so a computer that is signed in reconnects its paired phones at startup.
+pub fn router_and_remote(rt: App, web_dir: Option<std::path::PathBuf>) -> (Router, Arc<remote::Remote>) {
     let mut app = Router::new()
         .route("/api/agents", get(list_agents).post(create_agent))
         .route("/api/agents/{id}", axum::routing::patch(edit_agent).delete(delete_agent))
@@ -394,11 +399,14 @@ pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router {
         .route("/api/backends/{id}/install", axum::routing::post(install))
         .route("/api/agents/{id}/cancel", axum::routing::post(cancel))
         .route("/api/events", get(events))
-        .with_state(rt);
+        .with_state(rt.clone());
     if let Some(d) = web_dir.filter(|d| d.join("index.html").exists()) {
         app = app.fallback_service(tower_http::services::ServeDir::new(d));
     }
-    app
+    // Phones are served from `app` as it is now; the phone-access routes are added after, so they are
+    // unreachable from a phone even if the allowlist were wrong.
+    let remote = remote::Remote::new(rt, app.clone());
+    (app.merge(remote.clone().routes()), remote)
 }
 
 pub fn open_runtime(db: &std::path::Path) -> anyhow::Result<App> {

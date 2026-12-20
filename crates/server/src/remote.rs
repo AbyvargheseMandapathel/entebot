@@ -1,0 +1,156 @@
+//! Phone access: sign in to the account service, show a pairing QR, list and revoke phones, and
+//! keep the bridge to Signal running. These routes are for the desktop UI only; none of them is on
+//! the phone allowlist, so a paired phone cannot pair more phones or revoke others.
+use crate::App;
+use axum::{Json, Router, extract::{Path, State}, http::StatusCode, routing::{delete, get, post}};
+use base64::Engine as _; // for decoding the stored host key
+use ente_remote::identity::Identity;
+use ente_remote_host::{Config, LinkStatus, Status};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+type Res<T> = Result<T, (StatusCode, String)>;
+fn bad<T>(m: &str) -> Res<T> { Err((StatusCode::BAD_REQUEST, m.into())) }
+fn ierr(e: impl std::fmt::Display) -> (StatusCode, String) { (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()) }
+
+pub struct Remote { rt: App, api: Router, task: Mutex<Option<tokio::task::JoinHandle<()>>>, status: Status }
+
+impl Remote {
+    /// `api` is the local API without these routes: it is what phones are served from.
+    pub fn new(rt: App, api: Router) -> Arc<Self> {
+        Arc::new(Remote { rt, api, task: Mutex::new(None), status: ente_remote_host::new_status() })
+    }
+
+    /// Start the bridge if this computer is signed in. Call from inside the async runtime.
+    pub fn start(self: &Arc<Self>) { if let Some(cfg) = self.config() { self.spawn(cfg); } }
+
+    fn spawn(&self, cfg: Config) {
+        self.stop();
+        let (rt, api, status) = (self.rt.clone(), self.api.clone(), self.status.clone());
+        *self.task.lock().unwrap() = Some(tokio::spawn(ente_remote_host::run(cfg, rt, api, status)));
+    }
+    fn stop(&self) {
+        if let Some(t) = self.task.lock().unwrap().take() { t.abort(); }
+        *self.status.lock().unwrap() = LinkStatus::Offline { error: String::new() };
+    }
+
+    fn urls(&self) -> (String, String) {
+        let get = |k: &str, env: &str| self.rt.store.setting(k).or_else(|| std::env::var(env).ok()).unwrap_or_default();
+        (get("remote.account_url", "ENTE_ACCOUNT_URL"), get("remote.signal_url", "ENTE_SIGNAL_URL"))
+    }
+
+    fn config(&self) -> Option<Config> {
+        let st = &self.rt.store;
+        let (account_url, signal_url) = self.urls();
+        Some(Config {
+            account_url, signal_url,
+            host_id: st.setting("remote.host_id")?,
+            session: st.get_internal("remote.session")?,
+            identity_secret: st.get_internal("remote.identity")?,
+        })
+    }
+
+    fn forget(&self) {
+        self.stop();
+        let st = &self.rt.store;
+        let _ = st.delete_internal("remote.session");
+        let _ = st.delete_internal("remote.identity");
+        for k in ["remote.host_id", "remote.email"] { let _ = st.delete_setting(k); }
+    }
+
+    pub fn routes(self: Arc<Self>) -> Router {
+        Router::new()
+            .route("/api/remote/status", get(status))
+            .route("/api/remote/signin/start", post(signin_start))
+            .route("/api/remote/signin/verify", post(signin_verify))
+            .route("/api/remote/pair", post(pair))
+            .route("/api/remote/devices", get(devices))
+            .route("/api/remote/devices/{id}", delete(revoke))
+            .route("/api/remote/signout", post(signout))
+            .with_state(self)
+    }
+}
+
+type R = State<Arc<Remote>>;
+
+async fn status(State(r): R) -> Json<Value> {
+    let (account_url, signal_url) = r.urls();
+    let cfg = r.config();
+    let link = serde_json::to_value(&*r.status.lock().unwrap()).unwrap_or(Value::Null);
+    Json(json!({
+        "configured": !account_url.is_empty() && !signal_url.is_empty(),
+        "account_url": account_url, "signal_url": signal_url,
+        "signed_in": cfg.is_some(), "email": r.rt.store.setting("remote.email"),
+        "can_store": r.rt.store.encrypted(),
+        "link": link,
+    }))
+}
+
+#[derive(Deserialize)] struct Start { email: String, account_url: Option<String>, signal_url: Option<String> }
+fn url_ok(u: &str, schemes: &[&str]) -> bool { u.split_once("://").is_some_and(|(s, rest)| schemes.contains(&s) && !rest.is_empty() && !u.contains(char::is_whitespace)) }
+
+async fn signin_start(State(r): R, Json(b): Json<Start>) -> Res<StatusCode> {
+    if let Some(u) = b.account_url.as_deref().filter(|u| !u.is_empty()) {
+        if !url_ok(u, &["http", "https"]) { return bad("The account server address must start with http:// or https://"); }
+        r.rt.store.set_setting("remote.account_url", u.trim_end_matches('/')).map_err(ierr)?;
+    }
+    if let Some(u) = b.signal_url.as_deref().filter(|u| !u.is_empty()) {
+        if !url_ok(u, &["ws", "wss"]) { return bad("The relay address must start with ws:// or wss://"); }
+        r.rt.store.set_setting("remote.signal_url", u).map_err(ierr)?;
+    }
+    let (account, signal) = r.urls();
+    if account.is_empty() || signal.is_empty() { return bad("Enter the account server and relay addresses first."); }
+    if !b.email.contains('@') { return bad("Enter a valid email address."); }
+    ente_remote_host::email_start(&account, b.email.trim()).await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("Could not reach the account server: {e}")))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)] struct Verify { email: String, code: String }
+async fn signin_verify(State(r): R, Json(b): Json<Verify>) -> Res<StatusCode> {
+    let (account, signal) = r.urls();
+    if account.is_empty() || signal.is_empty() { return bad("Enter the account server and relay addresses first."); }
+    let session = ente_remote_host::email_verify(&account, b.email.trim(), b.code.trim()).await.map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))?;
+    // keep the same host key when signing in again, so already paired phones keep working
+    let id = match r.rt.store.get_internal("remote.identity").and_then(|s| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).ok()).and_then(|b| Identity::from_secret(&b).ok()) {
+        Some(id) => id,
+        None => Identity::generate(),
+    };
+    let cfg = ente_remote_host::enroll_as(&account, &signal, &session, id).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let st = &r.rt.store;
+    // secrets only go into the encrypted vault; if there is none, nothing is saved at all
+    st.put_internal("remote.session", &cfg.session).map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
+    st.put_internal("remote.identity", &cfg.identity_secret).map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
+    st.set_setting("remote.host_id", &cfg.host_id).map_err(ierr)?;
+    st.set_setting("remote.email", b.email.trim()).map_err(ierr)?;
+    r.rt.broker.audit_note("remote_signin", json!({"email": b.email.trim()}));
+    r.spawn(cfg);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn pair(State(r): R) -> Res<Json<Value>> {
+    let Some(cfg) = r.config() else { return Err((StatusCode::CONFLICT, "Sign in first.".into())) };
+    let url = ente_remote_host::pairing_url(&cfg).await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("Could not get a pairing code: {e}")))?;
+    let svg = qrcode::QrCode::new(url.as_bytes()).map_err(ierr)?.render::<qrcode::render::svg::Color>().min_dimensions(240, 240).quiet_zone(true).build();
+    r.rt.broker.audit_note("phone_pairing_started", json!({}));
+    Ok(Json(json!({"url": url, "svg": svg, "expires_in": 120})))
+}
+
+async fn devices(State(r): R) -> Res<Json<Value>> {
+    let Some(cfg) = r.config() else { return Ok(Json(json!([]))) };
+    Ok(Json(ente_remote_host::devices(&cfg).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?))
+}
+
+async fn revoke(State(r): R, Path(id): Path<String>) -> Res<StatusCode> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { return bad("bad device id"); }
+    let Some(cfg) = r.config() else { return Err((StatusCode::CONFLICT, "Sign in first.".into())) };
+    ente_remote_host::revoke_device(&cfg, &id).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    r.rt.broker.audit_note("phone_revoked", json!({"device": id}));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn signout(State(r): R) -> StatusCode {
+    r.forget();
+    r.rt.broker.audit_note("remote_signout", json!({}));
+    StatusCode::NO_CONTENT
+}

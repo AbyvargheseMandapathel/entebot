@@ -23,6 +23,35 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use tower::ServiceExt;
 
+/// What the desktop UI shows about the link to Signal.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum LinkStatus { Connecting, Online, Offline { error: String } }
+pub type Status = Arc<std::sync::Mutex<LinkStatus>>;
+pub fn new_status() -> Status { Arc::new(std::sync::Mutex::new(LinkStatus::Offline { error: String::new() })) }
+fn set(s: &Status, v: LinkStatus) { *s.lock().unwrap() = v; }
+
+fn http_client() -> reqwest::Client { reqwest::Client::builder().timeout(Duration::from_secs(20)).build().unwrap_or_default() }
+
+pub async fn email_start(account_url: &str, email: &str) -> Result<()> {
+    http_client().post(format!("{account_url}/v1/auth/email/start")).json(&json!({"email": email})).send().await?.error_for_status()?;
+    Ok(())
+}
+/// Returns the account session on success.
+pub async fn email_verify(account_url: &str, email: &str, code: &str) -> Result<String> {
+    let r = http_client().post(format!("{account_url}/v1/auth/email/verify")).json(&json!({"email": email, "code": code})).send().await?;
+    if r.status() == 401 { bail!("That code is wrong or has expired."); }
+    let v: Value = r.error_for_status()?.json().await?;
+    Ok(v["session"].as_str().context("no session")?.into())
+}
+pub async fn devices(cfg: &Config) -> Result<Value> {
+    Ok(http_client().get(format!("{}/v1/devices?host_id={}", cfg.account_url, enc(&cfg.host_id))).bearer_auth(&cfg.session).send().await?.error_for_status()?.json().await?)
+}
+pub async fn revoke_device(cfg: &Config, id: &str) -> Result<()> {
+    http_client().delete(format!("{}/v1/devices/{id}", cfg.account_url)).bearer_auth(&cfg.session).send().await?.error_for_status()?;
+    Ok(())
+}
+
 const MAX_RPC_BODY: usize = 256 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -46,7 +75,11 @@ impl Config {
 
 /// First run: create the host key and register it with the account service.
 pub async fn enroll(account_url: &str, signal_url: &str, session: &str) -> Result<Config> {
-    let id = Identity::generate();
+    enroll_as(account_url, signal_url, session, Identity::generate()).await
+}
+
+/// Same, keeping an existing host key (signing in again keeps the same host and its paired phones).
+pub async fn enroll_as(account_url: &str, signal_url: &str, session: &str, id: Identity) -> Result<Config> {
     let r: Value = reqwest::Client::new().post(format!("{account_url}/v1/hosts")).bearer_auth(session)
         .json(&json!({"host_pub": B64.encode(id.public_bytes())})).send().await?.error_for_status()?.json().await?;
     Ok(Config { account_url: account_url.into(), signal_url: signal_url.into(), session: session.into(),
@@ -90,11 +123,14 @@ async fn send_frame(sink: &mut Sink, dev: &str, chan: &mut Secure, f: Frame) -> 
 }
 
 /// Run forever, reconnecting with backoff.
-pub async fn run(cfg: Config, rt: Arc<Runtime>, api: Router) {
+pub async fn run(cfg: Config, rt: Arc<Runtime>, api: Router, status: Status) {
     let mut wait = 1u64;
     loop {
         let started = std::time::Instant::now();
-        if let Err(e) = connect_once(&cfg, &rt, &api).await { eprintln!("remote: {e:#}"); }
+        set(&status, LinkStatus::Connecting);
+        let end = connect_with(&cfg, &rt, &api, &status).await;
+        let error = match end { Ok(()) => "Disconnected from the relay.".to_string(), Err(e) => { eprintln!("remote: {e:#}"); e.to_string() } };
+        set(&status, LinkStatus::Offline { error });
         if started.elapsed() > Duration::from_secs(60) { wait = 1; }
         tokio::time::sleep(Duration::from_secs(wait)).await;
         wait = (wait * 2).min(300);
@@ -103,7 +139,11 @@ pub async fn run(cfg: Config, rt: Arc<Runtime>, api: Router) {
 
 /// One connection to Signal, until it drops.
 pub async fn connect_once(cfg: &Config, rt: &Arc<Runtime>, api: &Router) -> Result<()> {
-    let http = reqwest::Client::new();
+    connect_with(cfg, rt, api, &new_status()).await
+}
+
+async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &Status) -> Result<()> {
+    let http = http_client();
     let identity = cfg.identity()?;
     let jwks: Jwks = http.get(format!("{}/.well-known/jwks.json", cfg.account_url)).send().await?.error_for_status()?.json().await?;
     let verifier = TicketVerifier::from_jwks(&jwks).map_err(|e| anyhow!("{e}"))?;
@@ -115,6 +155,7 @@ pub async fn connect_once(cfg: &Config, rt: &Arc<Runtime>, api: &Router) -> Resu
         Some(Ok(Message::Text(m))) if serde_json::from_str::<Value>(&m)?["type"] == "ready" => {}
         other => bail!("signal refused the host: {other:?}"),
     }
+    set(status, LinkStatus::Online);
 
     let mut events = rt.events.subscribe();
     let (rpc_tx, mut rpc_rx) = mpsc::unbounded_channel::<(String, RpcResponse)>();

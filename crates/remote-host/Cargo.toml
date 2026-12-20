@@ -8,7 +8,6 @@ description = "Desktop side of Ente Remote: connects to Signal, authenticates ph
 [dependencies]
 ente-remote = { path = "../remote" }
 ente-core = { path = "../core" }
-entebot-server = { path = "../server" }
 axum = "0.8.9"
 tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
@@ -21,6 +20,7 @@ base64 = "0.22"
 anyhow = "1.0.105"
 
 [dev-dependencies]
+entebot-server = { path = "../server" }
 ente-account = { path = "../account" }
 ente-signal = { path = "../signal" }
 sha2 = "0.10"

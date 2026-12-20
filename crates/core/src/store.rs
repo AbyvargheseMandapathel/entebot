@@ -145,6 +145,22 @@ impl Store {
         self.with_vault(|v| { let _ = v.delete(&id); Ok(()) })?;
         Ok(())
     }
+    /// Secrets Ente keeps for itself (the remote-access session and host key). Same vault, but never listed
+    /// with the user's own secrets. With no secure place for the master secret they are refused, not stored plain.
+    pub fn put_internal(&self, name: &str, value: &str) -> anyhow::Result<()> {
+        let id = format!("internal.{name}");
+        let meta = ente_vault::Meta { name: id.clone(), category: "internal".into(), expires: None };
+        self.with_vault(|v| v.put(&id, meta, value))?.ok_or_else(|| anyhow::anyhow!("no secure place for keys on this computer (set ENTE_MASTER_KEY for headless use)"))
+    }
+    pub fn get_internal(&self, name: &str) -> Option<String> {
+        let id = format!("internal.{name}");
+        self.with_vault(|v| Ok(v.get(&id).ok().map(|s| s.to_string()))).ok().flatten().flatten()
+    }
+    pub fn delete_internal(&self, name: &str) -> anyhow::Result<()> {
+        let id = format!("internal.{name}");
+        self.with_vault(|v| { let _ = v.delete(&id); Ok(()) })?;
+        Ok(())
+    }
     /// Names only, never values.
     pub fn vault_names(&self) -> Vec<String> {
         self.with_vault(|v| Ok(v.list().into_iter().filter_map(|(k, _)| k.strip_prefix("vault.").map(String::from)).collect()))
