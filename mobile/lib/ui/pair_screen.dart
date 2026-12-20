@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../net/credentials.dart';
 import '../net/pairing.dart';
@@ -19,7 +20,7 @@ class _PairScreenState extends State<PairScreen> {
     if (_busy) return;
     setState(() { _busy = true; _error = null; });
     try {
-      final creds = await pair(PairingLink.parse(raw), 'Android phone');
+      final creds = await pair(PairingLink.parse(raw.trim()), 'Android phone');
       await widget.onPaired(creds);
     } on PairingException catch (e) {
       if (mounted) setState(() { _error = e.message; _busy = false; _scan = true; });
