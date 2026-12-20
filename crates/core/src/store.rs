@@ -47,6 +47,8 @@ impl Store {
         }
         // The `claude -p` backend was removed: those agents move to the Claude Code (ACP) backend and start a fresh session.
         c.execute("UPDATE agents SET backend='claude-code', session_id='' WHERE backend='claude-cli'", [])?;
+        // The per-provider API backends became one `openai-compat` backend; the provider moved to `command`.
+        c.execute("UPDATE agents SET command=backend, backend='openai-compat' WHERE backend IN ('openai','gemini','openrouter','groq','mistral','deepseek','xai','together','ollama','lmstudio','custom')", [])?;
         Ok(Self(Mutex::new(c)))
     }
 

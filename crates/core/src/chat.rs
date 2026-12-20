@@ -37,6 +37,16 @@ pub const PROVIDERS: &[ApiProvider] = &[
     p("custom", "Custom (OpenAI-compatible)", "", Wire::OpenAi, false, ""),
 ];
 
+/// The provider behind an agent's backend: Anthropic, or the OpenAI-compatible preset kept in the
+/// agent's `command` field (default OpenAI).
+pub fn resolve(backend: &str, preset: &str) -> Option<&'static ApiProvider> {
+    match backend {
+        "anthropic" => provider("anthropic"),
+        "openai-compat" => provider(if preset.trim().is_empty() { "openai" } else { preset.trim() }).filter(|p| p.wire == Wire::OpenAi),
+        _ => None,
+    }
+}
+
 pub fn provider(id: &str) -> Option<&'static ApiProvider> { PROVIDERS.iter().find(|p| p.id == id) }
 
 pub fn key_setting(id: &str) -> String { format!("key.{id}") }

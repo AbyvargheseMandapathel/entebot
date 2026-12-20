@@ -54,8 +54,8 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 |---|---|---|
 | Claude Code | ACP | npm |
 | Claude (SDK: API key or your account) | Claude Agent SDK in a Node sidecar | npm (needs Node.js) |
-| Anthropic API, OpenAI, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together AI | Plain chat over the provider's API | none (add a key) |
-| Ollama, LM Studio, Custom (any OpenAI-compatible URL) | Plain chat over a local or custom endpoint | none |
+| Anthropic API | Plain chat over the Messages API | none (add a key) |
+| OpenAI-compatible: OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together, Ollama, LM Studio, or any custom URL | One backend with a provider preset per agent; plain chat | none (add a key, or none for local) |
 
 > **Claude sign-in.** The SDK backend has two modes, chosen in Settings (key icon): an **Anthropic API key** (recommended, and what Anthropic asks products built on its SDK to use), or **your own Claude account** for personal use. Anthropic's terms limit subscription login to ordinary use of its own apps, so read [Anthropic's legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) before using account mode.
 >

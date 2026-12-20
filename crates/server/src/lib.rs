@@ -176,11 +176,8 @@ async fn backends(State(rt): State<App>) -> impl IntoResponse {
     // An API provider is usable once its key is saved (or when it needs none).
     let mut list = serde_json::to_value(ente_core::backends::catalog()).unwrap_or_default();
     for b in list.as_array_mut().into_iter().flatten() {
-        let id = b["id"].as_str().unwrap_or("").to_string();
-        if let Some(p) = ente_core::chat::provider(&id) {
-            let key = rt.store.setting(&ente_core::chat::key_setting(&id)).is_some_and(|k| !k.is_empty());
-            b["installed"] = (key || !p.needs_key).into();
-        }
+        // Anthropic needs its key; the OpenAI-compatible backend checks the chosen preset per agent.
+        if b["id"] == "anthropic" { b["installed"] = rt.store.setting(&ente_core::chat::key_setting("anthropic")).is_some_and(|k| !k.is_empty()).into(); }
     }
     Json(list)
 }

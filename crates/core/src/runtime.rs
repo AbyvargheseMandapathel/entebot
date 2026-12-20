@@ -119,7 +119,8 @@ impl Runtime {
         }
         let list = if backend == "default" {
             self.provider.list_models().await?
-        } else if let Some(def) = crate::chat::provider(backend) {
+        } else if matches!(backend, "anthropic" | "openai-compat") {
+            let def = crate::chat::resolve(backend, command).ok_or_else(|| anyhow::anyhow!("unknown provider preset `{command}`"))?;
             let ep = self.endpoint(def)?;
             match ep.models().await {
                 Ok(m) if !m.is_empty() => m,
@@ -200,7 +201,7 @@ impl Runtime {
         let resume = Some(agent.session_id.as_str()).filter(|s| !s.is_empty());
         let backend = backends::BACKENDS.iter().find(|b| b.id == agent.backend).expect("checked above");
         if backend.protocol == "api" {
-            let def = crate::chat::provider(backend.id).ok_or_else(|| anyhow::anyhow!("unknown provider"))?;
+            let def = crate::chat::resolve(backend.id, &agent.command).ok_or_else(|| anyhow::anyhow!("unknown provider preset `{}`", agent.command))?;
             let ep = self.endpoint(def)?;
             // Seed with the saved conversation up to the last answered turn (the new message rides in `prompt`).
             let all = self.store.messages(&agent.id, 60)?;

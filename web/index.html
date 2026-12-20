@@ -236,8 +236,8 @@
   <h3>Workspace</h3>
   <label for="pw">Folder</label><input id="pw" placeholder="default: a private folder for this agent">
   <div class="hint">The agent works inside this folder.</div>
-  <label for="pc">Command override</label><input id="pc" placeholder="uses the backend preset">
-  <div class="hint">Any program that speaks ACP. Leave empty for the preset.</div>
+  <label for="pc" id="pclabel">Command override</label><input id="pc" list="presets" placeholder="uses the backend preset"><datalist id="presets"></datalist>
+  <div class="hint" id="pchint">Any program that speaks ACP. Leave empty for the preset.</div>
  </div>
  <div id="pfoot"><button class="btn" id="pcancel" type="button">Cancel</button><button class="btn primary" id="psave" type="button">Create</button></div>
 </div></aside>

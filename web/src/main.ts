@@ -406,13 +406,21 @@ function renderInstall() {
 
 function onBackendChange() {
   const id = $<HTMLSelectElement>("pb").value;
-  field("pc").placeholder = backends.find((b) => b.id === id)?.command ?? "not used by the built-in backend";
+  const compat = id === "openai-compat";
+  $("pclabel").textContent = compat ? "Provider" : "Command override";
+  $("pchint").textContent = compat ? "Pick a preset (openai, gemini, groq, openrouter, ollama...) or custom for your own base URL. Add its key with the key icon." : "Any program that speaks ACP. Leave empty for the preset.";
+  field("pc").setAttribute("list", compat ? "presets" : "none");
+  field("pc").placeholder = compat ? "openai" : backends.find((b) => b.id === id)?.command ?? "not used by the built-in backend";
   renderInstall();
   void loadModels(id);
 }
 
 async function openPanel(a: Agent | null) {
   editing = a;
+  try {
+    const c = await api<{ providers: { id: string }[] }>("/api/credentials");
+    $("presets").replaceChildren(...c.providers.filter((p) => p.id !== "anthropic").map((p) => new Option("", p.id)));
+  } catch { /* the field still accepts any preset id */ }
   backends = await api<Backend[]>("/api/backends");
   $("pb").replaceChildren(
     new Option("Built-in (Anthropic API or echo)", "default"),
