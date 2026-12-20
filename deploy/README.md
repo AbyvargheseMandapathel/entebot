@@ -16,6 +16,14 @@ can read your chats; those are encrypted between the phone and your computer.
 4. In Ente on your computer: **Menu, Pair phone, Server addresses**. Enter `https://account.example.com` and
    `wss://signal.example.com/signal`. (Or set `ENTE_ACCOUNT_URL` and `ENTE_SIGNAL_URL` before starting Ente.)
 
+## TURN (so phones on mobile data can connect)
+Most mobile networks block a direct connection to your computer, so the phone needs a relay for WebRTC. This is coturn.
+1. Point a third name (`turn.example.com`) at the machine. Open **3478 (UDP and TCP)** and **49160-49999 (UDP)** in the firewall.
+2. In `.env`, set `ENTE_TURN_SECRET`, `TURN_DOMAIN`, `TURN_PUBLIC_IP` and `ENTE_TURN_URLS`.
+3. `docker compose --profile turn up -d --build`. Signal then gives every phone and computer credentials that last an hour
+   (renewed halfway through), and coturn checks them with the shared secret. Nothing is stored.
+coturn refuses to relay into private networks (see `coturn/turnserver.conf`). TURN over TLS (`turns:`) is not set up yet.
+
 ## What each setting does
 | Variable | Service | Meaning |
 |---|---|---|
@@ -25,6 +33,7 @@ can read your chats; those are encrypted between the phone and your computer.
 | `ENTE_ACCOUNT_URL` | signal | Where to fetch the signing keys and the revoked list. |
 | `ENTE_TRUST_PROXY=1` | account | Take the client address from the proxy's `X-Forwarded-For`, for rate limits. Set it only when a proxy you control is in front. |
 | `ENTE_ALLOW_INSECURE_REMOTE=1` | both | Allows plain `http` between the containers on the private Docker network. Never set it for addresses on the internet. |
+| `ENTE_TURN_SECRET`, `ENTE_TURN_URLS` | signal | Turns on TURN credentials. The secret is shared with coturn; the URLs are what apps are told to use. |
 | `ENTE_ACCOUNT_DB`, `ENTE_ACCOUNT_BIND`, `ENTE_SIGNAL_BIND` | | Paths and addresses. The images set sensible defaults. |
 
 ## Things to know

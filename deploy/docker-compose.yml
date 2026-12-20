@@ -22,8 +22,24 @@ services:
       ENTE_INTERNAL_TOKEN: ${ENTE_INTERNAL_TOKEN}
       ENTE_ACCOUNT_URL: http://account:8788
       ENTE_ALLOW_INSECURE_REMOTE: "1"
+      # Hands every phone and computer time-limited TURN credentials. Leave both empty to run without TURN.
+      ENTE_TURN_SECRET: ${ENTE_TURN_SECRET:-}
+      ENTE_TURN_URLS: ${ENTE_TURN_URLS:-}
     depends_on: [account]
     networks: [internal]
+  # Relays WebRTC when a phone and the computer cannot reach each other directly (most mobile networks).
+  # Host networking because it needs a wide UDP port range; open 3478 (UDP and TCP) and 49160-49999 (UDP).
+  coturn:
+    image: coturn/coturn:latest
+    restart: unless-stopped
+    network_mode: host
+    profiles: [turn]
+    command: >
+      -c /etc/coturn/turnserver.conf
+      --static-auth-secret=${ENTE_TURN_SECRET:?set ENTE_TURN_SECRET in .env}
+      --realm=${TURN_DOMAIN:?set TURN_DOMAIN in .env}
+      --external-ip=${TURN_PUBLIC_IP:?set TURN_PUBLIC_IP in .env}
+    volumes: [./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro]
   caddy:
     image: caddy:2
     restart: unless-stopped

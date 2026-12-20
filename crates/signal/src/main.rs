@@ -17,6 +17,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async move {
         let no_keys = TicketVerifier::from_jwks(&Jwks { keys: vec![] }).map_err(|e| format!("{e}"))?;
         let signal = Signal::standalone(no_keys, &token);
+        // TURN: with a shared secret and at least one address, every peer gets time-limited credentials for coturn.
+        if let (Some(secret), Some(urls)) = (env("ENTE_TURN_SECRET"), env("ENTE_TURN_URLS")) {
+            if secret.len() < 16 { return Err("ENTE_TURN_SECRET must be at least 16 characters".into()); }
+            let urls: Vec<String> = urls.split(',').map(|u| u.trim().to_string()).filter(|u| u.starts_with("turn:") || u.starts_with("turns:")).collect();
+            if urls.is_empty() { return Err("ENTE_TURN_URLS needs addresses like turn:turn.example.com:3478?transport=udp".into()); }
+            eprintln!("signal: handing out TURN credentials for {} address(es)", urls.len());
+            signal.set_turn(Some(ente_signal::turn::Turn::new(&secret, urls)));
+        }
         let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
         spawn_sync(signal.clone(), http, account, token, Duration::from_secs(60));
         let listener = tokio::net::TcpListener::bind(&bind).await?;

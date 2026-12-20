@@ -17,8 +17,12 @@ sha2 = "0.10"
 serde_json = "1.0.157"
 rand = "0.8"
 base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
 
 [dev-dependencies]
+hmac = "0.12"
+sha1 = "0.10"
 ente-account = { path = "../account" }
 ente-remote = { path = "../remote" }
 tokio-tungstenite = "0.29"

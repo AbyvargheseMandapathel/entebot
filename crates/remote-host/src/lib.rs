@@ -176,10 +176,15 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
     let ws = tls::connect(&cfg.signal_url).await?;
     let (mut sink, mut stream) = ws.split();
     sink.send(Message::Text(json!({"type": "hello", "ticket": t["ticket"]}).to_string().into())).await?;
-    match stream.next().await {
-        Some(Ok(Message::Text(m))) if serde_json::from_str::<Value>(&m)?["type"] == "ready" => {}
+    // `ready` carries TURN credentials when Signal has a TURN server; fresh ones arrive as `turn` before these run out.
+    let mut turn: Option<Value> = match stream.next().await {
+        Some(Ok(Message::Text(m))) => {
+            let v: Value = serde_json::from_str(&m)?;
+            if v["type"] != "ready" { bail!("signal refused the host: {v}"); }
+            v.get("turn").filter(|t| t.is_object()).cloned()
+        }
         other => bail!("signal refused the host: {other:?}"),
-    }
+    };
     set(status, LinkStatus::Online);
 
     let mut events = rt.events.subscribe();
@@ -211,6 +216,7 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
                             to_dev(&mut sink, d, json!({"t": "challenge", "c": ch})).await?;
                         } else { devs.remove(d); directs.stop(d); }
                     }
+                    Some("turn") => turn = Some(v.clone()),
                     Some("relay_offer") => {
                         // A phone could not reach us directly. One path per session: it will not authenticate over Signal.
                         let (Some(d), Some(grant)) = (v["device"].as_str(), v["grant"].as_str()) else { continue };
@@ -223,7 +229,7 @@ async fn connect_with(cfg: &Config, rt: &Arc<Runtime>, api: &Router, status: &St
                         let Some(d) = v["from"].as_str() else { continue };
                         devs.remove(d);
                         directs.start(rtc::Job { offer: v["data"]["sdp"].clone(), device: d.into(), host_id: cfg.host_id.clone(), identity: cfg.identity()?,
-                            verifier: verifier.clone(), rt: rt.clone(), api: api.clone(), cfg: cfg.rtc.clone(), signal: sig_tx.clone() });
+                            verifier: verifier.clone(), rt: rt.clone(), api: api.clone(), cfg: cfg.rtc.clone(), turn: turn.clone(), signal: sig_tx.clone() });
                     }
                     Some("msg") => {
                         let Some(d) = v["from"].as_str() else { continue };

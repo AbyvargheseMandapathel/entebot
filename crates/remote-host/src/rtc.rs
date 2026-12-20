@@ -48,6 +48,8 @@ impl RtcConfig {
 pub struct Job {
     pub offer: Value, pub device: String, pub host_id: String, pub identity: Identity, pub verifier: Arc<TicketVerifier>,
     pub rt: Arc<Runtime>, pub api: Router, pub cfg: RtcConfig,
+    /// TURN credentials from Signal: `{urls, username, credential}`
+    pub turn: Option<Value>,
     /// Where the answer goes: `(device, message)` for Signal.
     pub signal: mpsc::UnboundedSender<(String, Value)>,
 }
@@ -85,7 +87,15 @@ async fn serve(j: Job, mut stop: tokio::sync::oneshot::Receiver<()>) -> Result<(
     let (g_tx, mut g_rx) = mpsc::unbounded_channel();
     let (s_tx, mut s_rx) = mpsc::unbounded_channel();
     let mut conf = RTCConfigurationBuilder::new();
-    if !j.cfg.stun.is_empty() { conf = conf.with_ice_servers(vec![RTCIceServer { urls: j.cfg.stun.clone(), ..Default::default() }]); }
+    let mut servers = vec![];
+    if !j.cfg.stun.is_empty() { servers.push(RTCIceServer { urls: j.cfg.stun.clone(), ..Default::default() }); }
+    if let Some(t) = &j.turn {
+        let urls: Vec<String> = t["urls"].as_array().map(|a| a.iter().filter_map(|u| u.as_str().map(String::from)).collect()).unwrap_or_default();
+        if let (false, Some(u), Some(c)) = (urls.is_empty(), t["username"].as_str(), t["credential"].as_str()) {
+            servers.push(RTCIceServer { urls, username: u.into(), credential: c.into(), ..Default::default() });
+        }
+    }
+    if !servers.is_empty() { conf = conf.with_ice_servers(servers); }
     let pc = PeerConnectionBuilder::new()
         .with_configuration(conf.build())
         .with_handler(Arc::new(Handler { dc: dc_tx, gathered: g_tx, state: s_tx }))

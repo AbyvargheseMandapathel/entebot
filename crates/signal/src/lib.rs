@@ -6,6 +6,7 @@ use axum::{Json, Router, extract::{State, WebSocketUpgrade, ws::{Message, WebSoc
 use sha2::{Digest, Sha256};
 pub mod sync;
 pub mod relay;
+pub mod turn;
 use ente_remote::ticket::{EpochSource, Jwks, TicketClaims, TicketVerifier};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -36,26 +37,36 @@ impl EpochSource for RevocationList {
 
 struct Internal { token: String, list: Arc<RevocationList> }
 
-pub struct Signal { timing: RwLock<Timing>, verifier: RwLock<TicketVerifier>, epochs: Arc<dyn EpochSource>, internal: Option<Internal>, rooms: Mutex<HashMap<String, Room>>, next: AtomicU64, pub relay: relay::Relay }
+pub struct Signal { timing: RwLock<Timing>, verifier: RwLock<TicketVerifier>, epochs: Arc<dyn EpochSource>, internal: Option<Internal>, rooms: Mutex<HashMap<String, Room>>, next: AtomicU64, pub relay: relay::Relay, turn: RwLock<Option<turn::Turn>> }
 pub type App = Arc<Signal>;
 
 impl Signal {
     /// Shares revocation state with the caller (tests run the account service in the same process).
     pub fn new(verifier: TicketVerifier, epochs: Arc<dyn EpochSource>) -> App {
-        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs, internal: None, rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1), relay: relay::Relay::default() })
+        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs, internal: None, rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1), relay: relay::Relay::default(), turn: RwLock::new(None) })
     }
 
     /// A separate process: keeps its own revocation list, fed through `/internal/revoke` and `sync`.
     /// `token` is the secret shared with the account service.
     pub fn standalone(verifier: TicketVerifier, token: &str) -> App {
         let list = Arc::new(RevocationList::default());
-        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs: list.clone(), internal: Some(Internal { token: token.into(), list }), rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1), relay: relay::Relay::default() })
+        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs: list.clone(), internal: Some(Internal { token: token.into(), list }), rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1), relay: relay::Relay::default(), turn: RwLock::new(None) })
     }
 
     /// False in private mode: no relay grants are issued.
     pub fn set_relay_enabled(&self, on: bool) { self.relay.set_enabled(on); }
 
     fn device_valid(&self, sub: &str, epoch: u64) -> bool { matches!(self.epochs.min_epoch(sub), Some(min) if epoch >= min) }
+
+    /// Hand out TURN credentials to every peer (in `ready`, and again before they run out).
+    pub fn set_turn(&self, t: Option<turn::Turn>) { *self.turn.write().unwrap() = t; }
+    fn turn_msg(&self) -> Option<(String, Duration)> {
+        let t = self.turn.read().unwrap();
+        let t = t.as_ref()?;
+        let mut v = t.issue();
+        v["type"] = json!("turn");
+        Some((v.to_string(), t.ttl()))
+    }
 
     pub fn set_timing(&self, t: Timing) { *self.timing.write().unwrap() = t; }
 
@@ -166,7 +177,13 @@ async fn handle(s: App, sock: WebSocket) {
         } else { false }
     };
     if !admitted { let _ = tx.send(Out::Text(err("host_unavailable"))); let _ = tx.send(Out::Close); let _ = writer.await; return; }
-    let _ = tx.send(Out::Text(json!({"type": "ready", "role": c.role}).to_string()));
+    let mut ready = json!({"type": "ready", "role": c.role});
+    let mut next_turn = None;
+    if let Some((m, ttl)) = s.turn_msg() {
+        ready["turn"] = serde_json::from_str::<Value>(&m).unwrap_or(Value::Null);
+        next_turn = Some(tokio::time::Instant::now() + ttl / 2); // renew halfway, so a long connection never holds expired credentials
+    }
+    let _ = tx.send(Out::Text(ready.to_string()));
 
     let timing = *s.timing.read().unwrap();
     let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.ping, timing.ping);
@@ -177,6 +194,9 @@ async fn handle(s: App, sock: WebSocket) {
             _ = &mut closed => break,
             _ = tick.tick() => {
                 if last_seen.elapsed() > timing.idle { break; } // nothing, not even a pong: the link is dead
+                if next_turn.is_some_and(|at| tokio::time::Instant::now() >= at) {
+                    if let Some((m, ttl)) = s.turn_msg() { let _ = tx.send(Out::Text(m)); next_turn = Some(tokio::time::Instant::now() + ttl / 2); } else { next_turn = None; }
+                }
                 let _ = tx.send(Out::Ping);
                 continue;
             }

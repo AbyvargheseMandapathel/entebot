@@ -14,19 +14,20 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 #[derive(Default)] struct Mail(Mutex<Vec<(String, String)>>);
 impl Mailer for Mail { fn send_code(&self, e: &str, c: &str) { self.0.lock().unwrap().push((e.into(), c.into())); } }
 
-struct Env { acct: String, sig: String, account: ente_account::App, mail: Arc<Mail>, http: reqwest::Client, verifier: TicketVerifier }
+struct Env { signal: ente_signal::App, acct: String, sig: String, account: ente_account::App, mail: Arc<Mail>, http: reqwest::Client, verifier: TicketVerifier }
 async fn env() -> Env {
     let mail = Arc::new(Mail::default());
     let account = Account::open(":memory:", mail.clone()).unwrap();
     let verifier = TicketVerifier::from_jwks(&account.jwks()).unwrap();
     let signal = ente_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
     let account2 = account.clone();
+    let signal_handle = signal.clone();
     let a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let s = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (acct, sig) = (format!("http://{}", a.local_addr().unwrap()), format!("ws://{}/signal", s.local_addr().unwrap()));
     tokio::spawn(async move { let _ = axum::serve(a, ente_account::router(account2)).await; });
     tokio::spawn(async move { let _ = axum::serve(s, ente_signal::router(signal)).await; });
-    Env { acct, sig, account, mail, http: reqwest::Client::new(), verifier }
+    Env { signal: signal_handle, acct, sig, account, mail, http: reqwest::Client::new(), verifier }
 }
 
 impl Env {
@@ -175,4 +176,29 @@ async fn revoking_a_phone_cuts_it_off() {
     assert_eq!(join(&e, &pt).await.1["code"], "bad_ticket", "old ticket no longer works");
     let list = e.http.get(format!("{}/v1/devices?host_id={}", e.acct, p.host_id)).bearer_auth(&p.host_session).send().await.unwrap().json::<Value>().await.unwrap();
     assert_eq!(list.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn peers_get_turn_credentials_and_fresh_ones_before_they_expire() {
+    use hmac::{Hmac, Mac};
+    use base64::engine::general_purpose::STANDARD;
+    let e = env().await;
+    e.signal.set_turn(Some(ente_signal::turn::Turn::new("shared-secret-123", vec!["turn:turn.example:3478".into()]).with_ttl(std::time::Duration::from_secs(2))));
+    e.signal.set_timing(ente_signal::Timing { ping: std::time::Duration::from_millis(200), idle: std::time::Duration::from_secs(30) });
+    let p = pair(&e).await;
+    let (mut host, r) = join(&e, &ticket(&e, &p.host_session, &p.host_id).await).await;
+    assert_eq!(r["type"], "ready");
+    let t = &r["turn"];
+    assert_eq!(t["urls"][0], "turn:turn.example:3478");
+    // the credential is what coturn recomputes from the shared secret
+    let user = t["username"].as_str().unwrap();
+    let exp: u64 = user.split(':').next().unwrap().parse().unwrap();
+    assert!(exp > ente_remote::ticket::now() && exp <= ente_remote::ticket::now() + 3);
+    let mut mac = Hmac::<sha1::Sha1>::new_from_slice(b"shared-secret-123").unwrap();
+    mac.update(user.as_bytes());
+    assert_eq!(t["credential"].as_str().unwrap(), Engine::encode(&STANDARD, mac.finalize().into_bytes()));
+    // halfway through its life a new one arrives on the same connection
+    let m = hear(&mut host).await;
+    assert_eq!(m["type"], "turn");
+    assert_ne!(m["username"], t["username"]);
 }
