@@ -17,6 +17,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const field = (id: string) => $<HTMLInputElement>(id);
 
 let current: Agent | null = null;
+let turnStart = Date.now();
+type UiSteps = Record<string, { items: string[]; secs: number }>;
 const working = new Set<string>(); // agents with a turn in flight
 let browserAvailable = false; // only the desktop app has a browser window
 fetch("/api/browser").then((r) => r.json()).then((j: { available: boolean }) => { browserAvailable = !!j.available; setState({ browserAvailable }); }).catch(() => {});
@@ -76,15 +78,32 @@ actions.cancel = async () => {
 
 async function select(a: Agent) {
   current = a;
-  setState({ currentId: a.id, messages: [], perms: [], typing: false, streaming: "", status: { text: "", err: false } });
+  setState({ currentId: a.id, messages: [], perms: [], typing: false, streaming: "", steps: {}, live: [], status: { text: "", err: false } });
   const [msgs, perms] = await Promise.all([
     api<Message[]>(`/api/agents/${a.id}/messages`),
     api<{ request_id: string; title: string; options: PermOption[] }[]>(`/api/agents/${a.id}/permissions`),
   ]);
   if (current?.id !== a.id) return; // switched again while loading
-  setState({ messages: msgs, perms, typing: working.has(a.id) });
+  setState({ messages: msgs, perms, typing: working.has(a.id), steps: {}, live: [] });
+  void loadSteps(a.id, msgs);
   await renderAgents();
   if (getState().panel.open && getState().panel.agent) openPanel(a);
+}
+
+/** Rebuild "N steps" rows for saved replies from the tool events logged between a question and its answer. */
+async function loadSteps(id: string, msgs: Message[]) {
+  let log: { ts: number; kind: string; data: { kind?: string; title?: string } }[] = [];
+  try { log = await api(`/api/agents/${id}/log?limit=1000`); } catch { return; }
+  const tools = log.filter((e) => e.kind === "turn" && e.data?.kind === "tool" && e.data.title);
+  const out: UiSteps = {};
+  msgs.forEach((m, i) => {
+    if (m.role !== "assistant") return;
+    const ask = [...msgs.slice(0, i)].reverse().find((x) => x.role === "user");
+    const from = ask?.ts ?? 0;
+    const items = tools.filter((e) => e.ts > from && e.ts <= m.ts).map((e) => e.data.title as string);
+    if (items.length) out[m.id] = { items, secs: Math.max(1, Math.round((m.ts - from) / 1000)) };
+  });
+  if (current?.id === id) setState({ steps: { ...out, ...getState().steps } });
 }
 
 // ---- agents (the sidebar, header and settings panel are React screens in ./ui) ----
@@ -121,9 +140,17 @@ new EventSource("/api/events").onmessage = (e) => {
     const msgs = getState().messages;
     // The server's copy of a message we already showed replaces our placeholder.
     const withoutTemp = ev.role === "user" ? msgs.filter((m) => !(m.id.startsWith("tmp-") && m.text === ev.text)) : msgs;
+    const live = getState().live;
+    if (ev.role === "assistant" && live.length) setState({ steps: { ...getState().steps, [ev.id]: { items: live, secs: Math.max(1, Math.round((Date.now() - turnStart) / 1000)) } }, live: [] });
     if (!withoutTemp.some((m) => m.id === ev.id)) setState({ messages: [...withoutTemp, ev], streaming: ev.role === "assistant" ? "" : getState().streaming, status: { text: "", err: false } });
   }
-  if (ev.type === "thinking") { setState(ev.on ? { typing: true } : { typing: false, streaming: "" }); if (!ev.on) setStatus(""); }
+  if (ev.type === "thinking") {
+    if (ev.on) turnStart = Date.now();
+    setState(ev.on ? { typing: true, live: [] } : { typing: false, streaming: "", live: [] });
+    if (!ev.on) setStatus("");
+  }
+  if (ev.type === "turn" && ev.event.kind === "tool") setState({ live: [...getState().live, ev.event.title], streaming: "" });
+  if (ev.type === "turn" && ev.event.kind === "note") setState({ streaming: "" });
   if (ev.type === "turn" && ev.event.kind === "delta") { setState({ streaming: getState().streaming + ev.event.text }); return; }
   if (ev.type === "turn") setStatus(ev.event.kind === "tool" ? ev.event.title : ev.event.text);
   if (ev.type === "permission") { if (!getState().perms.some((p) => p.request_id === ev.request_id)) setState({ perms: [...getState().perms, ev] }); }
@@ -250,6 +277,10 @@ function setBrowser(open: boolean): void {
   placeBrowser();
 }
 actions.toggleBrowser = () => setBrowser(!browserOpen);
+actions.openLink = (url) => {
+  if (browserAvailable && current) { setBrowser(true); void act("go", url); return; }
+  void post("/api/open-url", { url });
+};
 {
   const panel = $("bpanel"), grip = $("bgrip");
   const saved = Number(localStorage.getItem("ente.bw"));

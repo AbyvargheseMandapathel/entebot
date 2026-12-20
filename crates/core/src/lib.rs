@@ -48,6 +48,9 @@ pub struct Agent {
     /// Up to 15 fallback models, tried in order when the primary fails.
     #[serde(default)]
     pub fallbacks: Vec<Fallback>,
+    /// Ask the user before switching to each backup model.
+    #[serde(default)]
+    pub fallback_ask: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

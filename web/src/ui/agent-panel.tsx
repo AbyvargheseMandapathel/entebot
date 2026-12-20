@@ -129,6 +129,7 @@ function Form({ agent }: { agent: Agent | null }) {
   const [fallbacks, setFallbacks] = useState<Fallback[]>(() => (agent?.fallbacks ?? []).map((f) => ({ ...f, key: crypto.randomUUID() })));
   const [access, setAccess] = useState(agent?.access ?? "full");
   const [browser, setBrowser] = useState(agent?.browser ?? browserAvailable);
+  const [fallbackAsk, setFallbackAsk] = useState(agent?.fallback_ask ?? false);
   const [avatar, setAvatar] = useState<Avatar>(() => (agent ? avatarOf(agent) : randomAvatar()));
   const [presets, setPresets] = useState<string[]>([]);
   const [install, setInstall] = useState<{ busy: boolean; error: string }>({ busy: false, error: "" });
@@ -156,7 +157,7 @@ function Form({ agent }: { agent: Agent | null }) {
   const save = async () => {
     if (!name.trim()) { nameRef.current?.focus(); return; }
     setSaving(true); setError("");
-    const body = { name: name.trim(), instructions, backend, command, model, workspace, access, fallbacks: fallbacks.map(({ backend, command, model }) => ({ backend, command, model })), ...(browserAvailable ? { browser } : {}), avatar: JSON.stringify(avatar) };
+    const body = { name: name.trim(), instructions, backend, command, model, workspace, access, fallbacks: fallbacks.map(({ backend, command, model }) => ({ backend, command, model })), fallback_ask: fallbackAsk, ...(browserAvailable ? { browser } : {}), avatar: JSON.stringify(avatar) };
     try {
       const saved = agent ? await sendJson<Agent>(`/api/agents/${agent.id}`, "PATCH", body) : await sendJson<Agent>("/api/agents", "POST", body);
       closePanel(); actions.saved(saved);
@@ -236,6 +237,18 @@ function Form({ agent }: { agent: Agent | null }) {
               <Plus size={16} />Add backup model<span className="ml-auto text-[12px] font-normal text-ink3">{fallbacks.length}/{MAX_FALLBACKS}</span>
             </button>
           </div>
+          {fallbacks.length > 0 && (
+            <div className="mt-3 flex items-start gap-3 rounded-xl border border-hair bg-card p-3.5">
+              <div className="min-w-0 flex-1">
+                <label htmlFor="fb-ask" className="text-[13.5px] font-medium">Ask before switching</label>
+                <p className="mt-1 text-[12px] leading-4 text-ink3">Show an approval card before each switch to a backup model, so you decide whether to spend it.</p>
+              </div>
+              <Sw.Root id="fb-ask" checked={fallbackAsk} onCheckedChange={setFallbackAsk}
+                className="relative mt-0.5 h-6 w-10 flex-none rounded-full bg-raised outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/40 data-[state=checked]:bg-accent">
+                <Sw.Thumb className="block size-5 translate-x-0.5 rounded-full bg-white shadow transition-transform duration-150 data-[state=checked]:translate-x-[18px]" />
+              </Sw.Root>
+            </div>
+          )}
           <Hint>A backup has no session of its own: Ente passes it the recent conversation so it can carry on the same work.</Hint>
         </Group>
         <Group title="Workspace">

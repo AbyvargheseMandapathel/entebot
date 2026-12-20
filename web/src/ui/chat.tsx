@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, Copy, RotateCcw, Square } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, RotateCcw, Square, Wrench } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Message, Perm } from "../types";
@@ -16,7 +16,12 @@ const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|ht
 const linkCls = "text-accent underline underline-offset-2 hover:opacity-80";
 const Link = ({ href, children }: { href: string; children: React.ReactNode }) =>
   <a href={href} target="_blank" rel="noopener noreferrer" className={linkCls}
-    onClick={(e) => { e.preventDefault(); void fetch("/api/open-url", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: href }) }); }}>{children}</a>;
+    onClick={(e) => {
+      e.preventDefault();
+      // Shift-click opens the system browser; a plain click shows the page in Ente's browser panel.
+      if (e.shiftKey) void fetch("/api/open-url", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: href }) });
+      else actions.openLink(href);
+    }}>{children}</a>;
 /** Inline markdown: **bold**, `code`, [text](url) and bare URLs (trailing punctuation stays outside the link). */
 function Inline({ text }: { text: string }) {
   return (
@@ -112,6 +117,28 @@ function Code({ code, lang }: { code: string; lang: string }) {
         </button>
       </div>
       <pre className="m-0 overflow-x-auto px-3 pb-2.5 pt-1 font-mono text-[13px] leading-[19px] tracking-normal"><code>{code}</code></pre>
+    </div>
+  );
+}
+
+/** "5 steps · 49s": what the agent did before it answered. Click to see the list. */
+function Steps({ items, secs, live }: { items: string[]; secs?: number; live?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const label = `${items.length} step${items.length === 1 ? "" : "s"}${secs ? ` · ${secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`}` : ""}`;
+  return (
+    <div className="ml-11 mt-5 flex flex-col self-stretch text-[13px] text-ink3">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-fit items-center gap-1.5 rounded-lg px-1.5 py-0.5 transition-colors hover:bg-ink/5 hover:text-ink2">
+        {live && <i className="size-1.5 animate-pulse rounded-full bg-accent" />}{label}
+        <ChevronRight size={13} className={cn("transition-transform", open && "rotate-90")} />
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.ol initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18 }}
+            className="mt-1 flex flex-col gap-1 overflow-hidden border-l border-hair pl-3.5">
+            {items.map((t, i) => <li key={i} className="flex items-baseline gap-2 py-0.5 [overflow-wrap:anywhere]"><Wrench size={11} className="relative top-px flex-none" /><span>{t}</span></li>)}
+          </motion.ol>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -213,6 +240,8 @@ function Log() {
   const typing = useUi((s) => s.typing);
   const streaming = useUi((s) => s.streaming);
   const status = useUi((s) => s.status);
+  const steps = useUi((s) => s.steps);
+  const live = useUi((s) => s.live);
   const agent = useUi((s) => s.agents.find((x) => x.id === s.currentId));
   const currentId = useUi((s) => s.currentId);
   const ref = useRef<HTMLDivElement>(null);
@@ -235,6 +264,7 @@ function Log() {
     const prev = messages[i - 1];
     if (!prev || toDate(prev.ts).toDateString() !== toDate(m.ts).toDateString())
       items.push(<div key={`d${m.id}`} className="my-5 flex items-center gap-3 self-stretch text-[12px] text-ink3 before:h-px before:flex-1 before:bg-hair after:h-px after:flex-1 after:bg-hair">{toDate(m.ts).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</div>);
+    if (m.role === "assistant" && steps[m.id]) items.push(<Steps key={`s${m.id}`} items={steps[m.id].items} secs={steps[m.id].secs} />);
     items.push(<Bubble key={m.id} m={m} first={prev?.role !== m.role} agent={av!} name={agent?.name ?? ""} retry={m.role === "assistant" && i === messages.length - 1 && !typing ? () => { const u = [...messages].reverse().find((x) => x.role === "user"); if (u) void actions.send(u.text); } : undefined} />);
   });
 
@@ -244,6 +274,7 @@ function Log() {
         className="flex h-full flex-col overflow-y-auto px-[max(20px,calc((100%-1100px)/2))] pb-6 pt-5 [scrollbar-gutter:stable_both-edges]">
         {!messages.length && !typing && !perms.length ? <Empty /> : null}
         {av && items}
+        {typing && live.length > 0 && <Steps key="live" items={live} live />}
         <AnimatePresence>
           {typing && av && !streaming && (
             <motion.div key="typing" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mt-6 flex items-center gap-3.5 self-stretch">

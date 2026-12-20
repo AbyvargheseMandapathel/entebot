@@ -54,6 +54,7 @@ async function turn(m) {
     // SDK's own approval step for them (it can refuse a repeated call after an interruption).
     ...(m.mcp_url ? { allowedTools: ["mcp__ente-browser"] } : {}),
     abortController: abort,
+    includePartialMessages: true,     // stream the reply as it is written
     mcpServers: m.mcp_url ? { "ente-browser": { type: "http", url: m.mcp_url, alwaysLoad: true } } : {},
     canUseTool: async (tool, input, { signal }) => {
       // Browser calls are authorized by Ente's policy engine inside the MCP endpoint itself.
@@ -67,7 +68,10 @@ async function turn(m) {
   try {
     for await (const msg of query({ prompt: m.browser ? m.text + REMIND : m.text, options })) {
       if (msg.session_id) { if (msg.session_id !== session) { session = msg.session_id; send({ t: "session", id: session }); } }
-      if (msg.type === "assistant") {
+      if (msg.type === "stream_event") {
+        const e = msg.event;
+        if (!msg.parent_tool_use_id && e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text) send({ t: "delta", text: e.delta.text });
+      } else if (msg.type === "assistant") {
         for (const c of msg.message?.content ?? []) {
           if (c.type === "tool_use") send({ t: "tool_use", name: c.name });
           if (c.type === "text") text += c.text;

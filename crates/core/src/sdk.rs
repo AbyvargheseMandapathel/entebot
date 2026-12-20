@@ -84,6 +84,7 @@ impl Driver for SdkClient {
                 let Some(m) = rx.recv().await else { anyhow::bail!("the Claude sidecar exited") };
                 match m["t"].as_str() {
                     Some("session") => *self.session.lock().unwrap() = m["id"].as_str().unwrap_or("").into(),
+                    Some("delta") => { if let Some(t) = m["text"].as_str() { on_event(TurnEvent::Delta { text: t.into() }); } }
                     Some("tool_use") => on_event(TurnEvent::Tool { title: m["name"].as_str().unwrap_or("tool").into() }),
                     Some("result") => return Ok(m["text"].as_str().unwrap_or("").to_string()),
                     Some("error") => anyhow::bail!("{}", m["message"].as_str().unwrap_or("Claude failed")),

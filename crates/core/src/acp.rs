@@ -270,7 +270,7 @@ impl AcpClient {
             tokio::select! {
                 r = &mut fut => break r,
                 Some(u) = rx.recv() => match u {
-                    Update::Text(t) => reply.push_str(&t),
+                    Update::Text(t) => { on_event(TurnEvent::Delta { text: t.clone() }); reply.push_str(&t); }
                     Update::Tool(title) => on_event(TurnEvent::Tool { title }),
                 },
             }

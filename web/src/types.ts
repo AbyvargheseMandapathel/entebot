@@ -1,6 +1,7 @@
 export interface Fallback { key?: string; backend: string; command: string; model: string }
 export interface Agent {
   fallbacks?: Fallback[];
+  fallback_ask?: boolean;
   id: string; name: string; instructions: string; backend: string; workspace: string; model: string;
   command: string; access: string; browser?: boolean; avatar: string; last_text?: string | null; last_ts?: number | null;
 }

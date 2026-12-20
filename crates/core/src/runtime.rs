@@ -284,6 +284,16 @@ impl Runtime {
                 let mut got = None;
                 for (i, fb) in agent.fallbacks.iter().enumerate().take(crate::MAX_FALLBACKS) {
                     self.emit_turn_event(agent_id, TurnEvent::Note { text: format!("{} failed ({}). Trying fallback {}: {}{}", self.label(&agent.backend, &agent.command), last.to_string().lines().next().unwrap_or(""), i + 1, self.label(&fb.backend, &fb.command), if fb.model.is_empty() { String::new() } else { format!(" · {}", fb.model) }) });
+                    if agent.fallback_ask {
+                        let title = format!("{} failed: {}. Switch to backup {}: {}{}?", self.label(&agent.backend, &agent.command), last.to_string().lines().next().unwrap_or(""), i + 1, self.label(&fb.backend, &fb.command), if fb.model.is_empty() { String::new() } else { format!(" · {}", fb.model) });
+                        let opts = vec![
+                            crate::broker::PermissionOption { id: "allow".into(), name: "Switch".into(), kind: "allow_once".into() },
+                            crate::broker::PermissionOption { id: "reject".into(), name: "Don't switch".into(), kind: "reject_once".into() },
+                        ];
+                        if self.broker.request(agent_id, "ask", &title, opts).await.as_deref() != Some("allow") {
+                            return Err(anyhow::anyhow!("{} failed and switching to a backup was declined: {}", self.label(&agent.backend, &agent.command), last.to_string().lines().next().unwrap_or("")));
+                        }
+                    }
                     let mut a2 = agent.clone();
                     a2.backend = fb.backend.clone(); a2.command = fb.command.clone(); a2.model = fb.model.clone(); a2.session_id.clear();
                     let key = format!("{agent_id}#{i}");
@@ -330,7 +340,12 @@ impl Runtime {
         }
         let driver = self.driver_for(agent, key).await?;
         // The agent's instructions ride along on the first turn of a fresh session.
-        let text = if agent.session_id.is_empty() && !agent.instructions.is_empty() { format!("{}\n\n{}", agent.instructions, text) } else { text.to_string() };
+        let mut prefix = agent.instructions.clone();
+        if agent.browser && agent.backend != "claude-sdk" {
+            if !prefix.is_empty() { prefix.push_str("\n\n"); }
+            prefix.push_str("You run inside Ente. To browse the web use the browser tools: they open Ente's own browser panel. Never launch the system browser or a shell command to open a page. When you start a local server or finish a page, give the plain URL in your reply instead of opening it; the user clicks it.");
+        }
+        let text = if agent.session_id.is_empty() && !prefix.is_empty() { format!("{}\n\n{}", prefix, text) } else { text.to_string() };
         let ctx = TurnCtx { agent_id: agent.id.clone(), access: agent.access.clone(), broker: self.broker.clone() };
         let id = agent.id.clone();
         let res = driver.prompt(&text, &ctx, &mut |e| self.emit_turn_event(&id, e)).await;

@@ -19,9 +19,9 @@ fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
 }
 
 #[derive(Deserialize)]
-struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>> }
+struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>>, fallback_ask: Option<bool> }
 #[derive(Deserialize)]
-struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>> }
+struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>>, fallback_ask: Option<bool> }
 #[derive(Deserialize)]
 struct Decision { option_id: Option<String> }
 
@@ -79,6 +79,7 @@ async fn create_agent(State(rt): State<App>, Json(b): Json<NewAgent>) -> Res<imp
     if let Some(x) = b.avatar { valid_avatar(&x)?; a.avatar = x; changed = true; }
     if let Some(x) = b.browser { a.browser = x; changed = true; }
     if let Some(x) = b.fallbacks { valid_fallbacks(&x)?; a.fallbacks = x; changed = true; }
+    if let Some(x) = b.fallback_ask { a.fallback_ask = x; changed = true; }
     if changed { rt.store.update_agent(&a).map_err(err)?; }
     Ok(Json(a))
 }
@@ -97,6 +98,7 @@ async fn edit_agent(State(rt): State<App>, Path(id): Path<String>, Json(b): Json
     if let Some(v) = b.model { a.model = v.trim().to_string(); }
     if let Some(v) = b.avatar { valid_avatar(&v)?; a.avatar = v; }
     if let Some(v) = b.fallbacks { valid_fallbacks(&v)?; a.fallbacks = v; } // read per turn: no new session needed
+    if let Some(v) = b.fallback_ask { a.fallback_ask = v; }
     if let Some(v) = b.browser { a.browser = v; } // MCP servers are fixed at session start: reset below
     if let Some(v) = b.access { valid_access(&v)?; a.access = v; } // read per turn: no new session needed
     if let Some(v) = b.workspace.filter(|v| !v.trim().is_empty()) {
