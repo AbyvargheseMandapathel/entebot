@@ -112,13 +112,17 @@ sessions of that device. New tickets are refused. The host also checks `epoch` o
 - Content stays end-to-end encrypted regardless; TLS protects the tokens and the metadata.
 - TLS is terminated by a reverse proxy in front of the account service and Signal (Caddy, nginx), not in them.
 
-## Before a real deployment
-These are known gaps in the service crates, which are libraries today:
-1. Runnable binaries for the account service and Signal (config from the environment, TLS behind a proxy).
-2. A persistent ticket signing key. It is generated on every start now, which invalidates all tickets.
-3. Signal must refresh the account service's JWKS, and learn of revocations when it runs as its own process
-   (today it shares the account service's memory in tests). Until then a revoked phone's live connection ends
-   only when Signal sees the revocation.
-4. A real mail sender for sign-in codes, and rate limits on sign-in and ticket requests.
+## Deployment
+The account service and Signal are runnable programs (`ente-account`, `ente-signal`) configured from the
+environment; see `deploy/README.md`. They listen on plain HTTP behind a TLS proxy and refuse to start without a
+shared secret and, for the account service, a mail provider.
+- The ticket signing key is created once and kept in the account database; the key id is derived from the key.
+- Signal fetches the keys and the revoked-phone list from the account service at start and every minute. The account
+  service also pushes each revocation to Signal at once, authenticated with the shared secret, and Signal closes
+  that phone's live connection.
+- Sign-in codes go out through Resend. Limits: 3 codes per email per 10 minutes, 20 per client address per hour,
+  5 guesses per code, plus limits on code redemption and ticket requests.
+- Still open: more than one instance (limits and live connections are in memory), rotating the signing key with an
+  overlap, and the encrypted relay fallback, recovery on network changes and push wake-ups.
 
 ## Open questions

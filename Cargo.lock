@@ -1157,11 +1157,13 @@ dependencies = [
  "base64 0.22.1",
  "ente-remote",
  "rand 0.8.8",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "tower",
 ]
 
 [[package]]
@@ -1205,6 +1207,7 @@ dependencies = [
 name = "ente-remote"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
  "chacha20poly1305",
  "ed25519-dalek",
@@ -1250,12 +1253,14 @@ dependencies = [
 name = "ente-signal"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "base64 0.22.1",
  "ente-account",
  "ente-remote",
  "futures-util",
  "reqwest",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",

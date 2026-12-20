@@ -1,0 +1,38 @@
+# Ente Remote services behind automatic HTTPS. See README.md in this folder.
+#   cp .env.example .env   (fill it in)
+#   docker compose up -d --build
+name: ente-remote
+services:
+  account:
+    build: { context: .., dockerfile: deploy/Dockerfile, target: account }
+    restart: unless-stopped
+    environment:
+      ENTE_INTERNAL_TOKEN: ${ENTE_INTERNAL_TOKEN:?set ENTE_INTERNAL_TOKEN in .env}
+      RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY in .env}
+      ENTE_MAIL_FROM: ${ENTE_MAIL_FROM:?set ENTE_MAIL_FROM in .env}
+      ENTE_SIGNAL_INTERNAL_URL: http://signal:8789
+      ENTE_TRUST_PROXY: "1"            # the only thing in front of it is the Caddy container below
+      ENTE_ALLOW_INSECURE_REMOTE: "1"  # plain http between containers on the private network only
+    volumes: [account-data:/data]
+    networks: [internal]
+  signal:
+    build: { context: .., dockerfile: deploy/Dockerfile, target: signal }
+    restart: unless-stopped
+    environment:
+      ENTE_INTERNAL_TOKEN: ${ENTE_INTERNAL_TOKEN}
+      ENTE_ACCOUNT_URL: http://account:8788
+      ENTE_ALLOW_INSECURE_REMOTE: "1"
+    depends_on: [account]
+    networks: [internal]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      ACCOUNT_DOMAIN: ${ACCOUNT_DOMAIN:?set ACCOUNT_DOMAIN in .env}
+      SIGNAL_DOMAIN: ${SIGNAL_DOMAIN:?set SIGNAL_DOMAIN in .env}
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, caddy-data:/data, caddy-config:/config]
+    depends_on: [account, signal]
+    networks: [internal]
+volumes: { account-data: {}, caddy-data: {}, caddy-config: {} }
+networks: { internal: {} }

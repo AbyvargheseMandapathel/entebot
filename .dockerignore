@@ -1,0 +1,9 @@
+target
+**/target
+web/node_modules
+web/dist
+mobile/build
+mobile/.dart_tool
+data
+.git
+.private-notes

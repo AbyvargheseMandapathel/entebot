@@ -1,0 +1,8 @@
+# Caddy gets and renews the certificates by itself. Both names must point at this machine.
+{$ACCOUNT_DOMAIN} {
+	reverse_proxy account:8788
+}
+{$SIGNAL_DOMAIN} {
+	# WebSocket upgrades pass through reverse_proxy unchanged.
+	reverse_proxy signal:8789
+}

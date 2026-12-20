@@ -2,11 +2,13 @@
 //! Signal verifies the ticket locally, then forwards opaque `msg` payloads between the host
 //! and a phone (WebRTC offers and answers, or the auth handshake in tests). It keeps nothing
 //! on disk and cannot read what the peers authenticate to each other.
-use axum::{Router, extract::{State, WebSocketUpgrade, ws::{Message, WebSocket}}, response::Response, routing::get};
-use ente_remote::ticket::{EpochSource, TicketClaims, TicketVerifier};
+use axum::{Json, Router, extract::{State, WebSocketUpgrade, ws::{Message, WebSocket}}, http::{HeaderMap, StatusCode}, response::Response, routing::{get, post}};
+use sha2::{Digest, Sha256};
+pub mod sync;
+use ente_remote::ticket::{EpochSource, Jwks, TicketClaims, TicketVerifier};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
+use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex, RwLock, atomic::{AtomicU64, Ordering}}, time::Duration};
 use tokio::sync::mpsc::{UnboundedSender as Tx, unbounded_channel};
 
 const MAX_MESSAGE: usize = 64 * 1024;
@@ -17,13 +19,45 @@ struct Peer { conn: u64, tx: Tx<Out> }
 #[derive(Default)]
 struct Room { host: Option<Peer>, devices: HashMap<String, Peer> }
 
-pub struct Signal { verifier: TicketVerifier, epochs: Arc<dyn EpochSource>, rooms: Mutex<HashMap<String, Room>>, next: AtomicU64 }
+/// Phones the account service has revoked, as Signal learned of them (pushed, or pulled on a timer).
+#[derive(Default)]
+pub struct RevocationList { revoked: RwLock<HashSet<String>> }
+impl EpochSource for RevocationList {
+    fn min_epoch(&self, sub: &str) -> Option<u64> { if self.revoked.read().unwrap().contains(sub) { None } else { Some(0) } }
+}
+
+struct Internal { token: String, list: Arc<RevocationList> }
+
+pub struct Signal { verifier: RwLock<TicketVerifier>, epochs: Arc<dyn EpochSource>, internal: Option<Internal>, rooms: Mutex<HashMap<String, Room>>, next: AtomicU64 }
 pub type App = Arc<Signal>;
 
 impl Signal {
+    /// Shares revocation state with the caller (tests run the account service in the same process).
     pub fn new(verifier: TicketVerifier, epochs: Arc<dyn EpochSource>) -> App {
-        Arc::new(Signal { verifier, epochs, rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1) })
+        Arc::new(Signal { verifier: RwLock::new(verifier), epochs, internal: None, rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1) })
     }
+
+    /// A separate process: keeps its own revocation list, fed through `/internal/revoke` and `sync`.
+    /// `token` is the secret shared with the account service.
+    pub fn standalone(verifier: TicketVerifier, token: &str) -> App {
+        let list = Arc::new(RevocationList::default());
+        Arc::new(Signal { verifier: RwLock::new(verifier), epochs: list.clone(), internal: Some(Internal { token: token.into(), list }), rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1) })
+    }
+
+    /// Replace the keys tickets are checked with (the account service published new ones).
+    pub fn set_keys(&self, jwks: &Jwks) -> Result<(), ente_remote::auth::AuthError> {
+        *self.verifier.write().unwrap() = TicketVerifier::from_jwks(jwks)?;
+        Ok(())
+    }
+
+    /// Mark phones revoked and close any live connection of theirs.
+    pub fn revoke_all(&self, subs: impl IntoIterator<Item = String>) {
+        let Some(i) = &self.internal else { return };
+        let subs: Vec<String> = subs.into_iter().collect();
+        i.list.revoked.write().unwrap().extend(subs.iter().cloned());
+        for s in &subs { self.kick(s); }
+    }
+
     /// Close a phone's live connection now (called when the account service revokes it).
     pub fn kick(&self, device_id: &str) {
         for room in self.rooms.lock().unwrap().values() {
@@ -32,7 +66,19 @@ impl Signal {
     }
 }
 
-pub fn router(s: App) -> Router { Router::new().route("/signal", get(upgrade)).with_state(s) }
+pub fn router(s: App) -> Router {
+    Router::new().route("/signal", get(upgrade)).route("/healthz", get(|| async { "ok" })).route("/internal/revoke", post(revoke)).with_state(s)
+}
+
+#[derive(serde::Deserialize)] struct Revoke { sub: String }
+async fn revoke(State(s): State<App>, h: HeaderMap, Json(b): Json<Revoke>) -> StatusCode {
+    let Some(i) = &s.internal else { return StatusCode::NOT_FOUND };
+    let got = h.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+    if Sha256::digest(got.as_bytes()) != Sha256::digest(i.token.as_bytes()) { return StatusCode::UNAUTHORIZED; }
+    if b.sub.is_empty() || b.sub.len() > 128 { return StatusCode::BAD_REQUEST; }
+    s.revoke_all([b.sub]);
+    StatusCode::NO_CONTENT
+}
 
 async fn upgrade(State(s): State<App>, ws: WebSocketUpgrade) -> Response {
     ws.max_message_size(MAX_MESSAGE).on_upgrade(move |sock| handle(s, sock))
@@ -43,6 +89,9 @@ fn err(code: &str) -> String { json!({"type": "error", "code": code}).to_string(
 async fn handle(s: App, sock: WebSocket) {
     let (mut sink, mut stream) = sock.split();
     let (tx, mut rx) = unbounded_channel::<Out>();
+    // `closed` fires when the writer is done (we sent a Close, or the socket broke), so the reader
+    // stops at once instead of waiting for the other side to finish the closing handshake.
+    let (closed_tx, mut closed) = tokio::sync::oneshot::channel::<()>();
     let writer = tokio::spawn(async move {
         while let Some(o) = rx.recv().await {
             match o {
@@ -50,6 +99,7 @@ async fn handle(s: App, sock: WebSocket) {
                 Out::Close => { let _ = sink.send(Message::Close(None)).await; break; }
             }
         }
+        let _ = closed_tx.send(());
     });
     let hello = tokio::time::timeout(HELLO_TIMEOUT, async {
         while let Some(Ok(m)) = stream.next().await { if let Message::Text(t) = m { return Some(t.to_string()); } }
@@ -58,7 +108,7 @@ async fn handle(s: App, sock: WebSocket) {
     let claims = hello.and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .filter(|v| v["type"] == "hello")
         .and_then(|v| v["ticket"].as_str().map(String::from))
-        .and_then(|t| s.verifier.verify(&t, s.epochs.as_ref()).ok());
+        .and_then(|t| s.verifier.read().unwrap().verify(&t, s.epochs.as_ref()).ok());
     let Some(c) = claims else { let _ = tx.send(Out::Text(err("bad_ticket"))); let _ = tx.send(Out::Close); let _ = writer.await; return; };
 
     let conn = s.next.fetch_add(1, Ordering::Relaxed);
@@ -78,9 +128,11 @@ async fn handle(s: App, sock: WebSocket) {
     if !admitted { let _ = tx.send(Out::Text(err("host_unavailable"))); let _ = tx.send(Out::Close); let _ = writer.await; return; }
     let _ = tx.send(Out::Text(json!({"type": "ready", "role": c.role}).to_string()));
 
-    while let Some(Ok(m)) = stream.next().await {
+    loop {
+        let m = tokio::select! { m = stream.next() => m, _ = &mut closed => break };
+        let Some(Ok(m)) = m else { break };
         let Message::Text(t) = m else { continue };
-        // revocation takes effect on the next message
+        // revocation also takes effect on the next message, in case a push was missed
         if !still_valid(&s, &c) { break; }
         let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
         if v["type"] != "msg" { continue; }

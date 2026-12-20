@@ -34,8 +34,12 @@ async fn server(ws: bool) -> Server {
                     let Ok(mut s) = tokio_tungstenite::accept_async(tls).await else { return };
                     while let Some(Ok(m)) = s.next().await { if m.is_text() { let _ = s.send(m).await; } }
                 } else {
+                    // read the whole request head first: closing with unread data can reset the connection and lose the reply
+                    let mut head = Vec::new();
                     let mut buf = [0u8; 1024];
-                    let _ = tls.read(&mut buf).await;
+                    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match tls.read(&mut buf).await { Ok(0) | Err(_) => break, Ok(n) => head.extend_from_slice(&buf[..n]) }
+                    }
                     let _ = tls.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}").await;
                     let _ = tls.shutdown().await;
                 }

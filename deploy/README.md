@@ -1,0 +1,43 @@
+# Deploying Ente Remote
+
+Two small services let the Ente app on a phone find your computer: the **account service** (sign-in by email
+code, pairing, tickets) and **Signal** (introduces the phone to the computer and carries encrypted bytes). Neither
+can read your chats; those are encrypted between the phone and your computer.
+
+## What you need
+- A machine with Docker and a public IP, and two DNS names pointing at it (for example `account.example.com`
+  and `signal.example.com`). Ports 80 and 443 must be reachable; Caddy fetches the certificates itself.
+- A [Resend](https://resend.com) account with a verified sender domain, for the sign-in emails.
+
+## Steps
+1. `cd deploy && cp .env.example .env`, then fill in the four values. Make the shared secret with `openssl rand -hex 32`.
+2. `docker compose up -d --build`
+3. Check `https://account.example.com/healthz` and `https://signal.example.com/healthz` both answer `ok`.
+4. In Ente on your computer: **Menu, Pair phone, Server addresses**. Enter `https://account.example.com` and
+   `wss://signal.example.com/signal`. (Or set `ENTE_ACCOUNT_URL` and `ENTE_SIGNAL_URL` before starting Ente.)
+
+## What each setting does
+| Variable | Service | Meaning |
+|---|---|---|
+| `ENTE_INTERNAL_TOKEN` | both | Shared secret (32+ characters). Lets Signal read the revoked-phone list and the account service tell Signal about a revocation. The services refuse to start without it. |
+| `RESEND_API_KEY`, `ENTE_MAIL_FROM` | account | Mail provider. The account service refuses to start without one. `ENTE_ACCOUNT_DEV=1` prints codes to the console instead, for local testing only. |
+| `ENTE_SIGNAL_INTERNAL_URL` | account | Where to tell Signal about revocations. |
+| `ENTE_ACCOUNT_URL` | signal | Where to fetch the signing keys and the revoked list. |
+| `ENTE_TRUST_PROXY=1` | account | Take the client address from the proxy's `X-Forwarded-For`, for rate limits. Set it only when a proxy you control is in front. |
+| `ENTE_ALLOW_INSECURE_REMOTE=1` | both | Allows plain `http` between the containers on the private Docker network. Never set it for addresses on the internet. |
+| `ENTE_ACCOUNT_DB`, `ENTE_ACCOUNT_BIND`, `ENTE_SIGNAL_BIND` | | Paths and addresses. The images set sensible defaults. |
+
+## Things to know
+- **Back up the `account-data` volume.** The database holds accounts, paired phones and the ticket signing key.
+  Anyone who can read it can sign tickets, so protect the backup like a password.
+- **Restarts are safe.** The signing key is kept, and Signal re-reads the keys and the revoked list from the account
+  service every minute and on start. Until its first sync Signal refuses every ticket.
+- **Revoking a phone** disconnects it within a moment (the account service tells Signal), and if that message is lost
+  Signal learns of it within a minute.
+- **One instance of each.** Rate limits and live connections are held in memory, so do not run several copies behind
+  a load balancer yet.
+- **Limits:** a sign-in code can be requested 3 times per 10 minutes per email address and 20 times per hour per
+  client address, and has 5 guesses. Ticket requests are limited per phone.
+- **Not tested here:** the Docker images and the compose stack were not built in the environment where this was
+  written (no Docker daemon was running). The compose file was checked with `docker compose config`, and both services
+  were run and tested as separate processes.

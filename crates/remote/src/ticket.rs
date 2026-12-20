@@ -4,6 +4,7 @@ use crate::auth::{AuthError, Claims, TicketCheck};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey, signature::{Signer, Verifier}};
 use p256::EncodedPoint;
+use sha2::Digest;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -32,6 +33,15 @@ pub struct Jwks { pub keys: Vec<Jwk> }
 pub struct TicketSigner { key: SigningKey, kid: String }
 impl TicketSigner {
     pub fn generate(kid: &str) -> Self { TicketSigner { key: SigningKey::random(&mut rand::rngs::OsRng), kid: kid.into() } }
+    /// Rebuild a signer from its saved 32-byte secret. The key id comes from the public key, so a new key
+    /// is never mistaken for the old one.
+    pub fn from_secret(secret: &[u8]) -> Result<Self, AuthError> {
+        let key = SigningKey::from_slice(secret).map_err(|_| AuthError::Malformed)?;
+        let pt = key.verifying_key().to_encoded_point(false);
+        let kid = B64.encode(&sha2::Sha256::digest(pt.as_bytes())[..8]);
+        Ok(TicketSigner { key, kid })
+    }
+    pub fn secret_bytes(&self) -> Vec<u8> { self.key.to_bytes().to_vec() }
     pub fn sign(&self, c: &TicketClaims) -> String {
         let h = B64.encode(serde_json::json!({"alg": "ES256", "kid": self.kid, "typ": "ente-ticket"}).to_string());
         let p = B64.encode(serde_json::to_vec(c).expect("claims serialize"));

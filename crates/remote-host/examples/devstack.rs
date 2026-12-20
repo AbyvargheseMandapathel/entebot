@@ -13,26 +13,45 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)] struct Mail(Mutex<Vec<String>>);
 impl Mailer for Mail { fn send_code(&self, e: &str, c: &str) { println!("[dev mail] code for {e}: {c}"); self.0.lock().unwrap().push(c.into()); } }
 
+fn env(k: &str) -> Option<String> { std::env::var(k).ok().filter(|v| !v.is_empty()) }
+
+/// With ENTE_ACCOUNT_URL and ENTE_SIGNAL_URL set, uses those running services (the real binaries) instead of
+/// starting its own. The sign-in code is then read from the account service's console output, which must be
+/// redirected to the file named by ENTE_DEVSTACK_MAIL_LOG (the service runs with ENTE_ACCOUNT_DEV=1).
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let host = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1".into());
-    let mail = Arc::new(Mail::default());
-    let account = Account::open(":memory:", mail.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let signal = ente_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).map_err(|e| anyhow::anyhow!("{e}"))?, account.clone());
-    let a = tokio::net::TcpListener::bind("0.0.0.0:8788").await?;
-    let s = tokio::net::TcpListener::bind("0.0.0.0:8789").await?;
-    let acc2 = account.clone();
-    tokio::spawn(async move { let _ = axum::serve(a, ente_account::router(acc2)).await; });
-    tokio::spawn(async move { let _ = axum::serve(s, ente_signal::router(signal)).await; });
-
-    // the desktop talks to the services locally; the phone is told the address it can reach
-    let (local_acct, local_sig) = ("http://127.0.0.1:8788".to_string(), "ws://127.0.0.1:8789/signal".to_string());
-    let (phone_acct, phone_sig) = (format!("http://{host}:8788"), format!("ws://{host}:8789/signal"));
     let http = reqwest::Client::new();
-    http.post(format!("{local_acct}/v1/auth/email/start")).json(&serde_json::json!({"email": "dev@example.com"})).send().await?;
-    let code = mail.0.lock().unwrap()[0].clone();
+    let mail = Arc::new(Mail::default());
+    let (local_acct, local_sig, phone_acct, phone_sig);
+    if let (Some(a), Some(s)) = (env("ENTE_ACCOUNT_URL"), env("ENTE_SIGNAL_URL")) {
+        (local_acct, local_sig) = (a.clone(), s.clone());
+        (phone_acct, phone_sig) = (env("ENTE_PHONE_ACCOUNT_URL").unwrap_or(a), env("ENTE_PHONE_SIGNAL_URL").unwrap_or(s));
+        http.post(format!("{local_acct}/v1/auth/email/start")).json(&serde_json::json!({"email": "dev@example.com"})).send().await?.error_for_status()?;
+        let log = env("ENTE_DEVSTACK_MAIL_LOG").ok_or_else(|| anyhow::anyhow!("set ENTE_DEVSTACK_MAIL_LOG to the account service's output file"))?;
+        let mut code = None;
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            code = std::fs::read_to_string(&log).ok().and_then(|t| t.lines().rev().find_map(|l| l.strip_prefix("[dev mail] sign-in code for dev@example.com: ").map(|c| c.trim().to_string())));
+            if code.is_some() { break; }
+        }
+        mail.0.lock().unwrap().push(code.ok_or_else(|| anyhow::anyhow!("no sign-in code appeared in {log}"))?);
+    } else {
+        let account = Account::open(":memory:", mail.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let signal = ente_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).map_err(|e| anyhow::anyhow!("{e}"))?, account.clone());
+        let a = tokio::net::TcpListener::bind("0.0.0.0:8788").await?;
+        let s = tokio::net::TcpListener::bind("0.0.0.0:8789").await?;
+        let acc2 = account.clone();
+        tokio::spawn(async move { let _ = axum::serve(a, ente_account::router(acc2)).await; });
+        tokio::spawn(async move { let _ = axum::serve(s, ente_signal::router(signal)).await; });
+        // the desktop talks to the services locally; the phone is told the address it can reach
+        (local_acct, local_sig) = ("http://127.0.0.1:8788".to_string(), "ws://127.0.0.1:8789/signal".to_string());
+        (phone_acct, phone_sig) = (format!("http://{host}:8788"), format!("ws://{host}:8789/signal"));
+        http.post(format!("{local_acct}/v1/auth/email/start")).json(&serde_json::json!({"email": "dev@example.com"})).send().await?;
+    }
+    let code = mail.0.lock().unwrap().last().cloned().ok_or_else(|| anyhow::anyhow!("no sign-in code"))?;
     let v: serde_json::Value = http.post(format!("{local_acct}/v1/auth/email/verify")).json(&serde_json::json!({"email": "dev@example.com", "code": code})).send().await?.json().await?;
-    let cfg = ente_remote_host::enroll(&local_acct, &local_sig, v["session"].as_str().unwrap()).await?;
+    let cfg = ente_remote_host::enroll(&local_acct, &local_sig, v["session"].as_str().ok_or_else(|| anyhow::anyhow!("sign-in failed: {v}"))?).await?;
 
     let dir = std::env::temp_dir().join(format!("ente-devstack-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;

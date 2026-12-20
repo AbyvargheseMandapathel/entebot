@@ -1,8 +1,11 @@
 //! Account service. Data never flows through it: it only knows who owns which host, which
 //! phones are paired, and signs short tickets. Tokens and codes are stored only as hashes.
-use axum::{Json, Router, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}, routing::{delete, get, post}};
+use axum::{Json, Router, extract::{ConnectInfo, FromRequestParts, Path, Query, State}, http::{HeaderMap, StatusCode, request::Parts}, routing::{delete, get, post}};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ente_remote::ticket::{EpochSource, Jwks, TICKET_LIFETIME_SECS, TicketClaims, TicketSigner, now as now_u64};
+mod limits;
+pub mod mail;
+pub use limits::RateLimiter;
 use rand::RngCore;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -17,18 +20,69 @@ const MAX_TRIES: i64 = 5;
 
 pub trait Mailer: Send + Sync { fn send_code(&self, email: &str, code: &str); }
 
-pub struct Account { db: Mutex<Connection>, signer: TicketSigner, mailer: Arc<dyn Mailer> }
+/// Deployment settings. Defaults suit tests and a single machine.
+#[derive(Default, Clone)]
+pub struct Options {
+    /// Shared secret for the internal endpoints and for telling Signal about revocations (at least 32 characters).
+    pub internal_token: Option<String>,
+    /// Where Signal listens for `/internal/revoke`, e.g. `http://signal:8789` (https unless loopback).
+    pub signal_url: Option<String>,
+    /// Read the client address from the last `X-Forwarded-For` entry. Only behind a proxy you control.
+    pub trust_proxy: bool,
+}
+
+pub struct Account { db: Mutex<Connection>, signer: TicketSigner, mailer: Arc<dyn Mailer>, opts: Options, limits: RateLimiter, http: reqwest::Client }
 pub type App = Arc<Account>;
 type Res<T> = Result<T, (StatusCode, String)>;
 
 fn clock() -> i64 { now_u64() as i64 }
+/// Who is calling, for rate limits. Behind a trusted proxy that is the last `X-Forwarded-For` entry
+/// (the one the proxy itself added); otherwise the socket address.
+struct Client(String);
+impl FromRequestParts<App> for Client {
+    type Rejection = std::convert::Infallible;
+    async fn from_request_parts(parts: &mut Parts, a: &App) -> Result<Self, Self::Rejection> {
+        let fwd = a.opts.trust_proxy.then(|| parts.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).map(|s| s.trim().to_string())).flatten();
+        Ok(Client(fwd.or_else(|| parts.extensions.get::<ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip().to_string())).unwrap_or_else(|| "unknown".into())))
+    }
+}
+
+impl Account {
+    fn limit(&self, key: &str, max: usize, secs: u64) -> Res<()> {
+        self.limits.hit(key, max, std::time::Duration::from_secs(secs)).map_err(|wait| (StatusCode::TOO_MANY_REQUESTS, format!("Too many attempts. Try again in {wait} seconds.")))
+    }
+    fn internal_ok(&self, h: &HeaderMap) -> Res<()> {
+        let Some(want) = self.opts.internal_token.as_deref() else { return fail(StatusCode::NOT_FOUND, "not found") };
+        let got = h.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+        // compare hashes so the comparison does not depend on where the strings differ
+        if Sha256::digest(got.as_bytes()) == Sha256::digest(want.as_bytes()) { Ok(()) } else { fail(StatusCode::UNAUTHORIZED, "unauthorized") }
+    }
+}
+
+/// Tell Signal to drop a revoked phone now. Retried a few times; Signal also pulls the full list
+/// periodically, so a missed push is corrected within a minute.
+fn notify_revoked(a: &App, sub: &str) {
+    let (Some(url), Some(token)) = (a.opts.signal_url.clone(), a.opts.internal_token.clone()) else { return };
+    let (http, sub) = (a.http.clone(), sub.to_string());
+    tokio::spawn(async move {
+        for wait in [0u64, 1, 3, 10] {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            let ok = http.post(format!("{}/internal/revoke", url.trim_end_matches('/'))).bearer_auth(&token).json(&json!({"sub": sub})).send().await.is_ok_and(|r| r.status().is_success());
+            if ok { return; }
+        }
+        eprintln!("account: could not tell Signal about a revoked phone; it will learn on its next sync");
+    });
+}
+
 fn fail<T>(c: StatusCode, m: &str) -> Res<T> { Err((c, m.into())) }
 fn ierr(e: impl std::fmt::Display) -> (StatusCode, String) { (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()) }
 fn digest(s: &str) -> String { B64.encode(Sha256::digest(s.as_bytes())) }
 fn token(n: usize) -> String { let mut b = vec![0u8; n]; rand::rngs::OsRng.fill_bytes(&mut b); B64.encode(b) }
 
 impl Account {
-    pub fn open(path: &str, mailer: Arc<dyn Mailer>) -> rusqlite::Result<App> {
+    pub fn open(path: &str, mailer: Arc<dyn Mailer>) -> rusqlite::Result<App> { Self::open_with(path, mailer, Options::default()) }
+
+    pub fn open_with(path: &str, mailer: Arc<dyn Mailer>, opts: Options) -> rusqlite::Result<App> {
         let db = if path == ":memory:" { Connection::open_in_memory()? } else { Connection::open(path)? };
         db.execute_batch("
           CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL);
@@ -38,8 +92,20 @@ impl Account {
           CREATE TABLE IF NOT EXISTS pair_codes(hash TEXT PRIMARY KEY, host_id TEXT NOT NULL, exp INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, account_id TEXT NOT NULL, host_id TEXT NOT NULL, name TEXT NOT NULL,
             pub TEXT NOT NULL, fp TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+          CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         ")?;
-        Ok(Arc::new(Account { db: Mutex::new(db), signer: TicketSigner::generate("k1"), mailer }))
+        // The signing key is created once and kept, so a restart does not invalidate every ticket.
+        let saved = db.query_row("SELECT value FROM kv WHERE key='ticket_signing_key'", [], |r| r.get::<_, String>(0)).optional()?
+            .and_then(|v| B64.decode(v).ok()).and_then(|b| TicketSigner::from_secret(&b).ok());
+        let signer = match saved {
+            Some(s) => s,
+            None => {
+                let mut secret = [0u8; 32];
+                loop { rand::rngs::OsRng.fill_bytes(&mut secret); if let Ok(s) = TicketSigner::from_secret(&secret) { db.execute("INSERT OR REPLACE INTO kv VALUES('ticket_signing_key', ?1)", [B64.encode(secret)])?; break s; } }
+            }
+        };
+        let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().unwrap_or_default();
+        Ok(Arc::new(Account { db: Mutex::new(db), signer, mailer, opts, limits: RateLimiter::default(), http }))
     }
     pub fn jwks(&self) -> Jwks { self.signer.jwks() }
 }
@@ -74,9 +140,11 @@ fn new_session(db: &Connection, account: &str, device: Option<&str>) -> Res<Stri
 }
 
 #[derive(Deserialize)] struct Start { email: String }
-async fn email_start(State(a): State<App>, Json(b): Json<Start>) -> Res<StatusCode> {
+async fn email_start(State(a): State<App>, Client(ip): Client, Json(b): Json<Start>) -> Res<StatusCode> {
     let email = b.email.trim().to_lowercase();
     if !email.contains('@') || email.len() > 254 { return fail(StatusCode::BAD_REQUEST, "bad email"); }
+    a.limit(&format!("start-ip:{ip}"), 20, 3600)?;
+    a.limit(&format!("start-email:{email}"), 3, 600)?; // also stops mail bombing one address
     let code = format!("{:06}", rand::rngs::OsRng.next_u32() % 1_000_000);
     a.db.lock().map_err(ierr)?.execute("INSERT OR REPLACE INTO email_codes VALUES(?1,?2,?3,0)", params![email, digest(&code), clock() + CODE_TTL]).map_err(ierr)?;
     a.mailer.send_code(&email, &code); // same answer whether or not the account exists
@@ -84,7 +152,8 @@ async fn email_start(State(a): State<App>, Json(b): Json<Start>) -> Res<StatusCo
 }
 
 #[derive(Deserialize)] struct Verify { email: String, code: String }
-async fn email_verify(State(a): State<App>, Json(b): Json<Verify>) -> Res<Json<Value>> {
+async fn email_verify(State(a): State<App>, Client(ip): Client, Json(b): Json<Verify>) -> Res<Json<Value>> {
+    a.limit(&format!("verify-ip:{ip}"), 60, 600)?;
     let email = b.email.trim().to_lowercase();
     let db = a.db.lock().map_err(ierr)?;
     let row = db.query_row("SELECT code_hash, exp, tries FROM email_codes WHERE email=?1", [&email], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))).optional().map_err(ierr)?;
@@ -126,7 +195,8 @@ async fn pair_code(State(a): State<App>, h: HeaderMap, Json(b): Json<PairReq>) -
 }
 
 #[derive(Deserialize)] struct Redeem { code: String, device_pub: String, device_name: String }
-async fn pair_redeem(State(a): State<App>, Json(b): Json<Redeem>) -> Res<Json<Value>> {
+async fn pair_redeem(State(a): State<App>, Client(ip): Client, Json(b): Json<Redeem>) -> Res<Json<Value>> {
+    a.limit(&format!("redeem-ip:{ip}"), 30, 600)?;
     let dev = B64.decode(&b.device_pub).map_err(|_| (StatusCode::BAD_REQUEST, "bad key".into()))?;
     if dev.len() != 32 || b.device_name.len() > 80 { return fail(StatusCode::BAD_REQUEST, "bad request"); }
     let mut db = a.db.lock().map_err(ierr)?;
@@ -147,6 +217,7 @@ async fn pair_redeem(State(a): State<App>, Json(b): Json<Redeem>) -> Res<Json<Va
 
 async fn ticket(State(a): State<App>, h: HeaderMap, Json(b): Json<PairReq>) -> Res<Json<Value>> {
     let s = session(&a, &h)?;
+    a.limit(&format!("ticket:{}", s.device.as_deref().unwrap_or(&s.account)), 120, 60)?;
     let db = a.db.lock().map_err(ierr)?;
     let host_fp = db.query_row("SELECT fp FROM hosts WHERE id=?1 AND account_id=?2", params![b.host_id, s.account], |r| r.get::<_, String>(0)).optional().map_err(ierr)?;
     let Some(host_fp) = host_fp else { return fail(StatusCode::NOT_FOUND, "no such host") };
@@ -177,10 +248,21 @@ async fn revoke_device(State(a): State<App>, h: HeaderMap, Path(id): Path<String
     let n = db.execute("UPDATE devices SET revoked=1, epoch=epoch+1 WHERE id=?1 AND account_id=?2", params![id, acct]).map_err(ierr)?;
     if n == 0 { return fail(StatusCode::NOT_FOUND, "no such device"); }
     db.execute("DELETE FROM sessions WHERE device_id=?1", [&id]).map_err(ierr)?;
+    drop(db);
+    notify_revoked(&a, &id);
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn jwks(State(a): State<App>) -> Json<Jwks> { Json(a.jwks()) }
+
+/// For Signal only: every revoked phone, so a restarted Signal does not forget them.
+async fn internal_revoked(State(a): State<App>, h: HeaderMap) -> Res<Json<Value>> {
+    a.internal_ok(&h)?;
+    let db = a.db.lock().map_err(ierr)?;
+    let mut st = db.prepare("SELECT id FROM devices WHERE revoked=1").map_err(ierr)?;
+    let ids: Vec<String> = st.query_map([], |r| r.get(0)).map_err(ierr)?.filter_map(|r| r.ok()).collect();
+    Ok(Json(json!({"revoked": ids})))
+}
 
 pub fn router(a: App) -> Router {
     Router::new()
@@ -193,5 +275,7 @@ pub fn router(a: App) -> Router {
         .route("/v1/devices", get(list_devices))
         .route("/v1/devices/{id}", delete(revoke_device))
         .route("/.well-known/jwks.json", get(jwks))
+        .route("/internal/revoked", get(internal_revoked))
+        .route("/healthz", get(|| async { "ok" }))
         .with_state(a)
 }
