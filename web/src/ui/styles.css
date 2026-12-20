@@ -1,0 +1,37 @@
+/* Tailwind without its global reset (preflight): the rest of the app still has its own base styles.
+   Everything built with React lives under #react-root and takes its colours from the app's tokens. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) important;
+
+@theme inline {
+  --color-app: var(--app);
+  --color-panel: var(--panel);
+  --color-card: var(--card);
+  --color-raised: var(--raised);
+  --color-inset: var(--inset);
+  --color-ink: var(--ink);
+  --color-ink2: var(--ink2);
+  --color-ink3: var(--ink3);
+  --color-hair: var(--hair);
+  --color-accent: var(--accent);
+  --color-danger: var(--danger);
+  --color-ok: var(--ok);
+  --font-sans: var(--font);
+  --font-mono: var(--mono);
+  --shadow-pop: 0 1px 2px rgba(0,0,0,.35), 0 24px 64px rgba(0,0,0,.45);
+  --animate-fade-in: fade-in .16s ease-out;
+  --animate-pop-in: pop-in .2s cubic-bezier(.2,.9,.3,1.2);
+  --animate-pop-out: pop-out .12s ease-in;
+  --animate-fade-out: fade-out .12s ease-in;
+}
+@keyframes fade-in { from { opacity: 0 } }
+@keyframes fade-out { to { opacity: 0 } }
+@keyframes pop-in { from { opacity: 0; transform: translate(-50%, -48%) scale(.96) } }
+@keyframes pop-out { to { opacity: 0; transform: translate(-50%, -48%) scale(.97) } }
+
+/* Unlayered, so they beat the app's older global rules; utilities are !important and still win over these. */
+:is(#react-root, #side-root, #hdr-root, #panel-root), :is(#react-root, #side-root, #hdr-root, #panel-root) * { box-sizing: border-box; border: 0 solid var(--hair); }
+:is(#react-root, #side-root, #hdr-root, #panel-root) { font-family: var(--font); font-size: 14px; line-height: 20px; letter-spacing: .01em; color: var(--ink); }
+:is(#react-root, #side-root, #hdr-root, #panel-root) button { font: inherit; cursor: pointer; background: none; color: inherit; padding: 0; margin: 0; }
+:is(#react-root, #side-root, #hdr-root, #panel-root) :is(input, textarea) { font: inherit; color: inherit; outline: none; margin: 0; background: none; }

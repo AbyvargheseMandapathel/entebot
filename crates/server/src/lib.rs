@@ -19,9 +19,9 @@ fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
 }
 
 #[derive(Deserialize)]
-struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool> }
+struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>> }
 #[derive(Deserialize)]
-struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool> }
+struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>> }
 #[derive(Deserialize)]
 struct Decision { option_id: Option<String> }
 
@@ -29,6 +29,15 @@ struct Decision { option_id: Option<String> }
 fn valid_avatar(a: &str) -> Res<()> {
     let ok = a.is_empty() || (a.len() <= 200 && serde_json::from_str::<std::collections::HashMap<String, String>>(a).is_ok());
     if ok { Ok(()) } else { Err((StatusCode::BAD_REQUEST, "avatar must be a small JSON object of strings".into())) }
+}
+
+/// At most 15 fallbacks, each on a real backend.
+fn valid_fallbacks(v: &[ente_core::Fallback]) -> Res<()> {
+    if v.len() > ente_core::MAX_FALLBACKS { return Err((StatusCode::BAD_REQUEST, format!("at most {} fallback models", ente_core::MAX_FALLBACKS))); }
+    if let Some(f) = v.iter().find(|f| f.backend != "default" && !BACKENDS.iter().any(|x| x.id == f.backend)) {
+        return Err((StatusCode::BAD_REQUEST, format!("unknown backend `{}` in a fallback", f.backend)));
+    }
+    Ok(())
 }
 
 fn valid_access(a: &str) -> Res<()> {
@@ -69,6 +78,7 @@ async fn create_agent(State(rt): State<App>, Json(b): Json<NewAgent>) -> Res<imp
     if let Some(x) = b.access { valid_access(&x)?; a.access = x; changed = true; }
     if let Some(x) = b.avatar { valid_avatar(&x)?; a.avatar = x; changed = true; }
     if let Some(x) = b.browser { a.browser = x; changed = true; }
+    if let Some(x) = b.fallbacks { valid_fallbacks(&x)?; a.fallbacks = x; changed = true; }
     if changed { rt.store.update_agent(&a).map_err(err)?; }
     Ok(Json(a))
 }
@@ -86,6 +96,7 @@ async fn edit_agent(State(rt): State<App>, Path(id): Path<String>, Json(b): Json
     if let Some(v) = b.command { a.command = v.trim().to_string(); }
     if let Some(v) = b.model { a.model = v.trim().to_string(); }
     if let Some(v) = b.avatar { valid_avatar(&v)?; a.avatar = v; }
+    if let Some(v) = b.fallbacks { valid_fallbacks(&v)?; a.fallbacks = v; } // read per turn: no new session needed
     if let Some(v) = b.browser { a.browser = v; } // MCP servers are fixed at session start: reset below
     if let Some(v) = b.access { valid_access(&v)?; a.access = v; } // read per turn: no new session needed
     if let Some(v) = b.workspace.filter(|v| !v.trim().is_empty()) {

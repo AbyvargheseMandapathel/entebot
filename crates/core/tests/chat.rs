@@ -60,3 +60,30 @@ async fn a_provider_without_a_model_asks_for_one() {
     let e = d.prompt("hi", &TurnCtx::auto(), &mut |_| {}).await.unwrap_err().to_string();
     assert!(e.contains("Pick a model"), "{e}");
 }
+
+/// The priority chain: the primary points at a dead endpoint, so the reply must come from the fallback.
+#[tokio::test]
+async fn a_failing_primary_falls_back_to_the_next_model() {
+    use ente_core::{provider::Provider, runtime::Runtime, store::Store, Event, Fallback};
+    let dir = std::env::temp_dir().join(format!("ente-fb-{}", std::process::id()));
+    let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
+    // A port nothing listens on.
+    let dead = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); format!("http://{}/v1", l.local_addr().unwrap()) };
+    rt.store.set_setting("url.custom", &dead).unwrap();
+    let mut a = rt.store.create_agent("fb", "", "openai-compat", "custom", dir.to_str().unwrap()).unwrap();
+    a.model = "m".into();
+    a.fallbacks = vec![Fallback { backend: "default".into(), command: String::new(), model: String::new() }];
+    rt.store.update_agent(&a).unwrap();
+    let mut rx = rt.events.subscribe();
+    rt.send(&a.id, "hello there").await.unwrap();
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            match rx.recv().await.unwrap() {
+                Event::Message(m) if m.role == "assistant" => return m.text,
+                Event::Error { error, .. } => panic!("turn failed: {error}"),
+                _ => {}
+            }
+        }
+    }).await.expect("a reply");
+    assert!(reply.contains("hello there"), "{reply}"); // the echo provider answered
+}

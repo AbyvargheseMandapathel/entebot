@@ -40,7 +40,7 @@ impl Store {
             .prepare("PRAGMA table_info(agents)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for (col, def) in [("backend", "'default'"), ("command", "''"), ("workspace", "''"), ("session_id", "''"), ("model", "''"), ("access", "'full'"), ("avatar", "''"), ("browser", "''")] {
+        for (col, def) in [("backend", "'default'"), ("command", "''"), ("workspace", "''"), ("session_id", "''"), ("model", "''"), ("access", "'full'"), ("avatar", "''"), ("browser", "''"), ("fallbacks", "'[]'")] {
             if !have.iter().any(|h| h == col) {
                 c.execute(&format!("ALTER TABLE agents ADD COLUMN {col} TEXT NOT NULL DEFAULT {def}"), [])?;
             }
@@ -78,6 +78,7 @@ impl Store {
             browser: false,
             workspace: workspace.into(),
             session_id: String::new(),
+            fallbacks: vec![],
         };
         self.0.lock().unwrap().execute(
             "INSERT INTO agents(id,name,instructions,backend,command,workspace,session_id) VALUES(?1,?2,?3,?4,?5,?6,'')",
@@ -90,8 +91,8 @@ impl Store {
     /// fresh provider session, so the stored session id is cleared.
     pub fn update_agent(&self, a: &Agent) -> anyhow::Result<()> {
         self.0.lock().unwrap().execute(
-            "UPDATE agents SET name=?2,instructions=?3,backend=?4,command=?5,workspace=?6,model=?7,session_id=?8,access=?9,avatar=?10,browser=?11 WHERE id=?1",
-            params![a.id, a.name, a.instructions, a.backend, a.command, a.workspace, a.model, a.session_id, a.access, a.avatar, if a.browser { "1" } else { "" }],
+            "UPDATE agents SET name=?2,instructions=?3,backend=?4,command=?5,workspace=?6,model=?7,session_id=?8,access=?9,avatar=?10,browser=?11,fallbacks=?12 WHERE id=?1",
+            params![a.id, a.name, a.instructions, a.backend, a.command, a.workspace, a.model, a.session_id, a.access, a.avatar, if a.browser { "1" } else { "" }, serde_json::to_string(&a.fallbacks).unwrap_or_else(|_| "[]".into())],
         )?;
         Ok(())
     }
@@ -145,9 +146,9 @@ impl Store {
 
     pub fn agents(&self) -> anyhow::Result<Vec<Agent>> {
         let c = self.0.lock().unwrap();
-        let mut s = c.prepare("SELECT id,name,instructions,backend,command,workspace,session_id,model,access,avatar,browser FROM agents ORDER BY name")?;
+        let mut s = c.prepare("SELECT id,name,instructions,backend,command,workspace,session_id,model,access,avatar,browser,fallbacks FROM agents ORDER BY name")?;
         let rows = s.query_map([], |r| {
-            Ok(Agent { id: r.get(0)?, name: r.get(1)?, instructions: r.get(2)?, backend: r.get(3)?, command: r.get(4)?, workspace: r.get(5)?, session_id: r.get(6)?, model: r.get(7)?, access: r.get(8)?, avatar: r.get(9)?, browser: r.get::<_, String>(10)? == "1" })
+            Ok(Agent { id: r.get(0)?, name: r.get(1)?, instructions: r.get(2)?, backend: r.get(3)?, command: r.get(4)?, workspace: r.get(5)?, session_id: r.get(6)?, model: r.get(7)?, access: r.get(8)?, avatar: r.get(9)?, browser: r.get::<_, String>(10)? == "1", fallbacks: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default() })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

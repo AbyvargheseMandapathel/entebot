@@ -130,10 +130,10 @@ function face(expr: Expression, [ax, ay]: [number, number]): SVGElement {
   const lx = ax - 11, rx = ax + 11, ey = ay - 4, my = ay + 11;
   const stroke = { fill: "none", stroke: INK, "stroke-width": 3, "stroke-linecap": "round", "stroke-linejoin": "round" };
   const eye = (x: number, r = 6.5, px = 0, py = 1) =>
-    el("g", {}, el("ellipse", { cx: x, cy: ey, rx: r, ry: r * 1.15, fill: "#fff" }), el("circle", { cx: x + px, cy: ey + py, r: r * 0.5, fill: INK }));
+    el("g", {}, el("ellipse", { cx: x, cy: ey, rx: r, ry: r * 1.15, fill: "#fff" }), el("circle", { cx: x + px, cy: ey + py, r: r * 0.5, fill: INK, class: "pupil" }));
   const arc = (x: number, up: boolean) => el("path", { d: `M${x - 6} ${ey} q6 ${up ? -6 : 6} 12 0`, ...stroke });
   const heart = (x: number) =>
-    el("path", { d: `M${x} ${ey + 6} C${x - 13} ${ey - 3} ${x - 4} ${ey - 12} ${x} ${ey - 4} C${x + 4} ${ey - 12} ${x + 13} ${ey - 3} ${x} ${ey + 6}Z`, fill: "#e11d48" });
+    el("path", { d: `M${x} ${ey + 6} C${x - 13} ${ey - 3} ${x - 4} ${ey - 12} ${x} ${ey - 4} C${x + 4} ${ey - 12} ${x + 13} ${ey - 3} ${x} ${ey + 6}Z`, fill: "#e11d48", class: "heart" });
   const smile = el("path", { d: `M${ax - 8} ${my} q8 8 16 0`, ...stroke });
   const eyes = el("g", { class: "eyes" });
   const mouth = el("g", {});
@@ -173,6 +173,25 @@ function face(expr: Expression, [ax, ay]: [number, number]): SVGElement {
 
 let uid = 0;
 
+// Pupils follow the pointer: one listener nudges every mascot on screen toward it.
+const alive = new Set<SVGSVGElement>();
+let pending: PointerEvent | null = null;
+addEventListener("pointermove", (e) => {
+  if (pending) { pending = e; return; }
+  pending = e;
+  requestAnimationFrame(() => {
+    const ev = pending!; pending = null;
+    for (const m of alive) {
+      if (!m.isConnected) { alive.delete(m); continue; }
+      const r = m.getBoundingClientRect();
+      const dx = ev.clientX - (r.left + r.width / 2), dy = ev.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 160);
+      m.style.setProperty("--mx", String((dx / d) * k));
+      m.style.setProperty("--my", String((dy / d) * k));
+    }
+  });
+}, { passive: true });
+
 /** Draw a puffy 3D-style mascot. `working` makes it look focused and bob while its agent is busy. */
 export function mascot(a: Avatar, size: number, opts: { working?: boolean } = {}): SVGSVGElement {
   const id = `mg${uid++}`;
@@ -192,5 +211,8 @@ export function mascot(a: Avatar, size: number, opts: { working?: boolean } = {}
   const svg = el("svg", { viewBox: "0 0 100 100", width: size, height: size, role: "img", "aria-hidden": "true" },
     el("defs", {}, base, shade, blur, wide), ground, el("g", { class: "bodyg" }, ...parts, ...shadeParts, gloss, dot, face(opts.working ? "focus" : a.expression, anchor)));
   svg.setAttribute("class", `mascot${opts.working ? " work" : ""}`);
+  svg.dataset.expr = a.expression;
+  svg.style.setProperty("--d", `${(-Math.random() * 6).toFixed(2)}s`); // each one breathes out of step with the others
+  alive.add(svg);
   return svg;
 }

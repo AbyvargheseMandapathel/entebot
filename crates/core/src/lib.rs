@@ -12,6 +12,17 @@ pub mod store;
 
 use serde::{Deserialize, Serialize};
 
+/// One model to try when the agent's own backend fails: the next link in its priority chain.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Fallback {
+    pub backend: String,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub model: String,
+}
+pub const MAX_FALLBACKS: usize = 15;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Agent {
     pub id: String,
@@ -33,6 +44,9 @@ pub struct Agent {
     pub browser: bool,
     /// ACP session id, kept so the agent resumes its context after a restart.
     pub session_id: String,
+    /// Up to 15 fallback models, tried in order when the primary fails.
+    #[serde(default)]
+    pub fallbacks: Vec<Fallback>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

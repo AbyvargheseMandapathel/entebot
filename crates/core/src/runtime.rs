@@ -128,6 +128,14 @@ impl Runtime {
                 Err(e) if def.default_model.is_empty() => return Err(e),
                 Err(_) => vec![crate::acp::ModelInfo { id: def.default_model.into(), name: def.default_model.into() }],
             }
+        } else if backends::BACKENDS.iter().any(|b| b.id == backend && b.protocol == "sdk") {
+            // The Claude SDK has no model-list call of its own: use the API key's live list when there is one.
+            let key = self.store.setting(&crate::chat::key_setting("anthropic")).unwrap_or_default();
+            let live = match (self.claude_auth() == "apikey" && !key.is_empty(), crate::chat::provider("anthropic")) {
+                (true, Some(def)) => crate::chat::Endpoint { def, key, base: def.base.to_string() }.models().await.unwrap_or_default(),
+                _ => vec![],
+            };
+            if live.is_empty() { crate::provider::builtin_models() } else { live }
         } else {
             let cmd = backends::command_for(backend, command)
                 .ok_or_else(|| anyhow::anyhow!("unknown backend `{backend}`"))?;
@@ -177,22 +185,24 @@ impl Runtime {
     /// Drop an agent's live driver (its settings changed). Dropping kills an ACP process.
     pub async fn reset(&self, agent_id: &str) {
         self.broker.cancel_agent(agent_id);
-        self.drivers.lock().await.remove(agent_id);
+        let prefix = format!("{agent_id}#");
+        self.drivers.lock().await.retain(|k, _| k != agent_id && !k.starts_with(&prefix));
     }
 
     /// Stop an agent's running turn and anything it waits on. False when nothing is running.
     pub async fn cancel(&self, agent_id: &str) -> bool {
         self.broker.cancel_agent(agent_id);
-        match self.drivers.lock().await.get(agent_id) {
-            Some(d) if d.alive() => d.cancel(),
-            _ => false,
-        }
+        let prefix = format!("{agent_id}#");
+        let drivers = self.drivers.lock().await;
+        let mut any = false;
+        for (k, d) in drivers.iter() { if (k == agent_id || k.starts_with(&prefix)) && d.alive() { any |= d.cancel(); } }
+        any
     }
 
     /// The agent's driver: reuse the live one, or start the right kind for its backend.
     /// The registry lock is not held while a backend starts (npx can take minutes).
-    async fn driver_for(&self, agent: &crate::Agent) -> anyhow::Result<Arc<dyn Driver>> {
-        if let Some(d) = self.drivers.lock().await.get(&agent.id).filter(|d| d.alive()) {
+    async fn driver_for(&self, agent: &crate::Agent, key: &str) -> anyhow::Result<Arc<dyn Driver>> {
+        if let Some(d) = self.drivers.lock().await.get(key).filter(|d| d.alive()) {
             return Ok(d.clone());
         }
         if !backends::BACKENDS.iter().any(|b| b.id == agent.backend) { anyhow::bail!("unknown backend `{}`", agent.backend); }
@@ -208,7 +218,7 @@ impl Runtime {
             let upto = all.iter().rposition(|m| m.role == "assistant").map(|i| i + 1).unwrap_or(0);
             let system = if agent.instructions.is_empty() { String::new() } else { agent.instructions.clone() };
             let driver: Arc<dyn Driver> = Arc::new(crate::chat::ChatDriver::new(ep, system, agent.model.clone(), &all[..upto]));
-            return self.finish_driver(agent, driver).await;
+            return self.finish_driver(agent, key, driver).await;
         }
         if backend.protocol == "sdk" {
             if !backends::catalog().iter().any(|b| b.backend.id == backend.id && b.installed) {
@@ -221,7 +231,7 @@ impl Runtime {
                 Some(k)
             } else { None };
             let driver: Arc<dyn Driver> = Arc::new(crate::sdk::SdkClient::start(&dir, &ws, resume, self.mcp_url_for(agent), api_key).await?);
-            return self.finish_driver(agent, driver).await;
+            return self.finish_driver(agent, key, driver).await;
         }
         let cmd = backends::command_for(&agent.backend, &agent.command)
             .ok_or_else(|| anyhow::anyhow!("unknown backend `{}`", agent.backend))?;
@@ -234,16 +244,16 @@ impl Runtime {
             .map(|url| serde_json::json!({"type": "http", "name": "ente-browser", "url": url, "headers": []}))
             .collect();
         let driver: Arc<dyn Driver> = Arc::new(AcpClient::start_with(&cmd, &ws, resume, mcp).await?);
-        self.finish_driver(agent, driver).await
+        self.finish_driver(agent, key, driver).await
     }
 
-    async fn finish_driver(&self, agent: &crate::Agent, driver: Arc<dyn Driver>) -> anyhow::Result<Arc<dyn Driver>> {
+    async fn finish_driver(&self, agent: &crate::Agent, key: &str, driver: Arc<dyn Driver>) -> anyhow::Result<Arc<dyn Driver>> {
         if !agent.model.is_empty() {
             if let Err(e) = driver.set_model(&agent.model).await {
                 self.emit_turn_event(&agent.id, TurnEvent::Note { text: format!("could not set model `{}`: {e}", agent.model) });
             }
         }
-        self.drivers.lock().await.insert(agent.id.clone(), driver.clone());
+        self.drivers.lock().await.insert(key.to_string(), driver.clone());
         Ok(driver)
     }
 
@@ -258,42 +268,76 @@ impl Runtime {
     async fn turn(&self, agent_id: &str) -> anyhow::Result<()> {
         let mut agent = self.store.agent(agent_id)?.ok_or_else(|| anyhow::anyhow!("agent not found"))?;
         self.ensure_workspace(&mut agent)?;
-        let reply = if agent.backend == "default" {
-            let history = self.store.messages(agent_id, 40)?;
-            let system = format!("You are {}. {}", agent.name, agent.instructions);
-            self.provider.complete(&system, &history, &agent.model).await?
-        } else {
-            let queued = self.inbox.lock().unwrap().get_mut(agent_id).and_then(|q| q.pop_front());
-            self.driver_turn(&agent, queued).await?
+        // The provider session holds the conversation, so send only this turn's message: the oldest queued
+        // one (first in, first out). After a restart the queue is empty: use the last user message.
+        let queued = self.inbox.lock().unwrap().get_mut(agent_id).and_then(|q| q.pop_front());
+        let text = match queued {
+            Some(t) => t,
+            None => self.store.messages(agent_id, 20)?.into_iter().rev().find(|m| m.role == "user").map(|m| m.text).unwrap_or_default(),
+        };
+        let reply = match self.attempt(&agent, agent_id, &text, true).await {
+            Ok(r) => r,
+            Err(e) if agent.fallbacks.is_empty() || e.to_string().to_lowercase().contains("cancel") => return Err(e),
+            Err(first) => {
+                // The priority chain: try each fallback in order, with the recent conversation for context.
+                let mut last = first;
+                let mut got = None;
+                for (i, fb) in agent.fallbacks.iter().enumerate().take(crate::MAX_FALLBACKS) {
+                    self.emit_turn_event(agent_id, TurnEvent::Note { text: format!("{} failed ({}). Trying fallback {}: {}{}", self.label(&agent.backend, &agent.command), last.to_string().lines().next().unwrap_or(""), i + 1, self.label(&fb.backend, &fb.command), if fb.model.is_empty() { String::new() } else { format!(" · {}", fb.model) }) });
+                    let mut a2 = agent.clone();
+                    a2.backend = fb.backend.clone(); a2.command = fb.command.clone(); a2.model = fb.model.clone(); a2.session_id.clear();
+                    let key = format!("{agent_id}#{i}");
+                    let t = self.with_context(&a2, agent_id, &text);
+                    match self.attempt(&a2, &key, &t, false).await {
+                        Ok(r) => { got = Some(r); break; }
+                        Err(e) if e.to_string().to_lowercase().contains("cancel") => return Err(e),
+                        Err(e) => last = e,
+                    }
+                }
+                match got { Some(r) => r, None => return Err(anyhow::anyhow!("every model failed. Last error: {last}")) }
+            }
         };
         let m = self.store.add_message(agent_id, "assistant", &reply)?;
         let _ = self.events.send(Event::Message(m));
         Ok(())
     }
 
-    async fn driver_turn(&self, agent: &crate::Agent, queued: Option<String>) -> anyhow::Result<String> {
-        let driver = self.driver_for(agent).await?;
-        // The provider session holds the conversation, so send only this turn's message: the oldest
-        // queued one (first in, first out). After a restart the queue is empty: use the last user message.
-        let text = match queued {
-            Some(t) => t,
-            None => self.store.messages(&agent.id, 20)?.into_iter().rev().find(|m| m.role == "user").map(|m| m.text).unwrap_or_default(),
-        };
+    fn label(&self, backend: &str, command: &str) -> String {
+        match backend {
+            "default" => "Built-in".into(),
+            "openai-compat" => if command.is_empty() { "openai".into() } else { command.to_string() },
+            b => backends::BACKENDS.iter().find(|x| x.id == b).map(|x| x.label.to_string()).unwrap_or_else(|| b.to_string()),
+        }
+    }
+
+    /// A fallback has no session of its own, so give a CLI the recent conversation along with the message.
+    /// Chat-style API backends rebuild the conversation from the saved messages themselves.
+    fn with_context(&self, a: &crate::Agent, agent_id: &str, text: &str) -> String {
+        let api = a.backend == "default" || backends::BACKENDS.iter().any(|b| b.id == a.backend && b.protocol == "api");
+        if api { return text.to_string(); }
+        let recent = self.store.messages(agent_id, 12).unwrap_or_default();
+        let lines: Vec<String> = recent.iter().rev().skip(1).rev().filter(|m| m.role == "user" || m.role == "assistant")
+            .map(|m| format!("{}: {}", if m.role == "user" { "User" } else { "Assistant" }, m.text.chars().take(1500).collect::<String>())).collect();
+        if lines.is_empty() { text.to_string() } else { format!("Earlier in this conversation (another model was answering):\n{}\n\nCurrent message from the user:\n{}", lines.join("\n"), text) }
+    }
+
+    /// One try with one backend. Only the primary keeps its provider session id.
+    async fn attempt(&self, agent: &crate::Agent, key: &str, text: &str, primary: bool) -> anyhow::Result<String> {
+        if agent.backend == "default" {
+            let history = self.store.messages(&agent.id, 40)?;
+            let system = format!("You are {}. {}", agent.name, agent.instructions);
+            return self.provider.complete(&system, &history, &agent.model).await;
+        }
+        let driver = self.driver_for(agent, key).await?;
         // The agent's instructions ride along on the first turn of a fresh session.
-        let text = if agent.session_id.is_empty() && !agent.instructions.is_empty() {
-            format!("{}\n\n{}", agent.instructions, text)
-        } else { text };
+        let text = if agent.session_id.is_empty() && !agent.instructions.is_empty() { format!("{}\n\n{}", agent.instructions, text) } else { text.to_string() };
         let ctx = TurnCtx { agent_id: agent.id.clone(), access: agent.access.clone(), broker: self.broker.clone() };
         let id = agent.id.clone();
         let res = driver.prompt(&text, &ctx, &mut |e| self.emit_turn_event(&id, e)).await;
-        if !driver.alive() {
-            self.drivers.lock().await.remove(&agent.id);
-        }
+        if !driver.alive() { self.drivers.lock().await.remove(key); }
         let reply = res?;
         let sid = driver.session_id();
-        if !sid.is_empty() && sid != agent.session_id {
-            self.store.set_session_id(&agent.id, &sid)?;
-        }
+        if primary && !sid.is_empty() && sid != agent.session_id { self.store.set_session_id(&agent.id, &sid)?; }
         Ok(reply)
     }
 }

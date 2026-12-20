@@ -1,0 +1,39 @@
+import { StrictMode, useEffect, useSyncExternalStore } from "react";
+import { createRoot } from "react-dom/client";
+import "./styles.css";
+import { AuditDialog } from "./audit-dialog";
+import { AgentPanel } from "./agent-panel";
+import { Header } from "./header";
+import { KeysDialog } from "./keys-dialog";
+import { useUi } from "./store";
+import { Sidebar } from "./sidebar";
+
+/** React islands: the rest of the app is plain TypeScript, so screens move over one at a time.
+ *  They open through these functions and share nothing else with it. */
+type Open = { keys: boolean; audit: boolean };
+let state: Open = { keys: false, audit: false };
+const subs = new Set<() => void>();
+const set = (p: Partial<Open>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
+export const openKeys = () => set({ keys: true });
+export const openAudit = () => set({ audit: true });
+
+function App() {
+  const panelOpen = useUi((s) => s.panel.open);
+  useEffect(() => { document.getElementById("panel")?.classList.toggle("open", panelOpen); }, [panelOpen]);
+  const s = useSyncExternalStore((f) => (subs.add(f), () => subs.delete(f)), () => state);
+  return (
+    <>
+      <KeysDialog open={s.keys} onOpenChange={(keys) => set({ keys })} />
+      <AuditDialog open={s.audit} onOpenChange={(audit) => set({ audit })} />
+    </>
+  );
+}
+
+export function mountUi(): void {
+  const el = document.getElementById("react-root");
+  if (el) createRoot(el).render(<StrictMode><App /></StrictMode>);
+  for (const [id, C] of [["side-root", Sidebar], ["hdr-root", Header], ["panel-root", AgentPanel]] as const) {
+    const t = document.getElementById(id);
+    if (t) createRoot(t).render(<StrictMode><C /></StrictMode>);
+  }
+}
