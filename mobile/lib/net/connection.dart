@@ -9,6 +9,7 @@ import '../protocol/codec.dart';
 import '../protocol/frame.dart';
 import '../protocol/secure.dart';
 import 'backoff.dart';
+import 'direct.dart';
 import 'credentials.dart';
 import 'network.dart';
 import 'pairing.dart';
@@ -56,6 +57,12 @@ class RemoteConnection extends ChangeNotifier {
   /// Always use the relay (tests, or a user who knows their network blocks the other path).
   final bool forceRelay;
 
+  /// Makes one direct (WebRTC) attempt. When null the direct path is not used.
+  final DirectDialer Function()? directDialer;
+
+  /// How long the direct path gets to open before the relay is used instead.
+  final Duration directTimeout;
+
   RemoteConnection(
     this.cred, {
     http.Client? client,
@@ -65,6 +72,8 @@ class RemoteConnection extends ChangeNotifier {
     this.pingEvery = const Duration(seconds: 20),
     this.relayAfter = 2,
     this.forceRelay = false,
+    this.directDialer,
+    this.directTimeout = const Duration(seconds: 4),
   })  : _http = client ?? http.Client(),
         _net = network ?? ConnectivityPlusWatcher(),
         _backoff = backoff ?? Backoff();
@@ -75,6 +84,11 @@ class RemoteConnection extends ChangeNotifier {
   /// Whether the current (or last) connection runs over the relay. One path is picked before authenticating and
   /// kept for the whole session.
   bool viaRelay = false;
+
+  /// Whether the current (or last) connection is a direct WebRTC channel.
+  bool viaDirect = false;
+  int _directFailures = 0;
+  DirectLink? _direct;
   int _pathFailures = 0;
 
   LinkState state = LinkState.connecting;
@@ -119,12 +133,11 @@ class RemoteConnection extends ChangeNotifier {
   void reconnectNow() {
     if (_closed || state == LinkState.unpaired) return;
     _backoff.reset();
+    _directFailures = 0; // a new network may allow what the old one did not
     _kick = true;
     final w = _wake;
     if (w != null && !w.isCompleted) w.complete();
-    try {
-      _ws?.sink.close(); // ends the read loop, which makes the main loop connect again
-    } catch (_) {}
+    _endSession(); // ends the read loop, which makes the main loop connect again
   }
 
   /// The app came back to the front. A connection can have died while the phone slept without anyone
@@ -203,8 +216,10 @@ class RemoteConnection extends ChangeNotifier {
     if (tr.statusCode != 200) throw RemoteException('The account service refused (${tr.statusCode}).');
     final ticket = (jsonDecode(tr.body) as Map)['ticket'] as String;
 
-    final relay = forceRelay || _pathFailures >= relayAfter;
-    viaRelay = relay;
+    var relay = forceRelay || _pathFailures >= relayAfter;
+    var direct = false;
+    viaRelay = false;
+    viaDirect = false;
 
     // The ping is what notices a dead path: if no answer comes, dart:io closes the socket.
     Future<WebSocketChannel> open(String url, String what) async {
@@ -238,12 +253,48 @@ class RemoteConnection extends ChangeNotifier {
     Future<Map<String, dynamic>> read(String what) async {
       final j = await nextOn(incoming, what);
       if (j['type'] == 'error') refused(j);
-      if (relay) return j;
+      if (relay || direct) return j;
       if (j['type'] != 'msg') throw RemoteException('Unexpected reply from the desktop.');
       return Map<String, dynamic>.from(j['data'] as Map);
     }
 
-    if (!relay) {
+    // TURN credentials for the direct path arrive with Signal's `ready`
+    final turn = m['turn'];
+    if (directDialer != null && !forceRelay && _directFailures < 2) {
+      final dialer = directDialer!();
+      try {
+        final servers = <Map<String, dynamic>>[
+          if (turn is Map && turn['urls'] is List && turn['username'] != null)
+            {'urls': List<String>.from(turn['urls'] as List), 'username': turn['username'], 'credential': turn['credential']},
+        ];
+        final offer = await dialer.offer(servers, const Duration(seconds: 3));
+        sig.sink.add(jsonEncode({'type': 'msg', 'data': {'t': 'rtc_offer', 'sdp': offer}}));
+        Map<String, dynamic> a;
+        while (true) {
+          a = await nextOn(sigIn, 'the desktop');
+          if (a['type'] == 'error') refused(a);
+          if (a['type'] == 'msg' && a['data']?['t'] == 'rtc_answer') break; // the desktop's challenge over Signal is not for us
+        }
+        _direct = await dialer.accept(Map<String, dynamic>.from(a['data']['sdp'] as Map), directTimeout);
+        direct = true;
+      } on HostOffline {
+        await dialer.close();
+        rethrow;
+      } catch (_) {
+        await dialer.close(); // no direct path on this network; the relay is next, in this same attempt
+        _directFailures++;
+        relay = true;
+      }
+    }
+    viaDirect = direct;
+    viaRelay = relay && !direct;
+
+    if (direct) {
+      final link = _direct!;
+      incoming = StreamIterator<dynamic>(link.messages);
+      sendData = (d) => link.sendText(jsonEncode(d));
+      _sendRec = (rec) => link.sendBinary(rec);
+    } else if (!relay) {
       _ws = sig;
       incoming = sigIn;
       sendData = (d) => sig.sink.add(jsonEncode({'type': 'msg', 'data': d}));
@@ -287,8 +338,8 @@ class RemoteConnection extends ChangeNotifier {
     _set(LinkState.online);
 
     // While relayed, Signal stays open only to tell us about revocation: a close there ends the session too.
-    if (relay) {
-      unawaited(sigIn.moveNext().then((_) => _ws?.sink.close(), onError: (_) => _ws?.sink.close()));
+    if (relay || direct) {
+      unawaited(sigIn.moveNext().then((_) => _endSession(), onError: (_) => _endSession()));
     }
 
     final done = Completer<void>();
@@ -303,8 +354,8 @@ class RemoteConnection extends ChangeNotifier {
       if (cur is String) {
         final msg = jsonDecode(cur) as Map<String, dynamic>;
         if (msg['type'] == 'error' || msg['type'] == 'closed') break;
-        if (!relay && msg['type'] == 'msg' && msg['data']?['t'] == 'rec') onRecord(msg['data']['d'] as String);
-      } else if (relay && cur is List<int>) {
+        if (!relay && !direct && msg['type'] == 'msg' && msg['data']?['t'] == 'rec') onRecord(msg['data']['d'] as String);
+      } else if ((relay || direct) && cur is List<int>) {
         onRecord(b64(Uint8List.fromList(cur)));
       }
       if (done.isCompleted) break;
@@ -340,11 +391,19 @@ class RemoteConnection extends ChangeNotifier {
     });
   }
 
-  void _teardown() {
-    _chan = null;
+  /// Close whatever carries the records (relay or Signal socket, or the direct channel).
+  void _endSession() {
     try {
       _ws?.sink.close();
     } catch (_) {}
+    final d = _direct;
+    if (d != null) unawaited(d.close());
+  }
+
+  void _teardown() {
+    _chan = null;
+    _endSession();
+    _direct = null;
     _ws = null;
     try {
       _sig?.sink.close();

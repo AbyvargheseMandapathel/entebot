@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../net/connection.dart';
+import '../net/direct.dart';
 import '../net/credentials.dart';
 import 'agents_screen.dart';
 import 'pair_screen.dart';
@@ -48,7 +49,7 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
 
   void _attach(Credentials c) {
     _cred = c;
-    _conn = RemoteConnection(c)..start();
+    _conn = RemoteConnection(c, directDialer: FlutterWebRtcDialer.new)..start();
     _conn!.addListener(_watch);
   }
 

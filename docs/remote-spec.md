@@ -67,7 +67,10 @@ Data never passes through the account service. Signal sees only sizes and timing
   or the phone leaving) the host ends the direct session, since no bytes pass through Signal.
 - Host settings: `ENTE_RTC_BIND` (local `ip:port` list, default the LAN address) and `ENTE_STUN`
   (STUN URLs, default none: nothing is asked of a third party unless set). TURN is phase 5.
-- Host uses the `webrtc` crate 0.21 (async, tokio runtime).
+- Host uses the `webrtc` crate 0.21 (async, tokio runtime). The phone uses `flutter_webrtc`.
+- Phone order: direct first (offer gathered up to 3 s, channel must open within 4 s), then the relay in the same attempt,
+  then Signal's own path after repeated failures. After 2 failed direct attempts it skips direct until the network changes.
+  TURN credentials come from Signal's `ready` message.
 
 ## Relay fallback
 - The phone sends `{"type":"relay_request"}` on its authenticated `/signal` connection. Signal
