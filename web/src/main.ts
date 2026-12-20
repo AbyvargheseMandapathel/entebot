@@ -14,7 +14,7 @@ type Ev =
   | { type: "permission"; agent_id: string; request_id: string; title: string; options: PermOption[] }
   | { type: "permission_resolved"; agent_id: string; request_id: string }
   | { type: "error"; agent_id: string; error: string }
-  | { type: "browser"; open: boolean };
+  | { type: "browser"; agent_id: string; open: boolean };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = (id: string) => $<HTMLInputElement>(id);
@@ -366,7 +366,7 @@ async function openPanel(a: Agent | null) {
   field("pn").value = a?.name ?? "";
   $<HTMLSelectElement>("pb").value = a?.backend ?? "default";
   $<HTMLSelectElement>("pa").value = a?.access ?? "full";
-  $<HTMLInputElement>("pbr").checked = a?.browser ?? false;
+  $<HTMLInputElement>("pbr").checked = a?.browser ?? browserAvailable; // new desktop agents get the browser by default
   $("brow").hidden = !browserAvailable;
   field("pm").value = a?.model ?? "";
   field("pc").value = a?.command ?? "";
@@ -442,7 +442,7 @@ $("down").onclick = toBottom;
 // One SSE stream drives all UI updates, the server is the source of truth.
 new EventSource("/api/events").onmessage = (e) => {
   const ev = JSON.parse(e.data) as Ev;
-  if (ev.type === "browser") { if (ev.open && browserAvailable) setBrowser(true); return; }
+  if (ev.type === "browser") { if (ev.open && browserAvailable && ev.agent_id === current?.id) setBrowser(true); return; }
   if (ev.type === "thinking") {
     if (ev.on) working.add(ev.agent_id); else working.delete(ev.agent_id);
     if (ev.agent_id === current?.id) paintHeader(current);
@@ -467,19 +467,22 @@ const post = (path: string, body: unknown) =>
 
 function placeBrowser(): void {
   const r = $("bview").getBoundingClientRect();
-  const key = browserOpen && r.width > 40 ? [r.x, r.y, r.width, r.height].map(Math.round).join(",") : "hidden";
+  // Each agent has its own browser: the agent id is part of the key, so switching agents swaps the view.
+  const agent = current?.id;
+  if (!agent) return;
+  const key = browserOpen && r.width > 40 ? `${agent}:` + [r.x, r.y, r.width, r.height].map(Math.round).join(",") : `${agent}:hidden`;
   if (key === placed) return;
   placed = key;
-  void post("/api/browser/layout", key === "hidden" ? { visible: false } : { visible: true, x: r.x, y: r.y, width: r.width, height: r.height });
+  void post("/api/browser/layout", { agent, ...(browserOpen && r.width > 40 ? { visible: true, x: r.x, y: r.y, width: r.width, height: r.height } : { visible: false }) });
 }
 // The panel animates and other panels shift it, so just compare its position a few times a second.
 setInterval(() => { if (browserAvailable) placeBrowser(); }, 200);
 
 async function refreshBrowserUrl(): Promise<void> {
-  if (!browserOpen || document.activeElement === $("burl")) return;
+  if (!browserOpen || !current || document.activeElement === $("burl")) return;
   try {
-    const s = (await (await fetch("/api/browser/state")).json()) as { url: string | null };
-    if (s.url && s.url !== "about:blank") field("burl").value = s.url;
+    const s = (await (await fetch(`/api/browser/state?agent=${encodeURIComponent(current.id)}`)).json()) as { url: string | null };
+    field("burl").value = s.url && s.url !== "about:blank" ? s.url : "";
   } catch { /* the address bar just keeps its text */ }
 }
 setInterval(() => void refreshBrowserUrl(), 1000);
@@ -492,7 +495,7 @@ function setBrowser(open: boolean): void {
 }
 $("bbtn").onclick = () => setBrowser(!browserOpen);
 $("bclose").onclick = () => setBrowser(false);
-const act = (action: string, url?: string) => post("/api/browser/go", { action, url });
+const act = (action: string, url?: string) => (current ? post("/api/browser/go", { agent: current.id, action, url }) : Promise.resolve());
 $("bback").onclick = () => void act("back");
 $("bfwd").onclick = () => void act("forward");
 $("breload").onclick = () => void act("reload");

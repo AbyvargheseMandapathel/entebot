@@ -22,7 +22,7 @@ fn main() {
             let port = listener.local_addr()?.port();
             // Agents reach the browser through this server's MCP endpoint.
             rt.set_mcp_base(format!("http://127.0.0.1:{port}"));
-            rt.set_browser(Arc::new(browser::TauriBrowser::new(app.handle().clone(), data.join("browser-profile"))));
+            rt.set_browser(Arc::new(browser::TauriBrowsers::new(app.handle().clone(), data.join("browsers"))));
             std::thread::spawn(move || {
                 tokio::runtime::Runtime::new().unwrap().block_on(async move {
                     let l = tokio::net::TcpListener::from_std(listener).unwrap();

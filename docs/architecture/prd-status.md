@@ -15,6 +15,7 @@ Principle: the model proposes, the policy engine authorizes, the runtime execute
 | Docker sandbox supervisor, network/resource limits (§11) | Not started | |
 | Native computer daemon + private IPC (§9) | Not started | |
 | Own agent loop, model providers, planner, scheduler, memory (§7, §8, §19, §20) | Not started | |
+| Browser tool calls authorized by the policy engine (risk-classified, private-network block, page-content taint, audited) | Done | `crates/core/src/browser.rs` |
 | MCP gateway through the dispatcher (§16) | Partial: browser MCP tools only | |
 | Cross-platform CI, packaging (§29 phase 9) | Partial | |
 

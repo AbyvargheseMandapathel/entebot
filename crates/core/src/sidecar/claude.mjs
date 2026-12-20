@@ -1,0 +1,89 @@
+// Ente's Claude sidecar. Runs one Claude Agent SDK session per Ente agent, signed in with the user's
+// own Claude account, and talks to Ente over JSON lines on stdio. It is deliberately isolated from the
+// user's Claude Code setup: no user MCP servers, no user/project settings, no scheduling tools.
+// Every permission question goes to Ente (its policy engine and the user); nothing is decided here.
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+import readline from "node:readline";
+
+const send = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+const sdkDir = process.env.ENTE_SDK_DIR;
+if (!sdkDir) { send({ t: "error", message: "ENTE_SDK_DIR is not set" }); process.exit(2); }
+let query;
+try {
+  ({ query } = await import(pathToFileURL(join(sdkDir, "node_modules", "@anthropic-ai", "claude-agent-sdk", "sdk.mjs")).href));
+} catch (e) {
+  send({ t: "error", message: `Claude Agent SDK is not installed: ${e.message}. Open Settings and press Install.` });
+  process.exit(2);
+}
+
+// Claude's own scheduling, agent-spawning and host-integration tools: Ente is the host here.
+const DISALLOWED = ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "ListAgents", "Workflow",
+  "PushNotification", "ReportFindings", "DesignSync"];
+const BROWSER_PREFIX = "mcp__ente-browser__";
+const NOTE = "You run inside Ente. To browse the web use the browser_* tools: they open Ente's own browser panel. Never launch the system browser or a shell command to open a page.";
+
+const pending = new Map(); // permission id -> resolve
+let nextId = 1;
+let abort = null;
+
+function ask(tool, input) {
+  const id = nextId++;
+  const text = (() => { try { return JSON.stringify(input); } catch { return ""; } })();
+  send({ t: "permission", id, tool, input: text.length > 300 ? text.slice(0, 300) + "..." : text });
+  return new Promise((resolve) => pending.set(id, resolve));
+}
+
+async function turn(m) {
+  abort = new AbortController();
+  let session = m.resume || "", text = "";
+  const options = {
+    cwd: m.cwd,
+    ...(m.model ? { model: m.model } : {}),
+    ...(m.resume ? { resume: m.resume } : {}),
+    systemPrompt: { type: "preset", preset: "claude_code", append: m.browser ? NOTE : "" },
+    settingSources: [],               // ignore the user's own Claude Code settings
+    strictMcpConfig: true,            // ... and their MCP servers
+    permissionMode: "default",
+    persistSession: true,
+    disallowedTools: DISALLOWED,
+    abortController: abort,
+    mcpServers: m.mcp_url ? { "ente-browser": { type: "http", url: m.mcp_url, alwaysLoad: true } } : {},
+    canUseTool: async (tool, input, { signal }) => {
+      // Browser calls are authorized by Ente's policy engine inside the MCP endpoint itself.
+      if (tool.startsWith(BROWSER_PREFIX)) return { behavior: "allow", updatedInput: input };
+      const verdict = ask(tool, input);
+      const aborted = new Promise((r) => signal?.addEventListener("abort", () => r({ allow: false, message: "cancelled" })));
+      const r = await Promise.race([verdict, aborted]);
+      return r.allow ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: r.message || "The user declined this action." };
+    },
+  };
+  try {
+    for await (const msg of query({ prompt: m.text, options })) {
+      if (msg.session_id) { if (msg.session_id !== session) { session = msg.session_id; send({ t: "session", id: session }); } }
+      if (msg.type === "assistant") {
+        for (const c of msg.message?.content ?? []) {
+          if (c.type === "tool_use") send({ t: "tool_use", name: c.name });
+          if (c.type === "text") text += c.text;
+        }
+      } else if (msg.type === "result") {
+        if (msg.subtype === "success") { send({ t: "result", text: msg.result || text }); return; }
+        send({ t: "error", message: (msg.errors || []).join("; ") || `turn ended: ${msg.subtype}` }); return;
+      }
+    }
+    send({ t: "result", text });
+  } catch (e) {
+    send(abort.signal.aborted ? { t: "result", text: "(cancelled)" } : { t: "error", message: String(e?.message || e) });
+  } finally { abort = null; for (const [, r] of pending) r({ allow: false, message: "turn ended" }); pending.clear(); }
+}
+
+const rl = readline.createInterface({ input: process.stdin });
+let chain = Promise.resolve();
+rl.on("line", (line) => {
+  let m; try { m = JSON.parse(line); } catch { return; }
+  if (m.t === "prompt") chain = chain.then(() => turn(m));
+  else if (m.t === "permission_result") { const r = pending.get(m.id); if (r) { pending.delete(m.id); r({ allow: !!m.allow, message: m.message }); } }
+  else if (m.t === "cancel") abort?.abort();
+});
+rl.on("close", () => { abort?.abort(); process.exit(0); });
+send({ t: "ready" });

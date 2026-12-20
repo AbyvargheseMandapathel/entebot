@@ -44,6 +44,8 @@ impl Store {
                 c.execute(&format!("ALTER TABLE agents ADD COLUMN {col} TEXT NOT NULL DEFAULT {def}"), [])?;
             }
         }
+        // The `claude -p` backend was removed: those agents move to the Claude Code (ACP) backend and start a fresh session.
+        c.execute("UPDATE agents SET backend='claude-code', session_id='' WHERE backend='claude-cli'", [])?;
         Ok(Self(Mutex::new(c)))
     }
 

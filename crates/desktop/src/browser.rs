@@ -2,40 +2,74 @@
 //! Chrome DevTools Protocol (WebView2 on Windows). The profile is separate from the Ente window's,
 //! so the debugging port (random, loopback only) never exposes the app's own UI.
 use async_trait::async_trait;
-use ente_core::browser::{Bounds, Browser};
+use ente_core::browser::{Bounds, Browser, BrowserHost};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::{path::PathBuf, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
 use tauri::{webview::WebviewBuilder, AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl};
 use tokio_tungstenite::tungstenite::Message;
 
+/// One browser per agent: its own webview, profile folder (cookies, storage, cache) and debugging
+/// port. Agents never share a session. Only the browser of the agent you are looking at is shown.
+pub struct TauriBrowsers {
+    app: AppHandle,
+    root: PathBuf,
+    views: Mutex<HashMap<String, Arc<TauriBrowser>>>,
+}
+
+impl TauriBrowsers {
+    pub fn new(app: AppHandle, root: PathBuf) -> Self { Self { app, root, views: Default::default() } }
+}
+
+/// Agent ids are UUIDs, but they end up in a folder name and a window label: keep only safe characters.
+fn safe_id(id: &str) -> String { id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect() }
+
+#[async_trait]
+impl BrowserHost for TauriBrowsers {
+    fn for_agent(&self, agent_id: &str) -> Arc<dyn Browser> {
+        let id = safe_id(agent_id);
+        let mut v = self.views.lock().unwrap();
+        v.entry(id.clone()).or_insert_with(|| Arc::new(TauriBrowser::new(self.app.clone(), format!("browser-{id}"), self.root.join(&id)))).clone()
+    }
+
+    async fn set_layout(&self, agent_id: &str, bounds: Option<Bounds>) -> anyhow::Result<()> {
+        let id = safe_id(agent_id);
+        // Hide everyone else first, so two browsers never overlap in the panel.
+        let others: Vec<String> = self.views.lock().unwrap().keys().filter(|k| **k != id).cloned().collect();
+        for o in others { if let Some(v) = self.app.get_webview(&format!("browser-{o}")) { let _ = v.hide(); } }
+        self.for_agent(agent_id).set_bounds(bounds).await
+    }
+}
+
 pub struct TauriBrowser {
     app: AppHandle,
+    label: String,
     profile: PathBuf,
     port: tokio::sync::Mutex<Option<u16>>,
 }
 
 impl TauriBrowser {
-    pub fn new(app: AppHandle, profile: PathBuf) -> Self {
-        Self { app, profile, port: Default::default() }
+    fn new(app: AppHandle, label: String, profile: PathBuf) -> Self {
+        Self { app, label, profile, port: Default::default() }
     }
 
     /// Create the browser view inside the main window if it is missing. It starts hidden;
     /// the web UI places it over its browser panel (`set_bounds`).
     fn ensure_view(&self) -> anyhow::Result<()> {
-        if self.app.get_webview("browser").is_some() { return Ok(()); }
-        let main = self.app.get_webview_window("main").ok_or_else(|| anyhow::anyhow!("the main window is not open"))?;
+        if self.app.get_webview(&self.label).is_some() { return Ok(()); }
+        // A window that holds several webviews is no longer a "webview window": look it up as a plain window.
+        let main = self.app.get_window("main").ok_or_else(|| anyhow::anyhow!("the main window is not open"))?;
         let _ = std::fs::create_dir_all(&self.profile);
         let _ = std::fs::remove_file(self.profile.join("EBWebView").join("DevToolsActivePort"));
         #[allow(unused_mut)]
-        let mut b = WebviewBuilder::new("browser", WebviewUrl::External("about:blank".parse()?));
+        let mut b = WebviewBuilder::new(self.label.as_str(), WebviewUrl::External("about:blank".parse()?));
         #[cfg(windows)]
         {
             // Own profile, so the debugging port never exposes the Ente window itself.
             b = b.data_directory(self.profile.clone())
                 .additional_browser_args("--remote-debugging-port=0 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
         }
-        let view = main.as_ref().window().add_child(b, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))?;
+        let view = main.add_child(b, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))?;
         view.hide()?;
         Ok(())
     }
@@ -118,19 +152,19 @@ impl Browser for TauriBrowser {
         match b {
             Some(b) => {
                 self.ensure_view()?;
-                if let Some(v) = self.app.get_webview("browser") {
+                if let Some(v) = self.app.get_webview(&self.label) {
                     v.set_position(LogicalPosition::new(b.x, b.y))?;
                     v.set_size(LogicalSize::new(b.width.max(1.0), b.height.max(1.0)))?;
                     v.show()?;
                 }
             }
-            None => { if let Some(v) = self.app.get_webview("browser") { v.hide()?; } }
+            None => { if let Some(v) = self.app.get_webview(&self.label) { v.hide()?; } }
         }
         Ok(())
     }
 
     async fn current(&self) -> Option<(String, String)> {
-        self.app.get_webview("browser")?;
+        self.app.get_webview(&self.label)?;
         let v = self.eval("location.href + '\\n' + document.title").await.ok()?;
         let s = v.as_str()?;
         let (u, t) = s.split_once('\n').unwrap_or((s, ""));

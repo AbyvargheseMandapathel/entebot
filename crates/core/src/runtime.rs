@@ -16,7 +16,7 @@ pub struct Runtime {
     /// Parent folder for agent workspaces created without an explicit path.
     pub workspaces: std::path::PathBuf,
     /// The desktop app's browser window, when there is one.
-    browser: std::sync::RwLock<Option<Arc<dyn crate::browser::Browser>>>,
+    browser: std::sync::RwLock<Option<Arc<dyn crate::browser::BrowserHost>>>,
     /// Base URL of this server (`http://127.0.0.1:port`), set once it is listening.
     mcp_base: std::sync::RwLock<Option<String>>,
     /// agent id -> secret path segment of its MCP endpoint, so one agent cannot use another's.
@@ -43,8 +43,10 @@ impl Runtime {
         })
     }
 
-    pub fn set_browser(&self, b: Arc<dyn crate::browser::Browser>) { *self.browser.write().unwrap() = Some(b); }
-    pub fn browser(&self) -> Option<Arc<dyn crate::browser::Browser>> { self.browser.read().unwrap().clone() }
+    pub fn set_browser(&self, b: Arc<dyn crate::browser::BrowserHost>) { *self.browser.write().unwrap() = Some(b); }
+    pub fn browser(&self) -> Option<Arc<dyn crate::browser::BrowserHost>> { self.browser.read().unwrap().clone() }
+    /// This agent's own browser, when the app has a browser host.
+    pub fn browser_for(&self, agent_id: &str) -> Option<Arc<dyn crate::browser::Browser>> { self.browser().map(|h| h.for_agent(agent_id)) }
     pub fn set_mcp_base(&self, url: String) { *self.mcp_base.write().unwrap() = Some(url); }
 
     /// The agent that owns an MCP endpoint token.
@@ -64,6 +66,7 @@ impl Runtime {
     /// Persist the user message, then wake the agent's worker. Messages are
     /// saved before processing, so a crash never loses a queued request.
     pub async fn send(self: &Arc<Self>, agent_id: &str, text: &str) -> anyhow::Result<()> {
+        self.broker.clear_untrusted(agent_id); // the user is steering again
         let m = self.store.add_message(agent_id, "user", text)?;
         let _ = self.events.send(Event::Message(m));
         let mut qs = self.queues.lock().await;
@@ -113,9 +116,7 @@ impl Runtime {
         let list = if backend == "default" {
             self.provider.list_models().await?
         } else {
-            // `claude -p` has no model listing; the Claude Code adapter names the same models.
-            let probe_id = if backend == "claude-cli" { "claude-code" } else { backend };
-            let cmd = if backend == "claude-cli" { backends::command_for(probe_id, "") } else { backends::command_for(probe_id, command) }
+            let cmd = backends::command_for(backend, command)
                 .ok_or_else(|| anyhow::anyhow!("unknown backend `{backend}`"))?;
             if let Some(prog) = cmd.split_whitespace().next().filter(|p| !p.contains(['/', '\\'])) {
                 if !backends::on_path(prog) { anyhow::bail!("`{prog}` is not installed or not on PATH"); }
@@ -157,38 +158,34 @@ impl Runtime {
         if let Some(d) = self.drivers.lock().await.get(&agent.id).filter(|d| d.alive()) {
             return Ok(d.clone());
         }
-        let backend = backends::BACKENDS.iter().find(|b| b.id == agent.backend)
-            .ok_or_else(|| anyhow::anyhow!("unknown backend `{}`", agent.backend))?;
+        if !backends::BACKENDS.iter().any(|b| b.id == agent.backend) { anyhow::bail!("unknown backend `{}`", agent.backend); }
         // ACP requires an absolute cwd; older agents may have a relative path stored.
         let ws = std::path::absolute(&agent.workspace)?;
         let resume = Some(agent.session_id.as_str()).filter(|s| !s.is_empty());
-        let driver: Arc<dyn Driver> = if backend.protocol == "claude-cli" {
-            let program = crate::cli::resolve_program(&agent.command).ok_or_else(|| {
-                anyhow::anyhow!("`claude` was not found on PATH or in the VS Code Claude Code extension. Open Settings and press Install, or set a custom command for this agent.")
-            })?;
-            let mut d = crate::cli::CliDriver::new(program, ws, agent.model.clone(), agent.session_id.clone());
-            if let Some(url) = self.mcp_url_for(agent) {
-                // `claude` reads MCP servers from a file; it holds the endpoint secret, so keep it in our data folder.
-                let dir = self.workspaces.parent().map(|p| p.join("mcp")).unwrap_or_else(|| "mcp".into());
-                std::fs::create_dir_all(&dir)?;
-                let f = std::path::absolute(dir.join(format!("{}.json", agent.id)))?;
-                std::fs::write(&f, serde_json::json!({"mcpServers": {"ente-browser": {"type": "http", "url": url}}}).to_string())?;
-                d = d.with_mcp_config(f);
+        let backend = backends::BACKENDS.iter().find(|b| b.id == agent.backend).expect("checked above");
+        if backend.protocol == "sdk" {
+            if !backends::catalog().iter().any(|b| b.backend.id == backend.id && b.installed) {
+                anyhow::bail!("Claude (your account, SDK) is not installed. Open Settings and press Install (needs Node.js).");
             }
-            Arc::new(d)
-        } else {
-            let cmd = backends::command_for(&agent.backend, &agent.command)
-                .ok_or_else(|| anyhow::anyhow!("unknown backend `{}`", agent.backend))?;
-            if let Some(prog) = cmd.split_whitespace().next().filter(|p| !p.contains(['/', '\\'])) {
-                if !backends::on_path(prog) {
-                    anyhow::bail!("`{prog}` is not installed. Open Settings and press Install next to the backend (or set a custom command for this agent), then try again.");
-                }
+            let dir = backends::runtime_dir(backend.id).ok_or_else(|| anyhow::anyhow!("runtime folder is not configured"))?;
+            let driver: Arc<dyn Driver> = Arc::new(crate::sdk::SdkClient::start(&dir, &ws, resume, self.mcp_url_for(agent)).await?);
+            return self.finish_driver(agent, driver).await;
+        }
+        let cmd = backends::command_for(&agent.backend, &agent.command)
+            .ok_or_else(|| anyhow::anyhow!("unknown backend `{}`", agent.backend))?;
+        if let Some(prog) = cmd.split_whitespace().next().filter(|p| !p.contains(['/', '\\'])) {
+            if !backends::on_path(prog) {
+                anyhow::bail!("`{prog}` is not installed. Open Settings and press Install next to the backend (or set a custom command for this agent), then try again.");
             }
-            let mcp: Vec<serde_json::Value> = self.mcp_url_for(agent).into_iter()
-                .map(|url| serde_json::json!({"type": "http", "name": "ente-browser", "url": url, "headers": []}))
-                .collect();
-            Arc::new(AcpClient::start_with(&cmd, &ws, resume, mcp).await?)
-        };
+        }
+        let mcp: Vec<serde_json::Value> = self.mcp_url_for(agent).into_iter()
+            .map(|url| serde_json::json!({"type": "http", "name": "ente-browser", "url": url, "headers": []}))
+            .collect();
+        let driver: Arc<dyn Driver> = Arc::new(AcpClient::start_with(&cmd, &ws, resume, mcp).await?);
+        self.finish_driver(agent, driver).await
+    }
+
+    async fn finish_driver(&self, agent: &crate::Agent, driver: Arc<dyn Driver>) -> anyhow::Result<Arc<dyn Driver>> {
         if !agent.model.is_empty() {
             if let Err(e) = driver.set_model(&agent.model).await {
                 self.emit_turn_event(&agent.id, TurnEvent::Note { text: format!("could not set model `{}`: {e}", agent.model) });

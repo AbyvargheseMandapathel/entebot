@@ -30,6 +30,23 @@ pub trait Browser: Send + Sync {
     async fn press_enter(&self) -> anyhow::Result<()> { anyhow::bail!("not supported") }
 }
 
+/// Gives every agent its own browser (own profile, cookies and tabs), so tasks never share a session.
+#[async_trait::async_trait]
+pub trait BrowserHost: Send + Sync {
+    /// The browser that belongs to `agent_id`, created on first use.
+    fn for_agent(&self, agent_id: &str) -> Arc<dyn Browser>;
+    /// Show `agent_id`'s browser at `bounds` (or hide it) and hide every other agent's browser.
+    async fn set_layout(&self, agent_id: &str, bounds: Option<Bounds>) -> anyhow::Result<()> {
+        self.for_agent(agent_id).set_bounds(bounds).await
+    }
+}
+
+/// A host that hands every agent the same browser. For tests and simple hosts.
+pub struct SingleBrowser(pub Arc<dyn Browser>);
+impl BrowserHost for SingleBrowser {
+    fn for_agent(&self, _agent_id: &str) -> Arc<dyn Browser> { self.0.clone() }
+}
+
 const SNAPSHOT_JS: &str = r#"(() => {
   const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[onclick],[contenteditable=""],[contenteditable=true]';
   document.querySelectorAll('[data-ente-ref]').forEach(e => e.removeAttribute('data-ente-ref'));
@@ -113,6 +130,44 @@ pub fn http_url(u: &str) -> Option<String> {
     (!u.is_empty()).then(|| format!("https://{u}"))
 }
 
+/// Risk, policy resource and a human title for one tool call.
+pub fn classify(name: &str, args: &Value) -> (ente_policy::Risk, String, String) {
+    use ente_policy::Risk::*;
+    match name {
+        "browser_navigate" => { let u = args["url"].as_str().and_then(http_url).unwrap_or_default(); (Medium, u.clone(), format!("Browser: open {u}")) }
+        "browser_click" => (Medium, format!("element {}", args["ref"]), format!("Browser: click element {}", args["ref"])),
+        "browser_type" if args["submit"].as_bool() == Some(true) => (High, format!("element {}", args["ref"]), "Browser: type into a field and submit".into()),
+        "browser_type" => (Medium, format!("element {}", args["ref"]), "Browser: type into a field".into()),
+        _ => (Low, "page".into(), format!("Browser: {}", name.trim_start_matches("browser_"))),
+    }
+}
+
+/// Destinations an agent may never open: this machine, private networks, cloud metadata. Ente's own
+/// server has no login, so a page-steered agent must not be able to reach it. Returns the reason.
+/// (A public DNS name that resolves to a private address is not caught here.)
+pub fn blocked_destination(url: &str) -> Option<&'static str> {
+    let rest = url.split_once("://")?.1;
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = auth.rsplit('@').next().unwrap_or("");
+    let host = if let Some(h) = hostport.strip_prefix('[') { h.split(']').next().unwrap_or("") } else { hostport.split(':').next().unwrap_or("") };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host.ends_with(".internal") || host == "metadata.google.internal" {
+        return Some("local and internal hosts are not allowed");
+    }
+    // Plain, decimal (2130706433) and hex (0x7f000001) IPv4 spellings are all normalised by browsers.
+    let v4 = host.parse::<std::net::Ipv4Addr>().ok().or_else(|| {
+        let n = if let Some(h) = host.strip_prefix("0x") { u32::from_str_radix(h, 16).ok() } else if !host.is_empty() && host.chars().all(|c| c.is_ascii_digit()) { host.parse::<u32>().ok() } else { None };
+        n.map(std::net::Ipv4Addr::from)
+    });
+    let blocked = match (v4, host.parse::<std::net::Ipv6Addr>().ok()) {
+        (Some(ip), _) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified() || ip.is_broadcast() || ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]),
+        (_, Some(ip)) => ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80
+            || ip.to_ipv4_mapped().is_some_and(|v| v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified()),
+        _ => false,
+    };
+    blocked.then_some("private, loopback and link-local addresses are not allowed")
+}
+
 /// Run one tool. Errors become tool results with `isError`, so the model can react to them.
 pub async fn call_tool(b: &dyn Browser, name: &str, args: &Value) -> Value {
     let res: anyhow::Result<Value> = async {
@@ -183,32 +238,47 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
         "tools/call" => {
             let name = req["params"]["name"].as_str().unwrap_or("");
             let args = &req["params"]["arguments"];
-            let Some(b) = rt.browser() else {
+            let Some(b) = rt.browser_for(agent_id) else {
                 return Some(reply(fail("The browser is only available in the Ente desktop app.")));
             };
-            // `claude -p` cannot ask for approval itself, so Ask-first agents are gated here.
-            // ACP agents raise their own permission requests for tool calls.
-            if matches!(name, "browser_navigate" | "browser_click" | "browser_type") {
-                if let Ok(Some(a)) = rt.store.agent(agent_id) {
-                    if a.access == "ask" && a.backend == "claude-cli" {
-                        let what = match name {
-                            "browser_navigate" => format!("Browser: open {}", args["url"].as_str().unwrap_or("")),
-                            "browser_click" => format!("Browser: click element {}", args["ref"]),
-                            _ => "Browser: type into a field".to_string(),
-                        };
-                        let opts = vec![
-                            crate::broker::PermissionOption { id: "allow".into(), name: "Allow".into(), kind: "allow_once".into() },
-                            crate::broker::PermissionOption { id: "reject".into(), name: "Reject".into(), kind: "reject_once".into() },
-                        ];
-                        if rt.broker.request(agent_id, "ask", &what, opts).await.as_deref() != Some("allow") {
-                            return Some(reply(fail("The user declined this browser action.")));
-                        }
-                    }
+            // Every browser action is authorized by the policy engine before it runs.
+            let agent = rt.store.agent(agent_id).ok().flatten();
+            let (access, workspace) = agent.as_ref().map(|a| (a.access.as_str(), a.workspace.as_str())).unwrap_or(("full", ""));
+            let (risk, resource, title) = classify(name, args);
+            if name == "browser_navigate" {
+                if let Some(reason) = args["url"].as_str().and_then(http_url).and_then(|u| blocked_destination(&u)) {
+                    rt.broker.audit_denied(agent_id, name, &resource, reason);
+                    return Some(reply(fail(format!("Blocked: {reason}."))));
                 }
             }
-            if name == "browser_navigate" { let _ = rt.events.send(crate::Event::Browser { open: true }); }
+            // ACP agents ask the user themselves for "Ask first"; Ente only adds its own checks on top.
+            let agent_asks_itself = access == "ask";
+            let auto = (access == "full" || agent_asks_itself).then_some(ente_policy::Risk::Medium);
+            let action = ente_policy::Action {
+                agent_id: agent_id.into(), tool: name.replace("browser_", "browser."), action: "invoke".into(), resource, workspace: workspace.into(),
+                mode: ente_policy::ExecMode::Sandbox, origin: ente_policy::Origin::Agent, risk,
+            };
+            if !rt.broker.authorize_tool(action, &title, auto).await {
+                return Some(reply(fail("This browser action was not approved (declined by the user or blocked by policy).")));
+            }
+            // Whatever the agent reads from a page may steer what it does next.
+            if matches!(name, "browser_snapshot" | "browser_screenshot") { rt.broker.mark_untrusted(agent_id); }
+            if name == "browser_navigate" { let _ = rt.events.send(crate::Event::Browser { agent_id: agent_id.to_string(), open: true }); }
             reply(call_tool(b.as_ref(), name, args).await)
         }
         _ => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("method `{method}` not supported")}}),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blocked_destination as b;
+    #[test] fn private_destinations_are_blocked_in_every_spelling() {
+        for u in ["http://localhost:8787/", "http://127.0.0.1/", "https://10.0.0.5/", "http://192.168.1.1", "http://172.20.0.1", "http://169.254.169.254/latest",
+                  "http://[::1]/", "http://2130706433/", "http://0x7f000001/", "http://0.0.0.0/", "http://user@127.0.0.1/", "http://foo.localhost/", "http://[::ffff:127.0.0.1]/",
+                  "http://metadata.google.internal/", "http://printer.local/", "http://127.0.0.1.:80/"] {
+            assert!(b(u).is_some(), "{u}");
+        }
+        for u in ["https://example.com/", "http://8.8.8.8/", "https://172.32.0.1/", "https://github.com/a?x=127.0.0.1"] { assert!(b(u).is_none(), "{u}"); }
+    }
 }

@@ -3,9 +3,9 @@ pub mod acp;
 pub mod backends;
 pub mod browser;
 pub mod broker;
-pub mod cli;
 pub mod driver;
 pub mod provider;
+pub mod sdk;
 pub mod runtime;
 pub mod store;
 
@@ -55,7 +55,7 @@ pub enum Event {
     PermissionResolved { agent_id: String, request_id: String },
     Error { agent_id: String, error: String },
     /// The agent started using the browser: clients should show the browser panel.
-    Browser { open: bool },
+    Browser { agent_id: String, open: bool },
 }
 
 /// One row of the per-agent event log.

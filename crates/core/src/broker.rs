@@ -37,13 +37,15 @@ pub struct Broker {
     engine: Mutex<Engine>,
     /// Tamper-evident record of every request and decision (in memory; rows also go to the event log).
     audit: Mutex<AuditLog>,
+    /// Agents that have read page content since the user last spoke.
+    tainted: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Broker {
     pub fn new(events: broadcast::Sender<Event>, store: Arc<Store>) -> Arc<Self> {
         // Resume the persisted chain so history survives restarts.
         let audit_rows = store.audit_load().unwrap_or_default();
-        Arc::new(Self { events, store, pending: Mutex::new(HashMap::new()), engine: Mutex::new(Engine::new(Policy::default())), audit: Mutex::new(AuditLog::from_entries(audit_rows)) })
+        Arc::new(Self { events, store, pending: Mutex::new(HashMap::new()), engine: Mutex::new(Engine::new(Policy::default())), audit: Mutex::new(AuditLog::from_entries(audit_rows)), tainted: Default::default() })
     }
 
     fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
@@ -90,9 +92,48 @@ impl Broker {
             workspace: String::new(), mode: ExecMode::Sandbox, origin: Origin::Agent,
             risk: if access == "ask" { Risk::Medium } else { Risk::Low },
         };
+        self.request_action(action, title, options, None).await
+    }
+
+    /// Mark that an agent has read page content: what it does next may be driven by that (untrusted) text.
+    pub fn mark_untrusted(&self, agent_id: &str) { self.tainted.lock().unwrap().insert(agent_id.into()); }
+    /// A new user message resets that: the user is steering again.
+    pub fn clear_untrusted(&self, agent_id: &str) { self.tainted.lock().unwrap().remove(agent_id); }
+    pub fn is_untrusted(&self, agent_id: &str) -> bool { self.tainted.lock().unwrap().contains(agent_id) }
+
+    /// Authorize a tool call. `auto_allow_up_to`: approval-level risks up to this are allowed without
+    /// asking (the agent's own "Full access" choice), but never for untrusted-origin or higher risks.
+    /// Returns true when the call may run.
+    pub async fn authorize_tool(&self, mut action: Action, title: &str, auto_allow_up_to: Option<Risk>) -> bool {
+        if self.is_untrusted(&action.agent_id) && action.risk >= Risk::Medium && action.origin == Origin::Agent
+            && matches!(action.tool.as_str(), "browser.navigate" | "browser.type") {
+            action.origin = Origin::UntrustedContent;
+        }
+        let opts = vec![
+            PermissionOption { id: "allow".into(), name: "Allow".into(), kind: "allow_once".into() },
+            PermissionOption { id: "reject".into(), name: "Reject".into(), kind: "reject_once".into() },
+        ];
+        self.request_action(action, title, opts, auto_allow_up_to).await.as_deref() == Some("allow")
+    }
+
+    /// Record a call refused before policy evaluation (hard blocks).
+    pub fn audit_denied(&self, agent_id: &str, tool: &str, resource: &str, reason: &str) {
+        self.record("tool_denied", serde_json::json!({"agent": agent_id, "tool": tool, "resource": resource, "reason": reason}));
+    }
+
+    async fn request_action(&self, action: Action, title: &str, options: Vec<PermissionOption>, auto_allow_up_to: Option<Risk>) -> Option<String> {
+        let agent_id = action.agent_id.clone();
+        let agent_id = agent_id.as_str();
         let digest = action.digest();
-        let verdict = self.engine.lock().unwrap().evaluate(&action, Self::now());
-        self.record("permission_evaluated", serde_json::json!({"agent": agent_id, "title": title, "digest": digest, "verdict": verdict}));
+        let mut verdict = self.engine.lock().unwrap().evaluate(&action, Self::now());
+        let mut auto = false;
+        if let Verdict::RequireApproval { risk, .. } = &verdict {
+            if auto_allow_up_to.is_some_and(|m| *risk <= m) && action.origin == Origin::Agent {
+                verdict = Verdict::Allow;
+                auto = true;
+            }
+        }
+        self.record("permission_evaluated", serde_json::json!({"agent": agent_id, "tool": action.tool, "title": title, "digest": digest, "origin": action.origin, "risk": action.risk, "auto_allowed_by_access": auto, "verdict": verdict}));
         match verdict {
             Verdict::Allow => return Self::least_permanent_allow(&options),
             Verdict::Deny { .. } | Verdict::RequireUserTakeover { .. } => {

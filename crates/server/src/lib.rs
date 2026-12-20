@@ -110,25 +110,27 @@ async fn browser_status(State(rt): State<App>) -> impl IntoResponse {
 }
 /// The web UI reports where its browser panel is, so the native view can sit on top of it.
 #[derive(Deserialize)]
-struct Layout { visible: bool, x: Option<f64>, y: Option<f64>, width: Option<f64>, height: Option<f64> }
+struct Layout { agent: String, visible: bool, x: Option<f64>, y: Option<f64>, width: Option<f64>, height: Option<f64> }
 async fn browser_layout(State(rt): State<App>, Json(l): Json<Layout>) -> Res<StatusCode> {
     let b = rt.browser().ok_or((StatusCode::CONFLICT, "the browser is only available in the desktop app".to_string()))?;
     let bounds = match (l.visible, l.x, l.y, l.width, l.height) {
         (true, Some(x), Some(y), Some(width), Some(height)) => Some(ente_core::browser::Bounds { x, y, width, height }),
         _ => None,
     };
-    b.set_bounds(bounds).await.map_err(err)?;
+    b.set_layout(&l.agent, bounds).await.map_err(err)?;
     Ok(StatusCode::NO_CONTENT)
 }
-async fn browser_state(State(rt): State<App>) -> impl IntoResponse {
-    let cur = match rt.browser() { Some(b) => b.current().await, None => None };
+#[derive(Deserialize)]
+struct StateQuery { agent: String }
+async fn browser_state(State(rt): State<App>, axum::extract::Query(q): axum::extract::Query<StateQuery>) -> impl IntoResponse {
+    let cur = match rt.browser_for(&q.agent) { Some(b) => b.current().await, None => None };
     Json(serde_json::json!({"url": cur.as_ref().map(|c| c.0.clone()), "title": cur.map(|c| c.1)}))
 }
 /// The user's own address bar and buttons: `go` (with `url`), `back`, `forward`, `reload`.
 #[derive(Deserialize)]
-struct Go { action: String, url: Option<String> }
+struct Go { agent: String, action: String, url: Option<String> }
 async fn browser_go(State(rt): State<App>, Json(g): Json<Go>) -> Res<StatusCode> {
-    let b = rt.browser().ok_or((StatusCode::CONFLICT, "the browser is only available in the desktop app".to_string()))?;
+    let b = rt.browser_for(&g.agent).ok_or((StatusCode::CONFLICT, "the browser is only available in the desktop app".to_string()))?;
     match g.action.as_str() {
         "go" => {
             let url = g.url.as_deref().and_then(ente_core::browser::http_url).ok_or((StatusCode::BAD_REQUEST, "enter an http or https address".to_string()))?;

@@ -14,7 +14,7 @@ pub struct Backend {
     pub label: &'static str,
     /// Shell command that starts the agent in ACP mode on stdio.
     pub command: &'static str,
-    /// "acp" (long-lived Agent Client Protocol process) or "claude-cli" (`claude -p` per turn).
+    /// Every backend speaks ACP: a long-lived Agent Client Protocol process on stdio.
     pub protocol: &'static str,
     /// How Ente can install the launcher: "npm", "uv", "none" (fetched on demand by npx) or
     /// "manual" (the vendor ships only an installer script; Ente shows the link instead).
@@ -36,8 +36,9 @@ const fn b(id: &'static str, label: &'static str, command: &'static str, protoco
 }
 
 pub const BACKENDS: &[Backend] = &[
+    // Claude Agent SDK in a Node sidecar: signs in with your own Claude account, isolated from your Claude Code setup.
+    b("claude-sdk", "Claude (your account, SDK)", "node", "sdk", "npm", "@anthropic-ai/claude-agent-sdk"),
     b("claude-code", "Claude Code", "npx -y @agentclientprotocol/claude-agent-acp", "acp", "none", ""),
-    b("claude-cli", "Claude CLI (claude -p)", "claude", "claude-cli", "npm", "@anthropic-ai/claude-code"),
     b("codex", "Codex", "npx -y @zed-industries/codex-acp", "acp", "none", ""),
     b("grok", "Grok CLI", "grok agent stdio", "acp", "manual", "https://x.ai/cli"),
     b("opencode", "OpenCode", "opencode acp", "acp", "npm", "opencode-ai"),
@@ -102,8 +103,16 @@ pub fn on_path(program: &str) -> bool {
     })
 }
 
+/// Folder of a managed install (`<runtimes>/<id>`), when the runtime root is configured.
+pub fn runtime_dir(id: &str) -> Option<PathBuf> {
+    RUNTIME_ROOT.get().map(|r| std::path::absolute(r.join(id)).unwrap_or_else(|_| r.join(id)))
+}
+
 fn is_installed(b: &Backend) -> bool {
-    if b.protocol == "claude-cli" { return crate::cli::resolve_program("").is_some(); }
+    if b.protocol == "sdk" {
+        // Needs Node.js plus the SDK package in the managed folder.
+        return on_path("node") && runtime_dir(b.id).is_some_and(|d| d.join("node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs").is_file());
+    }
     b.command.split_whitespace().next().is_some_and(on_path)
 }
 

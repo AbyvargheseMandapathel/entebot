@@ -46,7 +46,7 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 | Agent | Protocol | Installed by Ente |
 |---|---|---|
 | Claude Code | ACP | npm |
-| Claude CLI (direct) | stream-json | uses your existing `claude` |
+| Claude (your account, SDK) | Claude Agent SDK in a Node sidecar | npm (needs Node.js) |
 | Codex, OpenCode, Gemini, Cline, GitHub Copilot CLI | ACP | npm |
 | Kimi Code, Mistral Vibe | ACP | uv |
 | Grok, Cursor CLI, Devin, Hermes | ACP | install manually (link shown in the app) |
