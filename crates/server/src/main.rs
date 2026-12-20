@@ -6,6 +6,7 @@ async fn main() -> anyhow::Result<()> {
     // Pick up data from before the rename (Kootu).
     let _ = entebot_server::migrate_legacy_db(&PathBuf::from("data/kootu.db"), &PathBuf::from("data/entebot.db"));
     let rt = open_runtime(&PathBuf::from("data/entebot.db"))?;
+    rt.start_scheduler();
     let app = router(rt, Some(PathBuf::from("web/dist")));
     let addr = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     println!("entebot listening on http://{addr}");

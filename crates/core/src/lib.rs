@@ -6,9 +6,11 @@ pub mod broker;
 pub mod chat;
 pub mod driver;
 pub mod provider;
+pub mod schedule;
 pub mod sdk;
 pub mod runtime;
 pub mod store;
+pub mod tasks;
 pub mod update;
 
 use serde::{Deserialize, Serialize};

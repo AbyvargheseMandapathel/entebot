@@ -25,8 +25,10 @@ fn main() {
             // Agents reach the browser through this server's MCP endpoint.
             rt.set_mcp_base(format!("http://127.0.0.1:{port}"));
             rt.set_browser(Arc::new(browser::TauriBrowsers::new(app.handle().clone(), data.join("browsers"))));
+            let rt2 = rt.clone();
             std::thread::spawn(move || {
                 tokio::runtime::Runtime::new().unwrap().block_on(async move {
+                    rt2.start_scheduler();
                     let l = tokio::net::TcpListener::from_std(listener).unwrap();
                     entebot_server::serve(l, router).await;
                 });

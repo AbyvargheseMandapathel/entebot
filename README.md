@@ -42,6 +42,8 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 - **Backup models.** Give an agent up to 15 fallback models, tried in order, with an optional approval card before each switch.
 - **API agents can act.** Agents on OpenAI, Gemini, Anthropic and the other API providers can list, read and write files in their own workspace and, when allowed, use the browser. Writes follow the agent's permission level.
 - **Encrypted API keys.** Keys live in an encrypted vault; its master secret is kept in your system credential store (Windows Credential Manager, macOS Keychain or Linux Secret Service), never in the database.
+- **Scheduled tasks.** Menu, then *Scheduled tasks*: run a prompt on an agent once, every N minutes, daily or on weekdays, while Ente is open (a task that came due while it was closed runs once at start). Agents can also schedule reminders for themselves with the `schedule_task` tool, so they show up in their own chat.
+- **Vault for task secrets.** Save passwords and tokens by name in the vault and write `{{secret:NAME}}` in a task's prompt. The value is filled in only when the task runs: the saved task, the chat history and the audit log keep just the placeholder, and the API never returns a value. Agents cannot use placeholders.
 - **Update check.** Menu, then *Check for updates*, looks up the newest GitHub release.
 - **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now). Each agent gets its own browser profile, and can open several named browsers, shown as a card gallery with live previews. Browsers and their logins stay until you close them, including across restarts. Drag the panel edge to resize it. Browser actions go through the policy engine: reads are low risk, navigating, clicking and typing need approval under *Ask first*, localhost and private network addresses are blocked, and pages the agent has read are treated as untrusted until your next message.
 - **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
@@ -102,11 +104,13 @@ desktop (Tauri) embeds the server              |- store.rs     SQLite: agents, m
                                                |- driver.rs    Driver trait: ACP client, built-in
                                                |- sdk.rs       Claude SDK driver + Node sidecar (sidecar/claude.mjs)
                                                |- broker.rs    permission requests, policy checks, emergency stop
+                                               |- schedule.rs  task timing, {{secret:NAME}} placeholders
+                                               |- tasks.rs     schedule_task / list_tasks / cancel_task for agents
                                                |- browser.rs   browser tools, risk classes, destination blocking
                                                '- backends.rs  backend catalog and managed installs
 
 crates: ente-policy (decision engine), ente-audit (hash-chained log),
-        ente-vault (encrypted secrets: holds the API keys)
+        ente-vault (encrypted secrets: API keys and task secrets)
 ```
 - Messages are **saved first**, then the agent's worker is woken, so a crash never loses a request.
 - Agents run in parallel; each agent handles its messages strictly first in, first out.
@@ -124,7 +128,7 @@ Browser control is opt-in per agent. Page text is untrusted input to the agent, 
 The server has **no authentication** and binds to loopback only. Do not expose it to a network.
 
 ## Roadmap
-shell and code-run tools for API providers, workspace-only permission level, per-agent memory and skills, routines, MCP in both directions,
+shell and code-run tools for API providers, workspace-only permission level, per-agent memory and skills, agent-to-agent handoff, running tasks from the tray, MCP in both directions,
 multi-agent rooms, context compaction, voice, usage and cost tracking, Telegram, signed installers with auto-update.
 
 ## Contributing

@@ -221,6 +221,43 @@ async fn delete_credential(State(rt): State<App>, Path(id): Path<String>) -> Res
     rt.reset_all().await;
     Ok(StatusCode::NO_CONTENT)
 }
+/// Scheduled tasks. A prompt may contain `{{secret:NAME}}`; the value is filled in from the vault when it runs.
+async fn list_tasks(State(rt): State<App>) -> impl IntoResponse { Json(rt.store.tasks()) }
+#[derive(Deserialize)]
+struct NewTask { agent_id: String, name: String, prompt: String, schedule: String, #[serde(default)] tz: i64 }
+async fn create_task(State(rt): State<App>, Json(b): Json<NewTask>) -> Res<Json<ente_core::store::Task>> {
+    let bad = |m: &str| (StatusCode::BAD_REQUEST, m.to_string());
+    if rt.store.agent(&b.agent_id).map_err(err)?.is_none() { return Err((StatusCode::NOT_FOUND, "agent not found".into())); }
+    if b.name.trim().is_empty() || b.prompt.trim().is_empty() { return Err(bad("a task needs a name and a prompt")); }
+    let next_run = ente_core::schedule::next_run(&b.schedule, b.tz, ente_core::store::now_ms()).ok_or_else(|| bad("the schedule must be every:<minutes>, daily:HH:MM or weekdays:HH:MM"))?;
+    let t = ente_core::store::Task { id: format!("t{}", uuid_suffix()), agent_id: b.agent_id, name: b.name.trim().into(), prompt: b.prompt, schedule: b.schedule, tz: b.tz, enabled: true, next_run, last_run: 0, last_status: String::new() };
+    rt.store.add_task(&t).map_err(err)?;
+    Ok(Json(t))
+}
+#[derive(Deserialize)]
+struct TaskPatch { enabled: bool }
+async fn patch_task(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<TaskPatch>) -> Res<StatusCode> {
+    let t = rt.store.task(&id).ok_or((StatusCode::NOT_FOUND, "task not found".to_string()))?;
+    let next = ente_core::schedule::next_run(&t.schedule, t.tz, ente_core::store::now_ms()).unwrap_or(t.next_run);
+    rt.store.set_task_enabled(&id, b.enabled, next).map_err(err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn delete_task(State(rt): State<App>, Path(id): Path<String>) -> Res<StatusCode> { rt.store.delete_task(&id).map_err(err)?; Ok(StatusCode::NO_CONTENT) }
+async fn run_task(State(rt): State<App>, Path(id): Path<String>) -> Res<StatusCode> {
+    if rt.store.task(&id).is_none() { return Err((StatusCode::NOT_FOUND, "task not found".into())); }
+    rt.run_task(&id).await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(StatusCode::ACCEPTED)
+}
+/// The vault: names only. A value goes in with PUT and never comes back out over HTTP.
+async fn vault_names(State(rt): State<App>) -> impl IntoResponse { Json(serde_json::json!({"names": rt.store.vault_names(), "encrypted": rt.store.encrypted()})) }
+#[derive(Deserialize)]
+struct VaultBody { value: String }
+async fn put_vault(State(rt): State<App>, Path(name): Path<String>, Json(b): Json<VaultBody>) -> Res<StatusCode> {
+    if b.value.is_empty() { return Err((StatusCode::BAD_REQUEST, "the value is empty".into())); }
+    rt.store.put_vault(&name, &b.value).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn delete_vault(State(rt): State<App>, Path(name): Path<String>) -> Res<StatusCode> { rt.store.delete_vault(&name).map_err(err)?; Ok(StatusCode::NO_CONTENT) }
 #[derive(Deserialize)]
 struct AuthBody { mode: String }
 async fn set_claude_auth(State(rt): State<App>, Json(b): Json<AuthBody>) -> Result<StatusCode, (StatusCode, String)> {
@@ -345,6 +382,11 @@ pub fn router(rt: App, web_dir: Option<std::path::PathBuf>) -> Router {
         .route("/api/backends", get(backends))
         .route("/api/credentials", get(credentials))
         .route("/api/credentials/{id}", axum::routing::put(set_credential).delete(delete_credential))
+        .route("/api/tasks", get(list_tasks).post(create_task))
+        .route("/api/tasks/{id}", axum::routing::patch(patch_task).delete(delete_task))
+        .route("/api/tasks/{id}/run", axum::routing::post(run_task))
+        .route("/api/vault", get(vault_names))
+        .route("/api/vault/{name}", axum::routing::put(put_vault).delete(delete_vault))
         .route("/api/claude-auth", axum::routing::put(set_claude_auth))
         .route("/api/open-url", axum::routing::post(open_url))
         .route("/api/backends/{id}/models", get(models))

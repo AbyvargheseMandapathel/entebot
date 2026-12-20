@@ -74,15 +74,54 @@ impl Runtime {
 
     /// Persist the user message, then wake the agent's worker. Messages are
     /// saved before processing, so a crash never loses a queued request.
-    pub async fn send(self: &Arc<Self>, agent_id: &str, text: &str) -> anyhow::Result<()> {
+    pub async fn send(self: &Arc<Self>, agent_id: &str, text: &str) -> anyhow::Result<()> { self.send_as(agent_id, text, text).await }
+
+    /// Like `send`, but the agent receives `actual` while the chat history keeps `shown`. Scheduled tasks use it so
+    /// a secret filled in from the vault is never written to the saved conversation.
+    async fn send_as(self: &Arc<Self>, agent_id: &str, shown: &str, actual: &str) -> anyhow::Result<()> {
         self.broker.clear_untrusted(agent_id); // the user is steering again
-        let m = self.store.add_message(agent_id, "user", text)?;
-        self.inbox.lock().unwrap().entry(agent_id.to_string()).or_default().push_back(text.to_string());
+        let m = self.store.add_message(agent_id, "user", shown)?;
+        self.inbox.lock().unwrap().entry(agent_id.to_string()).or_default().push_back(actual.to_string());
         let _ = self.events.send(Event::Message(m));
         let mut qs = self.queues.lock().await;
         let tx = qs.entry(agent_id.to_string()).or_insert_with(|| self.spawn_worker(agent_id.to_string()));
         let _ = tx.send(());
         Ok(())
+    }
+
+    /// Check for due tasks every 5 seconds while the app is open. A task that came due while the app was closed
+    /// runs once when it starts.
+    pub fn start_scheduler(self: &Arc<Self>) {
+        let rt = self.clone();
+        tokio::spawn(async move {
+            loop {
+                rt.run_due_tasks().await;
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        });
+    }
+    pub async fn run_due_tasks(self: &Arc<Self>) {
+        let now = crate::store::now_ms();
+        for t in self.store.tasks().into_iter().filter(|t| t.enabled && t.next_run <= now) { let _ = self.run_task(&t.id).await; }
+    }
+    /// Run a task now: fill its secrets in from the vault, send the prompt, and schedule the next run.
+    pub async fn run_task(self: &Arc<Self>, id: &str) -> anyhow::Result<()> {
+        let t = self.store.task(id).ok_or_else(|| anyhow::anyhow!("task not found"))?;
+        let now = crate::store::now_ms();
+        let once = t.schedule.starts_with("once:");
+        let next = crate::schedule::next_run(&t.schedule, t.tz, now).unwrap_or(now + 86_400_000);
+        let names = crate::schedule::placeholders(&t.prompt);
+        let result = match crate::schedule::resolve(&t.prompt, |n| self.store.get_vault(n)) {
+            Err(missing) => Err(anyhow::anyhow!("the secret `{missing}` is not in the vault")),
+            Ok(actual) => self.send_as(&t.agent_id, &t.prompt, &actual).await,
+        };
+        // Names only: the audit log never sees a value.
+        self.broker.audit_note("task_run", serde_json::json!({"task": t.name, "agent": t.agent_id, "secrets": names, "ok": result.is_ok()}));
+        let status = match &result { Ok(()) => "ok".to_string(), Err(e) => e.to_string() };
+        self.store.task_ran(id, now, next, &status)?;
+        if once { self.store.set_task_enabled(id, false, next)?; } // a one-time task is done after its run
+        if let Err(e) = &result { let _ = self.events.send(Event::Error { agent_id: t.agent_id.clone(), error: format!("Task \"{}\": {e}", t.name) }); }
+        result
     }
 
     /// Go back to just before a user message: it and everything after it are deleted, the agent forgets them
@@ -367,7 +406,9 @@ impl Runtime {
     /// One try with one backend. Only the primary keeps its provider session id.
     async fn attempt(&self, agent: &crate::Agent, key: &str, text: &str, primary: bool) -> anyhow::Result<String> {
         if agent.backend == "default" {
-            let history = self.store.messages(&agent.id, 40)?;
+            let mut history = self.store.messages(&agent.id, 40)?;
+            // The saved copy of this turn may hold a placeholder where `text` has the real value.
+            if primary { if let Some(m) = history.iter_mut().rev().find(|m| m.role == "user") { m.text = text.to_string(); } }
             let system = format!("You are {}. {}", agent.name, agent.instructions);
             return self.provider.complete(&system, &history, &agent.model).await;
         }

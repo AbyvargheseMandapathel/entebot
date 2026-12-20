@@ -3,6 +3,17 @@ use crate::{Agent, Message};
 use rusqlite::{params, Connection};
 use std::sync::Mutex;
 
+/// A prompt an agent runs on a schedule. The prompt may hold `{{secret:NAME}}` placeholders, never values.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Task {
+    pub id: String, pub agent_id: String, pub name: String, pub prompt: String,
+    /// `every:<minutes>`, `daily:HH:MM` or `weekdays:HH:MM`.
+    pub schedule: String,
+    /// The user's offset from UTC in minutes (east positive).
+    pub tz: i64,
+    pub enabled: bool, pub next_run: i64, pub last_run: i64, pub last_status: String,
+}
+
 pub struct Store(Mutex<Connection>, Mutex<Option<ente_vault::Vault>>, bool);
 
 fn now() -> i64 {
@@ -11,6 +22,8 @@ fn now() -> i64 {
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
+
+pub fn now_ms() -> i64 { now() }
 
 impl Store {
     pub fn open(path: &str) -> anyhow::Result<Self> {
@@ -32,6 +45,10 @@ impl Store {
              CREATE TABLE IF NOT EXISTS audit(
                seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL,
                prev TEXT NOT NULL, hash TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS tasks(
+               id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, name TEXT NOT NULL, prompt TEXT NOT NULL,
+               schedule TEXT NOT NULL, tz INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
+               next_run INTEGER NOT NULL, last_run INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '');
              CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
              CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;",
         )?;
@@ -111,6 +128,55 @@ impl Store {
     /// Whether keys are encrypted at rest here (false: no OS credential store, keys stay as plain settings).
     pub fn encrypted(&self) -> bool { self.1.lock().unwrap().is_some() || self.master().is_some() }
 
+    /// Passwords, tokens and other secrets that tasks use, by name. They live only in the vault; with no
+    /// secure place for the master secret they cannot be saved at all (never as plain settings).
+    pub fn put_vault(&self, name: &str, value: &str) -> anyhow::Result<()> {
+        if !crate::schedule::valid_name(name) { anyhow::bail!("a secret name uses letters, digits, - _ . only"); }
+        let id = format!("vault.{name}");
+        let meta = ente_vault::Meta { name: id.clone(), category: "task".into(), expires: None };
+        self.with_vault(|v| v.put(&id, meta, value))?.ok_or_else(|| anyhow::anyhow!("no secure place for the vault key on this computer"))
+    }
+    pub fn get_vault(&self, name: &str) -> Option<String> {
+        let id = format!("vault.{name}");
+        self.with_vault(|v| Ok(v.get(&id).ok().map(|s| s.to_string()))).ok().flatten().flatten()
+    }
+    pub fn delete_vault(&self, name: &str) -> anyhow::Result<()> {
+        let id = format!("vault.{name}");
+        self.with_vault(|v| { let _ = v.delete(&id); Ok(()) })?;
+        Ok(())
+    }
+    /// Names only, never values.
+    pub fn vault_names(&self) -> Vec<String> {
+        self.with_vault(|v| Ok(v.list().into_iter().filter_map(|(k, _)| k.strip_prefix("vault.").map(String::from)).collect()))
+            .ok().flatten().unwrap_or_default()
+    }
+
+    pub fn add_task(&self, t: &Task) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO tasks(id,agent_id,name,prompt,schedule,tz,enabled,next_run) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![t.id, t.agent_id, t.name, t.prompt, t.schedule, t.tz, t.enabled, t.next_run])?;
+        Ok(())
+    }
+    pub fn tasks(&self) -> Vec<Task> {
+        let c = self.0.lock().unwrap();
+        let Ok(mut s) = c.prepare("SELECT id,agent_id,name,prompt,schedule,tz,enabled,next_run,last_run,last_status FROM tasks ORDER BY name") else { return vec![] };
+        s.query_map([], |r| Ok(Task { id: r.get(0)?, agent_id: r.get(1)?, name: r.get(2)?, prompt: r.get(3)?, schedule: r.get(4)?, tz: r.get(5)?, enabled: r.get::<_, i64>(6)? != 0, next_run: r.get(7)?, last_run: r.get(8)?, last_status: r.get(9)? }))
+            .map(|i| i.flatten().collect()).unwrap_or_default()
+    }
+    pub fn task(&self, id: &str) -> Option<Task> { self.tasks().into_iter().find(|t| t.id == id) }
+    pub fn set_task_enabled(&self, id: &str, on: bool, next_run: i64) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute("UPDATE tasks SET enabled=?2, next_run=?3 WHERE id=?1", params![id, on as i64, next_run])?;
+        Ok(())
+    }
+    pub fn task_ran(&self, id: &str, ran: i64, next_run: i64, status: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute("UPDATE tasks SET last_run=?2, next_run=?3, last_status=?4 WHERE id=?1", params![id, ran, next_run, status])?;
+        Ok(())
+    }
+    pub fn delete_task(&self, id: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute("DELETE FROM tasks WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
     pub fn setting(&self, key: &str) -> Option<String> {
         self.0.lock().unwrap().query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0)).ok()
     }
@@ -163,6 +229,7 @@ impl Store {
         let tx = c.transaction()?;
         tx.execute("DELETE FROM messages WHERE agent_id=?1", params![id])?;
         tx.execute("DELETE FROM events WHERE agent_id=?1", params![id])?;
+        tx.execute("DELETE FROM tasks WHERE agent_id=?1", params![id])?;
         tx.execute("DELETE FROM agents WHERE id=?1", params![id])?;
         tx.commit()?;
         Ok(())
@@ -254,12 +321,14 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Delete a message and everything after it (and the tool log from that moment). Returns the deleted message.
+    /// Delete a user message and everything after it (and the tool log from that moment). Returns the deleted message.
+    /// Errors, deleting nothing, for any other role.
     pub fn delete_messages_from(&self, agent_id: &str, message_id: &str) -> anyhow::Result<Option<Message>> {
         let c = self.0.lock().unwrap();
         let m = c.query_row("SELECT id,agent_id,role,text,ts FROM messages WHERE id=?1 AND agent_id=?2", params![message_id, agent_id],
             |r| Ok(Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)? })).ok();
         let Some(m) = m else { return Ok(None) };
+        if m.role != "user" { anyhow::bail!("only your own messages can be edited"); } // nothing is deleted
         c.execute("DELETE FROM messages WHERE agent_id=?1 AND ts>=?2", params![agent_id, m.ts])?;
         c.execute("DELETE FROM events WHERE agent_id=?1 AND ts>=?2", params![agent_id, m.ts])?;
         Ok(Some(m))
@@ -270,8 +339,8 @@ impl Store {
         let c = self.0.lock().unwrap();
         let mut s = c.prepare(
             "SELECT id,agent_id,role,text,ts FROM (
-               SELECT * FROM messages WHERE agent_id=?1 ORDER BY ts DESC LIMIT ?2
-             ) ORDER BY ts ASC",
+               SELECT *, rowid AS rid FROM messages WHERE agent_id=?1 ORDER BY ts DESC, rowid DESC LIMIT ?2
+             ) ORDER BY ts ASC, rid ASC",
         )?;
         let rows = s.query_map(params![agent_id, limit as i64], |r| {
             Ok(Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)? })

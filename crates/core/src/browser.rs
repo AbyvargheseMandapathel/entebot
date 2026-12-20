@@ -267,10 +267,11 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
             "serverInfo": {"name": "ente-browser", "version": env!("CARGO_PKG_VERSION")},
         })),
         "ping" => reply(json!({})),
-        "tools/list" => reply(json!({"tools": tool_list()})),
+        "tools/list" => { let mut t = tool_list(); t.as_array_mut().unwrap().extend(crate::tasks::tools()); reply(json!({"tools": t})) }
         "tools/call" => {
             let name = req["params"]["name"].as_str().unwrap_or("");
             let args = &req["params"]["arguments"];
+            if crate::tasks::NAMES.contains(&name) { return Some(reply(crate::tasks::call(rt, agent_id, name, args))); }
             let Some(host) = rt.browser() else {
                 return Some(reply(fail("The browser is only available in the Ente desktop app.")));
             };

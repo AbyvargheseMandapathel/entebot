@@ -117,6 +117,8 @@ impl Broker {
     }
 
     /// Record a call refused before policy evaluation (hard blocks).
+    /// Record that something ran. Callers pass names only, never secret values.
+    pub fn audit_note(&self, kind: &str, data: serde_json::Value) { self.record(kind, data); }
     pub fn audit_denied(&self, agent_id: &str, tool: &str, resource: &str, reason: &str) {
         self.record("tool_denied", serde_json::json!({"agent": agent_id, "tool": tool, "resource": resource, "reason": reason}));
     }
