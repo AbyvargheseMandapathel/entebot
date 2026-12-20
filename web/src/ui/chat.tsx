@@ -366,6 +366,21 @@ function Composer() {
   const [value, setValue] = useState("");
   const [atts, setAtts] = useState<Att[]>([]);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const agents = useUi((s) => s.agents);
+  const [caret, setCaret] = useState(0);
+  const [sel, setSel] = useState(0);
+  const [dismissed, setDismissed] = useState("");
+  // "@" followed by letters just before the cursor opens the list of other agents.
+  const tok = /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret));
+  const mentionList = tok && agent && dismissed !== value ? agents.filter((a) => a.id !== agent.id && a.name.toLowerCase().includes(tok[2].toLowerCase())).slice(0, 8) : [];
+  const chooseMention = (name: string) => {
+    if (!tok) return;
+    const start = caret - tok[2].length - 1;
+    const next = `${value.slice(0, start)}@${name} ${value.slice(caret)}`;
+    const pos = start + name.length + 2;
+    setValue(next); setCaret(pos); setSel(0);
+    requestAnimationFrame(() => { ta.current?.focus(); ta.current?.setSelectionRange(pos, pos); });
+  };
   const pick = useRef<HTMLInputElement>(null);
   const ready = atts.length === 0 || atts.every((a) => !a.busy);
   const has = !!value.trim() || atts.some((a) => a.path);
@@ -422,10 +437,30 @@ function Composer() {
           ))}
         </div>
       )}
-      <textarea ref={ta} rows={1} value={value} onChange={(e) => setValue(e.target.value)} aria-label="Message" autoComplete="off"
+      {mentionList.length > 0 && (
+        <div role="listbox" aria-label="Agents" className="mb-2 max-h-52 overflow-auto rounded-xl border border-hair bg-card p-1 shadow-[var(--shadow)]">
+          <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-[.08em] text-ink3">Ping an agent</div>
+          {mentionList.map((a, i) => (
+            <button key={a.id} type="button" role="option" aria-selected={i === sel % mentionList.length} onMouseEnter={() => setSel(i)} onMouseDown={(e) => { e.preventDefault(); chooseMention(a.name); }}
+              className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[14px]", i === sel % mentionList.length ? "bg-raised" : "")}>
+              <Face avatar={avatarOf(a)} size={22} /><span className="truncate font-medium">{a.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea ref={ta} rows={1} value={value} onChange={(e) => { setValue(e.target.value); setCaret(e.target.selectionStart); setSel(0); }} onSelect={(e) => setCaret(e.currentTarget.selectionStart)} aria-label="Message" autoComplete="off"
         placeholder={agent ? `Message ${agent.name}…` : "Message the agent"}
         onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); void addFiles(f); } }}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}
+        onKeyDown={(e) => {
+          if (mentionList.length) {
+            const i = sel % mentionList.length;
+            if (e.key === "ArrowDown") { e.preventDefault(); setSel(i + 1); return; }
+            if (e.key === "ArrowUp") { e.preventDefault(); setSel(i + mentionList.length - 1); return; }
+            if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); chooseMention(mentionList[i].name); return; }
+            if (e.key === "Escape") { e.preventDefault(); setDismissed(value); return; }
+          }
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
+        }}
         className="max-h-[200px] min-h-[28px] w-full resize-none bg-transparent text-[15.5px] leading-[26px] placeholder:text-ink3" />
       <div className="mt-1.5 flex items-center gap-2">
         <input ref={pick} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />

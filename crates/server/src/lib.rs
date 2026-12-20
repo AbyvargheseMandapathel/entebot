@@ -332,6 +332,7 @@ async fn send(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<NewMe
     if rt.store.agent(&id).map_err(err)?.is_none() {
         return Err((StatusCode::NOT_FOUND, "agent not found".into()));
     }
+    if ente_core::handoff::ping(&rt, &id, &b.text).await.map_err(err)? { return Ok(StatusCode::ACCEPTED); }
     rt.send(&id, &b.text).await.map_err(err)?;
     Ok(StatusCode::ACCEPTED)
 }

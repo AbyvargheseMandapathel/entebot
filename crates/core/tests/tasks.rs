@@ -77,3 +77,19 @@ async fn an_agent_hands_a_task_over_and_gets_the_answer_back() {
     assert!(w[0].text.starts_with("[Task from boss]") && w[0].text.contains("count the files"));
     assert!(go(&worker.id, &boss.id).await["isError"].is_null(), "once it is idle again, the worker may hand a task to the boss");
 }
+
+#[tokio::test]
+async fn an_at_mention_pings_that_agent_and_shows_its_answer_here() {
+    let dir = std::env::temp_dir().join(format!("ente-ping-{}", std::process::id()));
+    let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
+    let me = rt.store.create_agent("me", "", "default", "", dir.to_str().unwrap()).unwrap();
+    let other = rt.store.create_agent("helper", "", "default", "", dir.to_str().unwrap()).unwrap();
+    assert!(!ente_core::handoff::ping(&rt, &me.id, "no mention here").await.unwrap());
+    assert!(ente_core::handoff::ping(&rt, &me.id, "@helper what time is it").await.unwrap());
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop { if rt.store.messages(&me.id, 10).unwrap().iter().any(|m| m.role == "assistant" && m.text.starts_with("**@helper:**")) { break; } tokio::time::sleep(std::time::Duration::from_millis(50)).await; }
+    }).await.expect("the answer shows in my chat");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(rt.store.messages(&me.id, 10).unwrap().len(), 2, "my own agent did not answer; only the user message and the pinged answer");
+    assert!(rt.store.messages(&other.id, 10).unwrap()[0].text.starts_with("[Task from me]"));
+}

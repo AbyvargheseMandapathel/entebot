@@ -44,6 +44,7 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 - **Encrypted API keys.** Keys live in an encrypted vault; its master secret is kept in your system credential store (Windows Credential Manager, macOS Keychain or Linux Secret Service), never in the database.
 - **Scheduled tasks.** Menu, then *Scheduled tasks*: run a prompt on an agent once, every N minutes, daily or on weekdays, while Ente is open (a task that came due while it was closed runs once at start). Agents can also schedule reminders for themselves with the `schedule_task` tool, so they show up in their own chat.
 - **Vault for task secrets.** Save passwords and tokens by name in the vault and write `{{secret:NAME}}` in a task's prompt. The value is filled in only when the task runs: the saved task, the chat history and the audit log keep just the placeholder, and the API never returns a value. Agents cannot use placeholders.
+- **Agent-to-agent handoff.** An agent can hand a task to another with `delegate_to_agent` (and see who is there with `list_agents`). The task appears in the other agent's chat as `[Task from ...]`; when it finishes, its answer comes back to the first agent as `[Reply from ...]`. Type `@` in the message box to pick another agent and ping it: it gets your message and its answer appears in your current chat. Handoffs follow the policy engine (*Ask first* agents need your approval), are audited by name, cannot loop back up the chain, and are limited to three agents deep.
 - **Update check.** Menu, then *Check for updates*, looks up the newest GitHub release.
 - **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now). Each agent gets its own browser profile, and can open several named browsers, shown as a card gallery with live previews. Browsers and their logins stay until you close them, including across restarts. Drag the panel edge to resize it. Browser actions go through the policy engine: reads are low risk, navigating, clicking and typing need approval under *Ask first*, localhost and private network addresses are blocked, and pages the agent has read are treated as untrusted until your next message.
 - **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
@@ -106,6 +107,7 @@ desktop (Tauri) embeds the server              |- store.rs     SQLite: agents, m
                                                |- broker.rs    permission requests, policy checks, emergency stop
                                                |- schedule.rs  task timing, {{secret:NAME}} placeholders
                                                |- tasks.rs     schedule_task / list_tasks / cancel_task for agents
+                                               |- handoff.rs   list_agents / delegate_to_agent, replies return to the sender
                                                |- browser.rs   browser tools, risk classes, destination blocking
                                                '- backends.rs  backend catalog and managed installs
 
@@ -128,7 +130,7 @@ Browser control is opt-in per agent. Page text is untrusted input to the agent, 
 The server has **no authentication** and binds to loopback only. Do not expose it to a network.
 
 ## Roadmap
-shell and code-run tools for API providers, workspace-only permission level, per-agent memory and skills, agent-to-agent handoff, running tasks from the tray, MCP in both directions,
+shell and code-run tools for API providers, workspace-only permission level, per-agent memory and skills, handoff UI and rooms, running tasks from the tray, MCP in both directions,
 multi-agent rooms, context compaction, voice, usage and cost tracking, Telegram, signed installers with auto-update.
 
 ## Contributing

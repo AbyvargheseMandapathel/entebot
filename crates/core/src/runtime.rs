@@ -6,7 +6,9 @@ use tokio::sync::{broadcast, mpsc, Mutex};
 /// A task one agent handed to another: the answer goes back to `from`.
 #[derive(Clone, Debug)]
 pub struct Handoff { pub from: String, /// Every agent upstream, `from` included.
-    pub chain: Vec<String> }
+    pub chain: Vec<String>,
+    /// Started by the user's @mention: the answer is shown in the chat without waking `from` for a turn.
+    pub quiet: bool }
 
 pub struct Runtime {
     pub store: Arc<Store>,

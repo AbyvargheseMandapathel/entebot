@@ -47,7 +47,7 @@ pub async fn call(rt: &Arc<Runtime>, from_id: &str, name: &str, args: &Value) ->
     rt.broker.audit_note("handoff", json!({"from": from.name, "to": to.name}));
     let shown = format!("[Task from {}] {task}", from.name);
     let actual = format!("{shown}\n\n(Another agent handed you this task. Answer it; your reply goes back to {} automatically.)", from.name);
-    match rt.send_marked(&to.id, &shown, &actual, Some(Handoff { from: from_id.into(), chain })).await {
+    match rt.send_marked(&to.id, &shown, &actual, Some(Handoff { from: from_id.into(), chain, quiet: false })).await {
         Ok(()) => ok(format!("Handed to {}. Its answer will arrive here as a new message.", to.name)),
         Err(e) => fail(e.to_string()),
     }
@@ -60,6 +60,50 @@ pub async fn reply(rt: &Arc<Runtime>, agent_id: &str, h: &Handoff, error: Option
         Some(e) => format!("failed: {e}"),
         None => rt.store.messages(agent_id, 5).unwrap_or_default().into_iter().rev().find(|m| m.role == "assistant").map(|m| m.text).unwrap_or_else(|| "(no answer)".into()),
     };
+    if h.quiet {
+        // The user pinged this agent: show its answer in their chat, and leave the agent they were talking to alone.
+        if let Ok(m) = rt.store.add_message(&h.from, "assistant", &format!("**@{name}:** {text}")) { let _ = rt.events.send(crate::Event::Message(m)); }
+        return;
+    }
     let msg = format!("[Reply from {name}] {text}");
     let _ = rt.send_marked(&h.from, &msg, &msg, None).await;
+}
+
+/// Does `text` mention `name` as `@name` (case-insensitive, whole word)?
+fn mentions(text: &str, name: &str) -> bool {
+    let (t, tag) = (text.to_lowercase(), format!("@{}", name.to_lowercase()));
+    let name_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
+    t.match_indices(&tag).any(|(i, _)| {
+        t[..i].chars().next_back().is_none_or(|c| !name_char(c)) && t[i + tag.len()..].chars().next().is_none_or(|c| !name_char(c))
+    })
+}
+
+/// The user wrote `@name` in `from_id`'s chat: hand the message to each mentioned agent, show their answers in
+/// this chat. Returns false when nobody was mentioned (a normal message).
+pub async fn ping(rt: &Arc<Runtime>, from_id: &str, text: &str) -> anyhow::Result<bool> {
+    let agents = rt.store.agents()?;
+    let Some(from) = agents.iter().find(|a| a.id == from_id) else { return Ok(false) };
+    let targets: Vec<_> = agents.iter().filter(|a| a.id != from_id && mentions(text, &a.name)).collect();
+    if targets.is_empty() { return Ok(false); }
+    let m = rt.store.add_message(from_id, "user", text)?;
+    let _ = rt.events.send(crate::Event::Message(m));
+    for to in targets {
+        rt.broker.audit_note("handoff", json!({"from": from.name, "to": to.name, "by": "user"}));
+        let shown = format!("[Task from {}] {text}", from.name);
+        let actual = format!("{shown}\n\n(The user pinged you from {}'s chat. Answer it; your reply is shown there automatically.)", from.name);
+        rt.send_marked(&to.id, &shown, &actual, Some(Handoff { from: from_id.into(), chain: vec![from_id.into()], quiet: true })).await?;
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mentions;
+    #[test] fn mentions_need_a_whole_word() {
+        assert!(mentions("hey @Worker do it", "worker"));
+        assert!(mentions("@worker", "worker"));
+        assert!(!mentions("mail me@worker.com", "worker"));
+        assert!(!mentions("@workers", "worker"));
+        assert!(!mentions("no mention", "worker"));
+    }
 }
