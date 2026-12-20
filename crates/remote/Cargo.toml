@@ -1,0 +1,22 @@
+[package]
+name = "ente-remote"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Ente Remote: host and device identity, Team API framing and mutual authentication (transport-independent)"
+
+[dependencies]
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+sha2 = "0.10"
+base64 = "0.22"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+hkdf = "0.12"
+chacha20poly1305 = "0.10"
+p256 = { version = "0.13", features = ["ecdsa"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "io-util", "time"] }

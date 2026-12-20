@@ -1,0 +1,103 @@
+# Ente Remote: phone to desktop (draft v0)
+
+Goal: a Flutter Android app that pairs with a desktop Ente and uses it from anywhere.
+Agents, files and the database stay on the desktop. The phone is a client.
+Original design; standard primitives only. Do not copy third-party code or wording.
+
+## Parts
+| Part | Role | Stack |
+|---|---|---|
+| Host | Desktop Ente. Owns the host key, serves the Team API | Rust (`crates/`) |
+| Account service | Sign-in, host directory, pairing codes, devices, ticket signing | Cloudflare Worker + D1 |
+| Signal | Validates tickets, relays WebRTC setup, relays encrypted bytes. No database | Rust, in-memory |
+| TURN | NAT fallback for WebRTC | coturn |
+| App | Flutter client | Dart, `flutter_webrtc` |
+
+Data never passes through the account service. Signal sees only sizes and timing.
+
+## Identities and keys
+- **Host key**: Ed25519 pair, created on first run, private half in the OS credential store.
+  `host_id` = random 128-bit id; `host_fp` = SHA-256 of the public key.
+- **Device key**: Ed25519 pair made on the phone, private half in the Android Keystore.
+- **Account service key**: ES256 signing key; public keys published as JWKS for Signal.
+
+## Pairing (QR)
+1. Host (signed in) asks the account service for a pairing code bound to `host_id` + `host_fp`.
+   Code: 32 random bytes, one use, expires in 2 minutes; the service stores only its hash.
+2. Host shows a QR with `ente://pair?c=<code>&h=<host_id>&f=<host_fp>`.
+3. Phone scans, generates its device key, and sends `{code, device_pub, device_name}`.
+4. Service checks the code, binds the device to the account, creates a session, returns
+   `{session, host directory entry}`. The phone checks that the entry's key hashes to `f`
+   and **pins** the host key. Mismatch aborts.
+5. Host gets the new device in its Connected devices list; each can be revoked.
+   Pairing and revoking are written to the audit log.
+
+## Connection
+1. Phone asks the account service for a **ticket** for a host. ES256 JWT, 5 min life, claims:
+   `sub` (device), `host`, `role` (`full`), `epoch` (bumped on revoke), `ver`.
+2. Phone and host each open `WSS /signal` and send the ticket. Signal checks it with JWKS.
+3. Signal relays SDP and ICE, and hands out short-lived TURN credentials and a resume token.
+4. WebRTC opens four data channels: `rpc`, `events`, `files`, `desktop`.
+5. **Auth transcript** on first message: host sends a nonce; phone signs
+   `nonce || ticket_hash || dtls_fp_client || dtls_fp_host` with its device key; host verifies
+   the ticket and signature; host signs the same with the host key; phone verifies against the
+   pinned key. Nothing is trusted until both signatures pass.
+6. If no channel opens in 2 s, the phone requests relay grants and uses the relay (below).
+   One path is picked before authentication and never changes mid-session.
+
+## Team API
+- `rpc`: request/response, the current REST routes as method names (`agents.list`,
+  `messages.send`, `permissions.decide`, `emergency.stop`...). Each is checked against the
+  device role. Same as desktop, but sensitive calls need a fresh biometric check on the phone.
+- `events`: the current SSE events, plus a sequence number so the phone resumes after a drop.
+- `files`: attachment upload and download in chunks.
+- `desktop`: reserved (browser previews).
+- Framing: 1 byte channel, 4 byte length, payload; JSON for text, binary chunks for files.
+
+## Relay fallback
+- Signal issues one grant per peer, single use, valid 20 s.
+- Both open `WSS /relay` and send the grant in the first frame.
+- Peers exchange fresh X25519 keys, derive two 32-byte keys with HKDF-SHA256 (context includes
+  both keys and the connection id), and encrypt every record with ChaCha20-Poly1305
+  (counter nonce, one counter per direction). The auth transcript signs both keys, so a relay
+  that swaps a key fails authentication.
+- Signal forwards opaque frames and keeps no history.
+
+## Recovery
+- Network change (Wi-Fi to mobile, VPN on/off): restart ICE, check the path with a cheap RPC,
+  make a new connection on failure.
+- Backoff: 0.5, 1.2, 2.7, 4.8 s, then cooldown doubling up to 5 min. `host_unavailable`
+  stops quick retries.
+- Resume token valid 10 min so Signal can reconnect without a full ticket.
+
+## Revocation
+Revoking a device bumps its `epoch`; the account service tells Signal, which closes live
+sessions of that device. New tickets are refused. The host also checks `epoch` on connect.
+
+## Modes
+- **Cloud (default):** WebRTC + TURN + relay through hosted Signal.
+- **Private:** no TURN, only private-address ICE candidates (LAN, Tailscale). No relay.
+
+## Phases
+1. This spec reviewed. Host key, Team API framing, loopback test client.
+2. Account service and Signal, enough to pair and connect one phone in private mode.
+3. Flutter app v1: pair, chat, approvals, emergency stop.
+4. Relay fallback, recovery, background behaviour, push notifications.
+5. TURN, device management UI, rate limits, abuse controls, load tests.
+
+## Decisions
+- Sign-in: email code only (Google can be added later; pairing and tickets are unchanged).
+- Push: FCM carries a content-free wake-up only. The app connects to the host and builds the
+  notification text from data fetched over the encrypted link. If the host is offline, the
+  notification is generic.
+- Host WebRTC: one transport, `webrtc-rs`, on Windows, macOS and Linux, headed and headless.
+  Reason: Linux webviews (WebKitGTK) lack reliable WebRTC and a headless host has no webview.
+  The transport sits behind an internal trait so another backend can be added later.
+  The encrypted relay covers `webrtc-rs` weak spots (ICE restarts, odd networks).
+- Headless: `crates/server` runs as a service; pairing shows the QR in the terminal and on a
+  local page.
+- Roles: the phone has the same permissions as the desktop (single role `full`). Sensitive actions
+  (vault, permission level changes, unpairing) need the phone's biometric or screen lock.
+  Any device can be revoked from the desktop at once.
+
+## Open questions

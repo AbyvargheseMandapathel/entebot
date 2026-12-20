@@ -1,0 +1,23 @@
+[package]
+name = "ente-signal"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Ente signaling server: checks tickets and relays setup messages between a host and its phones. No database."
+
+[dependencies]
+ente-remote = { path = "../remote" }
+axum = { version = "0.8.9", features = ["ws"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+futures-util = "0.3"
+serde_json = "1.0.157"
+
+[dev-dependencies]
+ente-account = { path = "../account" }
+ente-remote = { path = "../remote" }
+tokio-tungstenite = "0.29"
+axum = "0.8.9"
+base64 = "0.22"
+sha2 = "0.10"
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
+serde_json = "1.0.157"

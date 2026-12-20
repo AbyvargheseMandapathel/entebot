@@ -1,0 +1,175 @@
+//! Whole stack, in process: account service, Signal, a real Ente runtime with its API, the
+//! host bridge, and a phone client written here against the same wire format.
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use ente_account::{Account, Mailer};
+use ente_remote::auth::*;
+use ente_remote::frame::{Channel, Decoder, Frame};
+use ente_remote::identity::Identity;
+use ente_remote::rpc::{EventEnvelope, RpcRequest, RpcResponse};
+use ente_remote::secure::{Channel as Secure, Ephemeral};
+use ente_remote::ticket::TicketVerifier;
+use ente_remote_host::{Config, connect_once, enroll, pairing_url};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::sync::{Arc, Mutex};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+
+#[derive(Default)] struct Mail(Mutex<Vec<String>>);
+impl Mailer for Mail { fn send_code(&self, _: &str, c: &str) { self.0.lock().unwrap().push(c.into()); } }
+type Ws = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+struct Phone { ws: Ws, chan: Secure, next: u64, events: Vec<EventEnvelope> }
+
+async fn next_json(ws: &mut Ws) -> Value {
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), ws.next()).await.expect("timed out") {
+            Some(Ok(Message::Text(t))) => return serde_json::from_str(&t).unwrap(),
+            Some(Ok(_)) => {}
+            _ => return json!({"type": "closed"}),
+        }
+    }
+}
+
+impl Phone {
+    async fn rpc(&mut self, method: &str, path: &str, body: Option<Value>) -> RpcResponse {
+        self.next += 1;
+        let req = RpcRequest { id: self.next, method: method.into(), path: path.into(), body };
+        let rec = self.chan.seal(&Frame::new(Channel::Rpc, serde_json::to_vec(&req).unwrap()).encode().unwrap()).unwrap();
+        self.ws.send(Message::Text(json!({"type": "msg", "data": {"t": "rec", "d": B64.encode(rec)}}).to_string().into())).await.unwrap();
+        loop {
+            let f = self.frame().await;
+            match f.channel {
+                Channel::Rpc => { let r: RpcResponse = serde_json::from_slice(&f.payload).unwrap(); assert_eq!(r.id, self.next); return r; }
+                Channel::Events => self.events.push(serde_json::from_slice(&f.payload).unwrap()),
+                _ => {}
+            }
+        }
+    }
+    async fn frame(&mut self) -> Frame {
+        let m = next_json(&mut self.ws).await;
+        let rec = B64.decode(m["data"]["d"].as_str().expect("record")).unwrap();
+        let mut d = Decoder::default();
+        d.push(&self.chan.open(&rec).unwrap());
+        d.next_frame().unwrap().unwrap()
+    }
+}
+
+struct Stack { rt: Arc<ente_core::runtime::Runtime>, phone: Phone, device_id: String, host_session: String, acct: String, host_id: String, _task: tokio::task::JoinHandle<()> }
+
+async fn stack() -> Stack {
+    let mail = Arc::new(Mail::default());
+    let account = Account::open(":memory:", mail.clone()).unwrap();
+    let signal = ente_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
+    let (a, s) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+    let (acct, sig) = (format!("http://{}", a.local_addr().unwrap()), format!("ws://{}/signal", s.local_addr().unwrap()));
+    let acc2 = account.clone();
+    tokio::spawn(async move { let _ = axum::serve(a, ente_account::router(acc2)).await; });
+    tokio::spawn(async move { let _ = axum::serve(s, ente_signal::router(signal)).await; });
+
+    // the desktop signs in and enrols
+    let http = reqwest::Client::new();
+    http.post(format!("{acct}/v1/auth/email/start")).json(&json!({"email": "me@example.com"})).send().await.unwrap();
+    let code = mail.0.lock().unwrap()[0].clone();
+    let v: Value = http.post(format!("{acct}/v1/auth/email/verify")).json(&json!({"email": "me@example.com", "code": code})).send().await.unwrap().json().await.unwrap();
+    let host_session = v["session"].as_str().unwrap().to_string();
+    let cfg: Config = enroll(&acct, &sig, &host_session).await.unwrap();
+
+    // a real runtime and its API
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let db = std::env::temp_dir().join(format!("ente-remote-test-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))).join("ente.db");
+    let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+    let rt = entebot_server::open_runtime(&db).unwrap();
+    rt.store.create_agent("Aria", "be helpful", "default", "", db.parent().unwrap().to_str().unwrap()).unwrap();
+    let api = entebot_server::router(rt.clone(), None);
+    let (rt2, cfg2) = (rt.clone(), cfg.clone());
+    let task = tokio::spawn(async move { let _ = connect_once(&cfg2, &rt2, &api).await; });
+
+    // the phone scans the QR
+    let qr = pairing_url(&cfg).await.unwrap();
+    let q: std::collections::HashMap<String, String> = qr.strip_prefix("ente://pair?").unwrap().split('&').map(|kv| { let (k, v) = kv.split_once('=').unwrap(); (k.into(), v.replace("%3A", ":").replace("%2F", "/")) }).collect();
+    let device = Identity::generate();
+    let r: Value = http.post(format!("{}/v1/pair/redeem", q["a"])).json(&json!({"code": q["c"], "device_pub": B64.encode(device.public_bytes()), "device_name": "Pixel"})).send().await.unwrap().json().await.unwrap();
+    let hp = B64.decode(r["host"]["host_pub"].as_str().unwrap()).unwrap();
+    let pinned: [u8; 32] = Sha256::digest(&hp).into();
+    assert_eq!(B64.encode(pinned), q["f"]);
+    let device_id = r["device_id"].as_str().unwrap().to_string();
+    let t: Value = http.post(format!("{}/v1/ticket", q["a"])).bearer_auth(r["session"].as_str().unwrap()).json(&json!({"host_id": q["h"]})).send().await.unwrap().json().await.unwrap();
+    let ticket = t["ticket"].as_str().unwrap().to_string();
+
+    // wait for the host to be online, then connect and authenticate
+    let mut ws = loop {
+        let (mut ws, _) = connect_async(&q["s"]).await.unwrap();
+        ws.send(Message::Text(json!({"type": "hello", "ticket": ticket}).to_string().into())).await.unwrap();
+        let first = next_json(&mut ws).await;
+        if first["type"] == "ready" { break ws; }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    let m = next_json(&mut ws).await;
+    let ch: Challenge = serde_json::from_value(m["data"]["c"].clone()).unwrap();
+    let eph = Ephemeral::generate();
+    let host_pub: [u8; 32] = B64.decode(&ch.eph).unwrap().try_into().unwrap();
+    let bind = Binding { client: eph.public(), host: host_pub };
+    ws.send(Message::Text(json!({"type": "msg", "data": {"t": "auth", "a": client_auth(&device, &ticket, &ch, &bind).unwrap()}}).to_string().into())).await.unwrap();
+    let m = next_json(&mut ws).await;
+    let reply: HostAuth = serde_json::from_value(m["data"]["a"].clone()).expect("host_auth");
+    client_finish(&pinned, &ch, &ticket, &bind, &reply).unwrap();
+    let chan = eph.establish(&host_pub, &bind.client, &host_pub, true).unwrap();
+    Stack { rt, phone: Phone { ws, chan, next: 0, events: vec![] }, device_id, host_session, acct, host_id: q["h"].clone(), _task: task }
+}
+
+#[tokio::test]
+async fn phone_lists_agents_and_reads_messages() {
+    let mut s = stack().await;
+    let r = s.phone.rpc("GET", "/api/agents", None).await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.body[0]["name"], "Aria");
+    let id = r.body[0]["id"].as_str().unwrap().to_string();
+    let m = s.phone.rpc("GET", &format!("/api/agents/{id}/messages"), None).await;
+    assert_eq!((m.status, m.body.is_array()), (200, true));
+}
+
+#[tokio::test]
+async fn sensitive_routes_are_refused() {
+    let mut s = stack().await;
+    for (m, p) in [("POST", "/api/agents"), ("GET", "/api/vault"), ("PUT", "/api/vault/x"), ("GET", "/api/credentials"), ("POST", "/api/open-url"), ("GET", "/api/agents/../vault")] {
+        let r = s.phone.rpc(m, p, Some(json!({}))).await;
+        assert_eq!(r.status, 403, "{m} {p}");
+    }
+}
+
+#[tokio::test]
+async fn emergency_stop_and_resume_work_from_the_phone() {
+    let mut s = stack().await;
+    assert_eq!(s.phone.rpc("POST", "/api/emergency/stop", Some(json!({}))).await.status, 204);
+    let st = s.phone.rpc("GET", "/api/emergency", None).await;
+    assert_eq!(st.status, 200);
+    assert_eq!(s.phone.rpc("POST", "/api/emergency/resume", Some(json!({}))).await.status, 204);
+}
+
+#[tokio::test]
+async fn runtime_events_reach_the_phone_encrypted_and_in_order() {
+    let mut s = stack().await;
+    for on in [true, false] { let _ = s.rt.events.send(ente_core::Event::Thinking { agent_id: "a".into(), on }); }
+    let mut got = vec![];
+    while got.len() < 2 {
+        let f = s.phone.frame().await;
+        assert_eq!(f.channel, Channel::Events);
+        got.push(serde_json::from_slice::<EventEnvelope>(&f.payload).unwrap());
+    }
+    assert_eq!(got.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![1, 2]);
+    assert_eq!((got[0].event["type"].as_str(), got[0].event["on"].as_bool()), (Some("thinking"), Some(true)));
+}
+
+#[tokio::test]
+async fn revoked_phone_loses_access() {
+    let mut s = stack().await;
+    assert_eq!(s.phone.rpc("GET", "/api/agents", None).await.status, 200);
+    let r = reqwest::Client::new().delete(format!("{}/v1/devices/{}", s.acct, s.device_id)).bearer_auth(&s.host_session).send().await.unwrap();
+    assert_eq!(r.status(), 204);
+    let rec = s.phone.chan.seal(&Frame::new(Channel::Rpc, serde_json::to_vec(&RpcRequest { id: 99, method: "GET".into(), path: "/api/agents".into(), body: None }).unwrap()).encode().unwrap()).unwrap();
+    s.phone.ws.send(Message::Text(json!({"type": "msg", "data": {"t": "rec", "d": B64.encode(rec)}}).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut s.phone.ws).await["type"], "closed");
+    let _ = &s.host_id;
+}

@@ -1,0 +1,49 @@
+// Runs the real app code against the real Rust stack. Skipped unless ENTE_LINK is set:
+//   cargo run -p ente-remote-host --example devstack   (copy the PAIR link it prints)
+//   flutter test test/live_test.dart --dart-define=ENTE_LINK="ente://pair?..."
+import 'package:ente_mobile/net/connection.dart';
+import 'package:ente_mobile/net/pairing.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const link = String.fromEnvironment('ENTE_LINK');
+
+void main() {
+  test('pair, connect, call the API, get events, refused routes', () async {
+    final creds = await pair(PairingLink.parse(link), 'Test phone');
+    final conn = RemoteConnection(creds)..start();
+    addTearDown(conn.close);
+
+    await _until(() => conn.state == LinkState.online, 'online (${conn.lastError})');
+
+    final agents = await conn.rpc('GET', '/api/agents');
+    expect(agents.status, 200);
+    expect((agents.body as List).first['name'], 'Aria');
+    final id = (agents.body as List).first['id'] as String;
+
+    // an event arrives, decrypted, after a message is sent from the phone
+    final got = conn.events.firstWhere((e) => e['type'] == 'message' && e['role'] == 'user').timeout(const Duration(seconds: 10));
+    final sent = await conn.rpc('POST', '/api/agents/$id/messages', {'text': 'hello from the phone'});
+    expect(sent.status, 202);
+    expect((await got)['text'], 'hello from the phone');
+
+    final hist = await conn.rpc('GET', '/api/agents/$id/messages');
+    expect((hist.body as List).any((m) => m['text'] == 'hello from the phone'), true);
+
+    for (final p in ['/api/vault', '/api/credentials', '/api/agents/../vault']) {
+      expect((await conn.rpc('GET', p)).status, 403, reason: p);
+    }
+    expect((await conn.rpc('POST', '/api/agents', {'name': 'x'})).status, 403);
+
+    expect((await conn.rpc('POST', '/api/emergency/stop', {})).status, 204);
+    expect((await conn.rpc('GET', '/api/emergency')).body['stopped'], true);
+    expect((await conn.rpc('POST', '/api/emergency/resume', {})).status, 204);
+  }, skip: link.isEmpty ? 'set ENTE_LINK to run against the Rust dev stack' : null, timeout: const Timeout(Duration(seconds: 60)));
+}
+
+Future<void> _until(bool Function() ok, String what) async {
+  final end = DateTime.now().add(const Duration(seconds: 20));
+  while (!ok()) {
+    if (DateTime.now().isAfter(end)) fail('timed out waiting for $what');
+    await Future.delayed(const Duration(milliseconds: 100));
+  }
+}

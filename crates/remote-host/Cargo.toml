@@ -1,0 +1,26 @@
+[package]
+name = "ente-remote-host"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Desktop side of Ente Remote: connects to Signal, authenticates phones, serves an allowlisted slice of the local API"
+
+[dependencies]
+ente-remote = { path = "../remote" }
+ente-core = { path = "../core" }
+entebot-server = { path = "../server" }
+axum = "0.8.9"
+tower = { version = "0.5", features = ["util"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio-tungstenite = "0.29"
+futures-util = "0.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+base64 = "0.22"
+anyhow = "1.0.105"
+
+[dev-dependencies]
+ente-account = { path = "../account" }
+ente-signal = { path = "../signal" }
+sha2 = "0.10"
