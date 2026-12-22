@@ -15,9 +15,9 @@ Every agent gets its own mascot, conversation, session and workspace folder.</p>
 
 <p align="center"><img src="docs/screenshots/chat-dark.png" alt="Ente chat window (dark theme): pinned agents, groups, tool steps and a table in a reply" width="860"></p>
 
-Ente lets you run the coding agents you already use (Claude Code, Codex, Gemini, OpenCode and more)
+Ente lets you run the coding agents you already use (Claude Code, Codex, OpenCode, GitHub Copilot CLI and more)
 side by side in one calm, fast window. Each agent keeps its own history and works in its own folder.
-Everything is stored in a SQLite file on your machine; there is no cloud account and no telemetry.
+Everything is stored in a SQLite file on your machine, with no telemetry. An account is needed only for the optional phone access (Ente Remote), on servers you run yourself.
 
 > **Status:** early alpha. Expect rough edges and breaking changes.
 
@@ -41,7 +41,7 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 - **Organised sidebar.** Pin agents, group them, filter unread, right-click to rename, duplicate, move or delete, or collapse the sidebar to a column of avatars.
 - **Backup models.** Give an agent up to 15 fallback models, tried in order, with an optional approval card before each switch.
 - **API agents can act.** Agents on OpenAI, Gemini, Anthropic and the other API providers can list, read and write files in their own workspace and, when allowed, use the browser. Writes follow the agent's permission level.
-- **Encrypted API keys.** Keys live in an encrypted vault; its master secret is kept in your system credential store (Windows Credential Manager, macOS Keychain or Linux Secret Service), never in the database.
+- **Encrypted API keys.** Keys live in an encrypted vault; its master secret is kept in your system credential store (Windows Credential Manager, macOS Keychain or Linux Secret Service), never in the database. The Linux service without a window keeps it in a separate file readable only by you, or takes it from `ENTE_MASTER_KEY`.
 - **Scheduled tasks.** Menu, then *Scheduled tasks*: run a prompt on an agent once, every N minutes, daily or on weekdays, while Ente is open (a task that came due while it was closed runs once at start). Agents can also schedule reminders for themselves with the `schedule_task` tool, so they show up in their own chat.
 - **Vault for task secrets.** Save passwords and tokens by name in the vault and write `{{secret:NAME}}` in a task's prompt. The value is filled in only when the task runs: the saved task, the chat history and the audit log keep just the placeholder, and the API never returns a value. Agents cannot use placeholders.
 - **Agent-to-agent handoff.** An agent can hand a task to another with `delegate_to_agent` (and see who is there with `list_agents`). The task appears in the other agent's chat as `[Task from ...]`; when it finishes, its answer comes back to the first agent as `[Reply from ...]`. Type `@` in the message box to pick another agent and ping it: it gets your message and its answer appears in your current chat. Handoffs follow the policy engine (*Ask first* agents need your approval), are audited by name, cannot loop back up the chain, and are limited to three agents deep.
@@ -49,6 +49,7 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 - **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now). Each agent gets its own browser profile, and can open several named browsers, shown as a card gallery with live previews. Browsers and their logins stay until you close them, including across restarts. Drag the panel edge to resize it. Browser actions go through the policy engine: reads are low risk, navigating, clicking and typing need approval under *Ask first*, localhost and private network addresses are blocked, and pages the agent has read are treated as untrusted until your next message.
 - **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
 - **Local-first and private.** Loopback-only server, SQLite storage, no telemetry.
+- **Phone app (Android).** Pair your phone with a QR code (Menu, then *Pair phone*) and chat with your agents, answer permission cards and use the emergency stop from anywhere. The phone connects to your computer end-to-end encrypted, directly when it can and otherwise through a relay. This needs the Ente Remote account and relay servers ([deploy](deploy/README.md)). The app is in [mobile](mobile/).
 - **Desktop or browser.** A Tauri 2 desktop app, or run the server and open it in a browser.
 - **Linux servers and VMs.** `ente`, the same app without a window, runs as a systemd service and is driven from the phone app. See [deploy/linux](deploy/linux/README.md).
 
@@ -66,20 +67,21 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 <p align="center"><img src="docs/screenshots/audit.png" alt="Audit log with chain verification" width="860"><br><sub>The audit view. Screenshots use demo data.</sub></p>
 
 ## Supported agents
-| Agent | Protocol | Installed by Ente |
+| Agent | Protocol | How Ente gets it |
 |---|---|---|
-| Claude Code | ACP | npm |
+| Claude Code | ACP | fetched with npx on first use |
+| Codex | ACP | fetched with npx on first use |
 | Claude (SDK: API key or your account) | Claude Agent SDK in a Node sidecar | npm (needs Node.js) |
+| OpenCode, Cline, GitHub Copilot CLI | ACP | npm |
+| Kimi Code, Mistral Vibe | ACP | uv |
+| Grok, Cursor CLI, Devin, Hermes | ACP | install manually (link shown in the app) |
 | Anthropic API | Messages API with file and browser tools | none (add a key) |
 | OpenAI-compatible: OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together, Ollama, LM Studio, or any custom URL | One backend with a provider preset per agent; file and browser tools | none (add a key, or none for local) |
+| Built-in | Anthropic API | none (needs `ANTHROPIC_API_KEY`) |
 
 > **Claude sign-in.** The SDK backend has two modes, chosen in Settings (key icon): an **Anthropic API key** (recommended, and what Anthropic asks products built on its SDK to use), or **your own Claude account** for personal use. Anthropic's terms limit subscription login to ordinary use of its own apps, so read [Anthropic's legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) before using account mode.
 >
 > **API providers** get file tools (list, read, write inside the agent's own workspace) and, when *Browser control* is on, the browser tools. A model that cannot call tools falls back to plain chat. Keys are kept in an encrypted vault inside Ente's local database; the secret that unlocks it is stored in your operating system's credential store. If none is available the keys stay as plain local settings, and the Providers screen says so. Keys are never returned by the API.
-| Codex, OpenCode, Gemini, Cline, GitHub Copilot CLI | ACP | npm |
-| Kimi Code, Mistral Vibe | ACP | uv |
-| Grok, Cursor CLI, Devin, Hermes | ACP | install manually (link shown in the app) |
-| Built-in | Anthropic API | none (needs `ANTHROPIC_API_KEY`) |
 
 You can also point any agent at a custom ACP command. Some command-line presets are unverified, so
 please open an issue if one does not start. Each CLI must be signed in on your machine.
@@ -96,6 +98,10 @@ cargo run -p entebot-desktop     # desktop app
 # or
 cargo run -p entebot-server      # browser at http://127.0.0.1:8787
 ```
+**Linux server or VM (no screen):** `sh deploy/linux/install.sh` installs `ente` as a systemd user service; pair the phone with `ente pair`. See [deploy/linux](deploy/linux/README.md).
+
+**Phone app:** `cd mobile && flutter run` (Flutter, Android). See [mobile/README.md](mobile/README.md).
+
 For UI development run the server and `cd web && npm run dev`. Run the tests with `cargo test --workspace`.
 
 ## Architecture
@@ -113,7 +119,10 @@ desktop (Tauri) embeds the server              |- store.rs     SQLite: agents, m
                                                '- backends.rs  backend catalog and managed installs
 
 crates: ente-policy (decision engine), ente-audit (hash-chained log),
-        ente-vault (encrypted secrets: API keys and task secrets)
+        ente-vault (encrypted secrets: API keys and task secrets),
+        ente-remote / ente-remote-host (phone link: pairing, encryption, relay and direct WebRTC),
+        ente-account / ente-signal (Ente Remote servers you host), ente-headless (`ente`, Linux service)
+mobile: Flutter Android app
 ```
 - Messages are **saved first**, then the agent's worker is woken, so a crash never loses a request.
 - Agents run in parallel; each agent handles its messages strictly first in, first out.
@@ -125,6 +134,11 @@ crates: ente-policy (decision engine), ente-audit (hash-chained log),
 |---|---|---|
 | `BIND` | server address | `127.0.0.1:8787` |
 | `ANTHROPIC_API_KEY` | enables the built-in provider (otherwise it echoes) | unset |
+| `ENTE_ACCOUNT_URL`, `ENTE_SIGNAL_URL` | Ente Remote servers, for phone access | unset |
+| `ENTE_DATA_DIR` | data folder for the desktop app and `ente` | app data folder |
+| `ENTE_MASTER_KEY` | vault secret, instead of the system credential store | unset |
+
+`ente` (the Linux service) uses `ENTE_BIND` instead of `BIND`; run `ente help` for its options.
 
 Browser control is opt-in per agent. Page text is untrusted input to the agent, so keep *Ask first* on for agents you do not fully trust. The browser view has its own profile and a loopback-only debugging port.
 
