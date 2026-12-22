@@ -40,6 +40,8 @@ pub struct Runtime {
     busy: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Live connections to connectors (MCP servers), by connector id. Shared by every agent that uses one.
     mcp_conns: Mutex<HashMap<String, Arc<crate::mcp::McpConn>>>,
+    /// Browser sign-ins in progress, by OAuth `state`.
+    oauth_pending: std::sync::Mutex<HashMap<String, crate::mcp_oauth::Pending>>,
 }
 
 impl Runtime {
@@ -65,6 +67,7 @@ impl Runtime {
             rehydrate: Default::default(),
             busy: Default::default(),
             mcp_conns: Default::default(),
+            oauth_pending: Default::default(),
         })
     }
 
@@ -109,12 +112,55 @@ impl Runtime {
     /// A live connection to a connector, started on first use.
     pub async fn connector_conn(&self, k: &crate::mcp::Connector) -> anyhow::Result<Arc<crate::mcp::McpConn>> {
         if let Some(c) = self.mcp_conns.lock().await.get(&k.id).filter(|c| c.alive()) { return Ok(c.clone()); }
-        let secrets: Vec<(String, String)> = k.secrets.iter()
+        let mut secrets: Vec<(String, String)> = k.secrets.iter()
             .filter_map(|n| self.store.secret(&crate::mcp::secret_id(&k.id, n)).map(|v| (n.clone(), v))).collect();
+        if k.oauth { secrets.push(("Authorization".into(), format!("Bearer {}", self.oauth_token(k).await?))); }
         let _ = std::fs::create_dir_all(&self.workspaces);
         let c = Arc::new(crate::mcp::McpConn::connect(k, secrets, &self.workspaces).await?);
         self.mcp_conns.lock().await.insert(k.id.clone(), c.clone());
         Ok(c)
+    }
+
+    // ---- browser sign-in (MCP OAuth) ----
+
+    pub fn oauth_tokens(&self, id: &str) -> Option<crate::mcp_oauth::Tokens> {
+        self.store.secret(&crate::mcp_oauth::vault_id(id)).and_then(|s| serde_json::from_str(&s).ok())
+    }
+
+    /// A current access token, refreshed when it is about to expire.
+    async fn oauth_token(&self, k: &crate::mcp::Connector) -> anyhow::Result<String> {
+        let t = self.oauth_tokens(&k.id).ok_or_else(|| anyhow::anyhow!("{} is not signed in: open Connectors and press Sign in", k.name))?;
+        if !crate::mcp_oauth::stale(&t) { return Ok(t.access_token); }
+        let t = crate::mcp_oauth::refresh(&t).await.map_err(|e| anyhow::anyhow!("{}: the sign-in expired ({e}). Sign in again.", k.name))?;
+        self.store.set_secret(&crate::mcp_oauth::vault_id(&k.id), &serde_json::to_string(&t)?)?;
+        Ok(t.access_token)
+    }
+
+    /// Begin a browser sign-in; returns the page to open. `redirect_uri` comes back to this server.
+    pub async fn oauth_start(&self, k: &crate::mcp::Connector, redirect_uri: &str) -> anyhow::Result<String> {
+        if !self.store.encrypted() { anyhow::bail!("There is no secure place to keep sign-in tokens on this computer."); }
+        let (url, state, pending) = crate::mcp_oauth::start(&k.id, &k.url, redirect_uri).await?;
+        let mut p = self.oauth_pending.lock().unwrap();
+        p.retain(|_, v| crate::store::now_ms() - v.started < 15 * 60_000); // forget sign-ins nobody finished
+        p.insert(state, pending);
+        Ok(url)
+    }
+
+    /// The browser came back with a code: save the tokens. Returns the connector's name.
+    pub async fn oauth_finish(&self, state: &str, code: &str) -> anyhow::Result<String> {
+        let p = self.oauth_pending.lock().unwrap().remove(state).ok_or_else(|| anyhow::anyhow!("this sign-in link is unknown or too old; start again from Ente"))?;
+        let k = self.store.connector(&p.connector).ok_or_else(|| anyhow::anyhow!("the connector was deleted"))?;
+        let t = crate::mcp_oauth::finish(&p, code).await?;
+        self.store.set_secret(&crate::mcp_oauth::vault_id(&k.id), &serde_json::to_string(&t)?)?;
+        self.drop_connector(&k.id).await;
+        self.reset_all().await; // agents list tools when they start: let them see this connector's
+        self.broker.audit_note("connector_signed_in", serde_json::json!({"id": k.id, "name": k.name}));
+        Ok(k.name)
+    }
+
+    pub async fn oauth_signout(&self, id: &str) {
+        let _ = self.store.delete_secret(&crate::mcp_oauth::vault_id(id));
+        self.drop_connector(id).await;
     }
 
     /// Close a connector's connection (after it was edited or deleted); the next use reconnects.

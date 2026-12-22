@@ -7,6 +7,7 @@ pub mod chat;
 pub mod driver;
 pub mod handoff;
 pub mod mcp;
+pub mod mcp_oauth;
 pub mod provider;
 pub mod schedule;
 pub mod skills;

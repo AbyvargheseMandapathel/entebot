@@ -16,6 +16,9 @@ pub fn routes(rt: App) -> Router {
         .route("/api/connectors", get(list_connectors).post(create_connector))
         .route("/api/connectors/{id}", put(update_connector).delete(delete_connector))
         .route("/api/connectors/{id}/test", post(test_connector))
+        .route("/api/connectors/{id}/signin", post(signin))
+        .route("/api/connectors/{id}/signout", post(signout))
+        .route("/api/connectors/oauth/callback", get(oauth_callback))
         .route("/api/skills", get(list_skills).post(create_skill))
         .route("/api/skills/import", post(import_skill))
         .route("/api/skills/{slug}", get(read_skill).put(update_skill).delete(delete_skill))
@@ -30,6 +33,7 @@ fn view(rt: &App, k: &Connector) -> Value {
     let mut v = serde_json::to_value(k).unwrap_or_default();
     v["secrets"] = k.secrets.iter().map(|n| json!({"name": n, "set": rt.store.has_secret(&mcp::secret_id(&k.id, n))})).collect();
     v["agents"] = rt.store.agents().unwrap_or_default().iter().filter(|a| a.connectors.contains(&k.id)).map(|a| a.id.clone()).collect();
+    v["signed_in"] = rt.oauth_tokens(&k.id).is_some().into();
     v
 }
 
@@ -40,7 +44,7 @@ async fn list_connectors(State(rt): State<App>) -> Json<Value> {
 #[derive(Deserialize)]
 struct SecretIn { name: String, value: Option<String> }
 #[derive(Deserialize)]
-struct ConnectorIn { name: Option<String>, kind: Option<String>, url: Option<String>, command: Option<String>, enabled: Option<bool>, secrets: Option<Vec<SecretIn>> }
+struct ConnectorIn { name: Option<String>, kind: Option<String>, url: Option<String>, command: Option<String>, enabled: Option<bool>, oauth: Option<bool>, secrets: Option<Vec<SecretIn>> }
 
 fn apply(rt: &App, k: &mut Connector, b: ConnectorIn) -> Res<()> {
     if let Some(v) = b.name { k.name = v.trim().to_string(); }
@@ -48,6 +52,7 @@ fn apply(rt: &App, k: &mut Connector, b: ConnectorIn) -> Res<()> {
     if let Some(v) = b.url { k.url = v.trim().to_string(); }
     if let Some(v) = b.command { k.command = v.trim().to_string(); }
     if let Some(v) = b.enabled { k.enabled = v; }
+    if let Some(v) = b.oauth { k.oauth = v; }
     if k.name.is_empty() || k.name.len() > 60 { return bad("Give the connector a name (at most 60 characters)."); }
     if rt.store.connectors().iter().any(|o| o.id != k.id && mcp::slug(&o.name) == mcp::slug(&k.name)) {
         return bad("Another connector already has that name.");
@@ -58,6 +63,7 @@ fn apply(rt: &App, k: &mut Connector, b: ConnectorIn) -> Res<()> {
                 return bad("The address must start with https:// (or http:// for a server on this computer).");
             }
         }
+        "stdio" if k.oauth => return bad("Browser sign-in is only for connectors with a web address."),
         "stdio" => if k.command.is_empty() { return bad("Enter the command that starts the server, e.g. npx -y @modelcontextprotocol/server-filesystem C:\\notes"); },
         _ => return bad("kind must be http or stdio"),
     }
@@ -81,7 +87,7 @@ fn apply(rt: &App, k: &mut Connector, b: ConnectorIn) -> Res<()> {
 
 async fn create_connector(State(rt): State<App>, Json(b): Json<ConnectorIn>) -> Res<Json<Value>> {
     if rt.store.connectors().len() >= mcp::MAX_CONNECTORS { return bad("too many connectors"); }
-    let mut k = Connector { id: uuid(), name: String::new(), kind: "http".into(), url: String::new(), command: String::new(), secrets: vec![], enabled: true };
+    let mut k = Connector { id: uuid(), name: String::new(), kind: "http".into(), url: String::new(), command: String::new(), secrets: vec![], enabled: true, oauth: false };
     apply(&rt, &mut k, b)?;
     rt.store.save_connector(&k).map_err(ierr)?;
     rt.broker.audit_note("connector_added", json!({"id": k.id, "name": k.name, "kind": k.kind}));
@@ -101,6 +107,7 @@ async fn update_connector(State(rt): State<App>, Path(id): Path<String>, Json(b)
 async fn delete_connector(State(rt): State<App>, Path(id): Path<String>) -> Res<StatusCode> {
     let k = rt.store.connector(&id).ok_or((StatusCode::NOT_FOUND, "connector not found".to_string()))?;
     for s in &k.secrets { let _ = rt.store.delete_secret(&mcp::secret_id(&k.id, s)); }
+    rt.oauth_signout(&k.id).await;
     for mut a in rt.store.agents().unwrap_or_default().into_iter().filter(|a| a.connectors.contains(&id)) {
         a.connectors.retain(|c| c != &id);
         rt.store.update_agent(&a).map_err(ierr)?;
@@ -117,6 +124,41 @@ async fn test_connector(State(rt): State<App>, Path(id): Path<String>) -> Res<Js
     let k = rt.store.connector(&id).ok_or((StatusCode::NOT_FOUND, "connector not found".to_string()))?;
     let tools = rt.test_connector(&k).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
     Ok(Json(tools.iter().map(|t| json!({"name": t["name"], "description": t["description"]})).collect()))
+}
+
+/// Start a browser sign-in. The page to open comes back; the redirect returns to this server.
+async fn signin(State(rt): State<App>, Path(id): Path<String>, headers: axum::http::HeaderMap) -> Res<Json<Value>> {
+    let k = rt.store.connector(&id).ok_or((StatusCode::NOT_FOUND, "connector not found".to_string()))?;
+    if !k.oauth || k.kind != "http" { return bad("This connector does not use browser sign-in."); }
+    // The browser must come back to this same server, on loopback.
+    let host = headers.get("host").and_then(|h| h.to_str().ok()).unwrap_or("127.0.0.1");
+    let port = host.rsplit_once(':').map(|(_, p)| p).filter(|p| p.chars().all(|c| c.is_ascii_digit())).unwrap_or("80");
+    let redirect = format!("http://127.0.0.1:{port}/api/connectors/oauth/callback");
+    let url = rt.oauth_start(&k, &redirect).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(json!({"url": url})))
+}
+
+async fn signout(State(rt): State<App>, Path(id): Path<String>) -> Res<StatusCode> {
+    rt.oauth_signout(&id).await;
+    rt.broker.audit_note("connector_signed_out", json!({"id": id}));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Callback { code: Option<String>, state: Option<String>, error: Option<String>, error_description: Option<String> }
+
+/// Where the browser lands after signing in. A plain page: the user goes back to Ente.
+async fn oauth_callback(State(rt): State<App>, axum::extract::Query(q): axum::extract::Query<Callback>) -> axum::response::Html<String> {
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let (title, body) = match (q.code, q.state, q.error) {
+        (_, _, Some(e)) => ("Sign-in was not completed".to_string(), esc(&q.error_description.unwrap_or(e))),
+        (Some(code), Some(state), None) => match rt.oauth_finish(&state, &code).await {
+            Ok(name) => (format!("Signed in to {}", esc(&name)), "You can close this tab and go back to Ente.".to_string()),
+            Err(e) => ("Sign-in failed".to_string(), esc(&e.to_string())),
+        },
+        _ => ("Sign-in failed".to_string(), "The sign-in server sent back an incomplete answer.".to_string()),
+    };
+    axum::response::Html(format!("<!doctype html><meta charset=utf-8><title>{title}</title><body style=\"font:16px system-ui;background:#111;color:#eee;display:grid;place-items:center;height:90vh;text-align:center\"><div><h2>{title}</h2><p>{body}</p></div>"))
 }
 
 fn uuid() -> String { format!("k{}", &ente_core::store::new_id()[..12]) }

@@ -29,7 +29,7 @@ async fn setup() -> (Arc<Runtime>, String) {
     tokio::spawn(async move { axum::serve(l, Router::new().route("/mcp", post(fake_mcp))).await.unwrap() });
     let dir = std::env::temp_dir().join(format!("ente-conn-test-{}", ente_core::store::new_id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::from_env(), dir.join("workspaces"));
-    rt.store.save_connector(&Connector { id: "k1".into(), name: "Fake Tools".into(), kind: "http".into(), url, command: String::new(), secrets: vec![], enabled: true }).unwrap();
+    rt.store.save_connector(&Connector { id: "k1".into(), name: "Fake Tools".into(), kind: "http".into(), url, command: String::new(), secrets: vec![], enabled: true, oauth: false }).unwrap();
     (rt, "k1".into())
 }
 

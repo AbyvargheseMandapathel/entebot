@@ -35,6 +35,9 @@ pub struct Connector {
     pub secrets: Vec<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// Signs in through the browser (MCP OAuth); the tokens are in the vault (see `mcp_oauth`).
+    #[serde(default)]
+    pub oauth: bool,
 }
 fn yes() -> bool { true }
 
@@ -160,6 +163,7 @@ impl McpConn {
         if let Some(s) = res.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()) { *session.lock().unwrap() = Some(s.to_string()); }
         let status = res.status();
         if id.is_none() { return Ok(Value::Null); }
+        if status == reqwest::StatusCode::UNAUTHORIZED { anyhow::bail!("not signed in (HTTP 401): sign in again, or check the key"); }
         if !status.is_success() {
             let body = res.text().await.unwrap_or_default();
             anyhow::bail!("HTTP {status}{}", if body.is_empty() { String::new() } else { format!(": {}", body.chars().take(300).collect::<String>()) });

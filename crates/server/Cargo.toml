@@ -20,6 +20,7 @@ tokio-stream = { version = "0.1.19", features = ["sync"] }
 tower-http = { version = "0.7.1", features = ["cors", "fs"] }
 
 [dev-dependencies]
+sha2 = "0.10"
 ente-account = { path = "../account" }
 ente-signal = { path = "../signal" }
 tower = { version = "0.5", features = ["util"] }
