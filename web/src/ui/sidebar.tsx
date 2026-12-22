@@ -63,6 +63,7 @@ const Heading = ({ children }: { children: ReactNode }) => (
 );
 
 export function Sidebar() {
+  const [menuOpen, setMenuOpen] = useState(false);
   const agents = useUi((s) => s.agents);
   const currentId = useUi((s) => s.currentId);
   const working = useUi((s) => s.working);
@@ -211,10 +212,14 @@ export function Sidebar() {
   );
 
   const appMenu = (
-    <DM.Root>
-      <DM.Trigger asChild><Button variant="ghost" size="icon" title="Menu" aria-label="Menu"><Menu size={18} /></Button></DM.Trigger>
+    <DM.Root open={menuOpen} onOpenChange={setMenuOpen}>
+      {/* Open on click, not on press: opened on press, the menu can appear under the pointer for a frame
+          before it is placed, and letting go of the button then picks whatever item is there. */}
+      <DM.Trigger asChild onPointerDown={(e) => e.preventDefault()} onClick={() => setMenuOpen((o) => !o)}>
+        <Button variant="ghost" size="icon" title="Menu" aria-label="Menu"><Menu size={18} /></Button>
+      </DM.Trigger>
       <DM.Portal container={portal()}>
-        <DM.Content align="start" sideOffset={6} className={cn(menuBox, "w-[300px] p-1.5")}>
+        <DM.Content align="start" sideOffset={6} collisionPadding={8} className={cn(menuBox, "w-[300px] overflow-y-auto p-1.5")} style={{ maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}>
           <Heading>Agents</Heading>
           <Entry icon={<KeyRound size={16} />} tint="bg-amber-400/15 text-amber-400" title="Providers and keys" sub="API keys and Claude sign-in" onSelect={openKeys} />
           <Entry icon={<Plug size={16} />} tint="bg-sky-400/15 text-sky-400" title="Connectors" sub="MCP servers that add tools" onSelect={openConnectors} />
