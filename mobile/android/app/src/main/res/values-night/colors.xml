@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Splash background in dark mode: the app's dark surface colour. -->
+    <color name="splash_bg">#15131F</color>
+</resources>

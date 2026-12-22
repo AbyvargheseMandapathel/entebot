@@ -53,6 +53,8 @@ fn main() {
             });
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(format!("http://127.0.0.1:{port}").parse()?))
                 .title("Ente")
+                // The page's own splash covers loading; this keeps the window from flashing white first.
+                .background_color(tauri::window::Color(10, 10, 11, 255))
                 .inner_size(1100.0, 760.0)
                 .min_inner_size(640.0, 480.0)
                 .build()?;

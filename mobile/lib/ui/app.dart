@@ -4,7 +4,7 @@ import '../net/direct.dart';
 import '../net/credentials.dart';
 import 'agents_screen.dart';
 import 'pair_screen.dart';
-import 'mascot.dart';
+import 'splash.dart';
 import 'theme.dart';
 
 class EnteApp extends StatelessWidget {
@@ -39,7 +39,9 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _store.load().then((c) {
+    // Keep the splash up for a moment even when loading is instant, so it never just flickers.
+    Future.wait([_store.load(), Future<void>.delayed(const Duration(milliseconds: 1400))]).then((r) {
+      final c = r[0] as Credentials?;
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -88,8 +90,11 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Scaffold(body: Center(child: Mascot(size: 96, mood: Mood.thinking)));
-    if (_cred == null || _conn == null) return PairScreen(onPaired: _paired);
-    return AgentsScreen(conn: _conn!, onUnpair: _unpair);
+    final Widget screen = _loading
+        ? const Splash(key: ValueKey('splash'))
+        : (_cred == null || _conn == null)
+            ? PairScreen(key: const ValueKey('pair'), onPaired: _paired)
+            : AgentsScreen(key: const ValueKey('agents'), conn: _conn!, onUnpair: _unpair);
+    return AnimatedSwitcher(duration: const Duration(milliseconds: 450), switchInCurve: Curves.easeOut, child: screen);
   }
 }

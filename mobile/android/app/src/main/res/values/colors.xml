@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Splash background: the app's light surface colour (see lib/ui/theme.dart). -->
+    <color name="splash_bg">#FBF9FF</color>
+</resources>

@@ -39,6 +39,20 @@ actions.toggleEstop = async () => {
 import { mountUi } from "./ui/mount";
 mountUi();
 
+// Splash: shown for at least a moment so it does not flicker, gone once the agent list has loaded
+// (or after a few seconds whatever happens, so a slow start never hides the app).
+{
+  const splash = document.getElementById("splash");
+  const started = performance.now();
+  const hide = () => {
+    if (!splash || splash.classList.contains("done")) return;
+    const wait = Math.max(0, 700 - (performance.now() - started));
+    setTimeout(() => { splash.classList.add("done"); setTimeout(() => splash.remove(), 600); }, wait);
+  };
+  fetch("/api/agents").then(hide, hide);
+  setTimeout(hide, 4000);
+}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
   if (!r.ok) {
