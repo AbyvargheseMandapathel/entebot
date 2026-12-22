@@ -32,8 +32,19 @@ async function postJson<T>(path: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-/** A coloured initial for a catalog entry or connector (no remote logos: nothing is fetched to draw the list). */
-function Badge({ name }: { name: string }) {
+const LOGOS = new Map(CATALOG.filter((e) => e.logo).map((e) => [e.name.toLowerCase(), e.logo!]));
+
+/** The service's bundled logo, or a coloured initial when there is none (or it fails to load). */
+function Badge({ name, logo }: { name: string; logo?: string }) {
+  const [broken, setBroken] = useState(false);
+  const src = logo ?? LOGOS.get(name.toLowerCase());
+  if (src && !broken) {
+    return (
+      <span className="grid size-8 flex-none place-items-center overflow-hidden rounded-lg bg-white/90 p-1 ring-1 ring-hair">
+        <img src={src} alt="" width={24} height={24} loading="lazy" className="size-6 rounded-[5px] object-contain" onError={() => setBroken(true)} />
+      </span>
+    );
+  }
   let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
   return <span className="grid size-8 flex-none place-items-center rounded-lg text-[13px] font-bold text-white" style={{ background: `hsl(${h} 55% 45%)` }}>{name[0]?.toUpperCase()}</span>;
 }
@@ -177,7 +188,7 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
                 return (
                   <button key={`${e.name}|${e.url ?? e.command}`} type="button" disabled={has || busy === "save"} onClick={() => void pick(e)}
                     className="flex items-center gap-3 rounded-xl border border-hair bg-card px-3 py-2 text-left transition-colors hover:border-accent/50 hover:bg-raised/60 disabled:opacity-50">
-                    <Badge name={e.name} />
+                    <Badge name={e.name} logo={e.logo} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13.5px] font-medium">{e.name}</span>
                       <span className="block truncate text-[11.5px] text-ink3">{CATEGORIES[e.category] ?? e.category} · {e.kind === "stdio" ? "runs locally" : (e.url ?? "").replace(/^https?:\/\//, "").split("/")[0]}</span>
