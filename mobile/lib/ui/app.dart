@@ -4,18 +4,19 @@ import '../net/direct.dart';
 import '../net/credentials.dart';
 import 'agents_screen.dart';
 import 'pair_screen.dart';
+import 'mascot.dart';
+import 'theme.dart';
 
 class EnteApp extends StatelessWidget {
   const EnteApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF6D5EF5);
     return MaterialApp(
       title: 'Ente',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: seed, useMaterial3: true),
-      darkTheme: ThemeData(colorSchemeSeed: seed, brightness: Brightness.dark, useMaterial3: true),
+      theme: buildTheme(Brightness.light),
+      darkTheme: buildTheme(Brightness.dark),
       home: const Root(),
     );
   }
@@ -87,7 +88,7 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_loading) return const Scaffold(body: Center(child: Mascot(size: 96, mood: Mood.thinking)));
     if (_cred == null || _conn == null) return PairScreen(onPaired: _paired);
     return AgentsScreen(conn: _conn!, onUnpair: _unpair);
   }

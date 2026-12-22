@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../net/connection.dart';
 import 'chat_screen.dart';
+import 'mascot.dart';
+import 'theme.dart';
 
 class AgentsScreen extends StatefulWidget {
   final RemoteConnection conn;
@@ -55,12 +57,44 @@ class _AgentsScreenState extends State<AgentsScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
+        icon: const Mascot(size: 64, mood: Mood.worried, color: Brand.peach),
         title: const Text('Stop everything?'),
-        content: const Text('Every agent stops and new tool calls are refused until you resume.'),
-        actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Stop all'))],
+        content: const Text('Every agent stops and new tool calls are refused until you resume.', textAlign: TextAlign.center),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error, foregroundColor: Theme.of(c).colorScheme.onError),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Stop all'),
+          ),
+        ],
       ),
     );
-    if (ok == true) { await _call('/api/emergency/stop'); _load(); }
+    if (ok == true) {
+      await _call('/api/emergency/stop');
+      _load();
+    }
+  }
+
+  Future<void> _resume() async {
+    await _call('/api/emergency/resume');
+    _load();
+  }
+
+  Future<void> _confirmUnpair() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Mascot(size: 64, mood: Mood.sleepy),
+        title: const Text('Unpair this phone?'),
+        content: const Text('You will need to scan a new code on your desktop to connect again.', textAlign: TextAlign.center),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Unpair')),
+        ],
+      ),
+    );
+    if (ok == true) widget.onUnpair();
   }
 
   Future<void> _call(String path) async {
@@ -70,6 +104,11 @@ class _AgentsScreenState extends State<AgentsScreen> {
     } on RemoteException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }
+  }
+
+  void _open(Map<String, dynamic> a) {
+    final name = (a['name'] as String?) ?? '?';
+    Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(conn: widget.conn, agentId: a['id'] as String, name: name)));
   }
 
   @override
@@ -85,71 +124,288 @@ class _AgentsScreenState extends State<AgentsScreen> {
     final s = widget.conn.state;
     final online = s == LinkState.online;
     return Scaffold(
+      drawer: _Sidebar(
+        conn: widget.conn,
+        agents: _agents.cast<Map<String, dynamic>>(),
+        stopped: _stopped,
+        onOpen: (a) {
+          Navigator.pop(context);
+          _open(a);
+        },
+        onRefresh: () {
+          Navigator.pop(context);
+          _load();
+        },
+        onStopAll: online
+            ? () {
+                Navigator.pop(context);
+                _stopAll();
+              }
+            : null,
+        onResume: () {
+          Navigator.pop(context);
+          _resume();
+        },
+        onUnpair: () {
+          Navigator.pop(context);
+          _confirmUnpair();
+        },
+      ),
       appBar: AppBar(
-        title: Row(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Ente'),
-          if (widget.conn.pathLabel != null) ...[
-            const SizedBox(width: 10),
-            Tooltip(
-              message: switch (widget.conn.pathLabel) {
-                'Direct' => 'Connected straight to your computer',
-                'Relay' => 'Connected through the encrypted relay',
-                _ => 'Connected through the server (encrypted end to end)',
-              },
-              child: Chip(
-                visualDensity: VisualDensity.compact,
-                avatar: Icon(widget.conn.pathLabel == 'Direct' ? Icons.bolt : Icons.swap_horiz, size: 16),
-                label: Text(widget.conn.pathLabel!, style: t.textTheme.labelSmall),
-              ),
-            ),
-          ],
-        ]),
+        title: const Text('Ente'),
         actions: [
-          IconButton(tooltip: 'Stop all agents', icon: const Icon(Icons.stop_circle_outlined), onPressed: online ? _stopAll : null),
-          PopupMenuButton<String>(
-            onSelected: (v) async {
-              if (v == 'resume') { await _call('/api/emergency/resume'); _load(); }
-              if (v == 'unpair') widget.onUnpair();
-            },
-            itemBuilder: (c) => [
-              if (_stopped) const PopupMenuItem(value: 'resume', child: Text('Resume agents')),
-              const PopupMenuItem(value: 'unpair', child: Text('Unpair this phone')),
-            ],
-          ),
+          Padding(padding: const EdgeInsets.only(right: 4), child: StatusPill(conn: widget.conn)),
+          IconButton(tooltip: 'Stop all agents', icon: const Icon(Icons.stop_circle_rounded), color: t.colorScheme.error, onPressed: online ? _stopAll : null),
         ],
       ),
-      body: Column(children: [
-        if (!online)
-          MaterialBanner(
-            content: Text(s == LinkState.connecting ? 'Connecting to your desktop…' : (widget.conn.lastError ?? 'Offline')),
-            leading: s == LinkState.connecting ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.cloud_off),
-            actions: [if (s != LinkState.connecting) TextButton(onPressed: widget.conn.reconnectNow, child: const Text('Retry now'))],
-          ),
-        if (_stopped)
-          MaterialBanner(content: const Text('All agents are stopped.'), leading: const Icon(Icons.pan_tool), actions: [TextButton(onPressed: () async { await _call('/api/emergency/resume'); _load(); }, child: const Text('Resume'))]),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: _load,
-            child: _agents.isEmpty
-                ? ListView(children: [Padding(padding: const EdgeInsets.all(32), child: Center(child: Text(_error ?? (online ? 'No agents yet. Create one on your desktop.' : ''), style: t.textTheme.bodyMedium)))])
-                : ListView.separated(
-                    itemCount: _agents.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (c, i) {
-                      final a = _agents[i] as Map<String, dynamic>;
-                      final name = (a['name'] as String?) ?? '?';
-                      final last = (a['last_text'] as String?) ?? '';
-                      return ListTile(
-                        leading: CircleAvatar(backgroundColor: t.colorScheme.primaryContainer, child: Text(name.isEmpty ? '?' : name[0].toUpperCase())),
-                        title: Text(name),
-                        subtitle: Text(last, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(conn: widget.conn, agentId: a['id'] as String, name: name))),
-                      );
-                    },
-                  ),
-          ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          children: [
+            _Hero(count: _agents.length, online: online),
+            const SizedBox(height: 16),
+            if (!online)
+              _Notice(
+                mood: s == LinkState.connecting ? Mood.thinking : Mood.worried,
+                color: Brand.sky,
+                text: s == LinkState.connecting ? 'Connecting to your desktop…' : (widget.conn.lastError ?? 'Offline'),
+                action: s == LinkState.connecting ? null : TextButton(onPressed: widget.conn.reconnectNow, child: const Text('Retry')),
+              ),
+            if (_stopped)
+              _Notice(mood: Mood.sleepy, color: Brand.peach, text: 'All agents are stopped.', action: TextButton(onPressed: _resume, child: const Text('Resume'))),
+            if (_agents.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 10),
+                child: Text('Your agents', style: t.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700, color: t.colorScheme.onSurfaceVariant)),
+              ),
+            if (_agents.isEmpty)
+              _Empty(text: _error ?? (online ? 'No agents yet.\nCreate one on your desktop and it will pop up here.' : 'Waiting for your desktop…'))
+            else
+              for (final a in _agents.cast<Map<String, dynamic>>())
+                Padding(padding: const EdgeInsets.only(bottom: 10), child: _AgentCard(agent: a, onTap: () => _open(a))),
+          ],
         ),
+      ),
+    );
+  }
+}
+
+class _Hero extends StatelessWidget {
+  final int count;
+  final bool online;
+  const _Hero({required this.count, required this.online});
+
+  @override
+  Widget build(BuildContext context) {
+    final hour = DateTime.now().hour;
+    final hi = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 20, 12, 20),
+      decoration: BoxDecoration(
+        gradient: Brand.gradient,
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: [BoxShadow(color: Brand.lavender.withValues(alpha: 0.3), blurRadius: 24, offset: const Offset(0, 10))],
+      ),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('$hi!', style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.4)),
+            const SizedBox(height: 6),
+            Text(
+              online
+                  ? (count == 0 ? 'Your crew is ready when you are.' : '$count agent${count == 1 ? '' : 's'} standing by.')
+                  : 'Looking for your desktop…',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 14.5),
+            ),
+          ]),
+        ),
+        Mascot(size: 88, color: Colors.white, mood: online ? Mood.happy : Mood.thinking),
       ]),
+    );
+  }
+}
+
+class _AgentCard extends StatelessWidget {
+  final Map<String, dynamic> agent;
+  final VoidCallback onTap;
+  const _AgentCard({required this.agent, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final name = (agent['name'] as String?) ?? '?';
+    final last = (agent['last_text'] as String?) ?? '';
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            MascotAvatar(name: name, size: 52),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(name, style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 3),
+                Text(last.isEmpty ? 'Say hi 👋' : last, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+              ]),
+            ),
+            Icon(Icons.chevron_right_rounded, color: t.colorScheme.outline),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _Notice extends StatelessWidget {
+  final Mood mood;
+  final Color color;
+  final String text;
+  final Widget? action;
+  const _Notice({required this.mood, required this.color, required this.text, this.action});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(20)),
+        child: Row(children: [
+          Mascot(size: 40, mood: mood, color: color),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: const TextStyle(fontWeight: FontWeight.w600))),
+          ?action,
+        ]),
+      );
+}
+
+class _Empty extends StatelessWidget {
+  final String text;
+  const _Empty({required this.text});
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40),
+        child: Column(children: [
+          const Mascot(size: 120, mood: Mood.sleepy),
+          const SizedBox(height: 16),
+          Text(text, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        ]),
+      );
+}
+
+/// Connection path at a glance: Direct, Relay or Server.
+class StatusPill extends StatelessWidget {
+  final RemoteConnection conn;
+  const StatusPill({super.key, required this.conn});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = conn.state;
+    final label = conn.pathLabel ?? (s == LinkState.connecting ? 'Connecting' : 'Offline');
+    final color = switch (conn.pathLabel) {
+      'Direct' => Brand.mint,
+      'Relay' || 'Server' => Brand.sky,
+      _ => s == LinkState.connecting ? Brand.butter : Theme.of(context).colorScheme.outline,
+    };
+    final tip = switch (conn.pathLabel) {
+      'Direct' => 'Connected straight to your computer',
+      'Relay' => 'Connected through the encrypted relay',
+      'Server' => 'Connected through the server (encrypted end to end)',
+      _ => label,
+    };
+    return Tooltip(
+      message: tip,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(99)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+          const SizedBox(width: 6),
+          Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _Sidebar extends StatelessWidget {
+  final RemoteConnection conn;
+  final List<Map<String, dynamic>> agents;
+  final bool stopped;
+  final void Function(Map<String, dynamic>) onOpen;
+  final VoidCallback onRefresh, onResume, onUnpair;
+  final VoidCallback? onStopAll;
+  const _Sidebar({
+    required this.conn,
+    required this.agents,
+    required this.stopped,
+    required this.onOpen,
+    required this.onRefresh,
+    required this.onStopAll,
+    required this.onResume,
+    required this.onUnpair,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Drawer(
+      child: SafeArea(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Container(
+            margin: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(gradient: Brand.gradient, borderRadius: BorderRadius.circular(24)),
+            child: Row(children: [
+              const Mascot(size: 56, color: Colors.white),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Ente', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  StatusPill(conn: conn),
+                ]),
+              ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 6),
+            child: Text('AGENTS', style: t.textTheme.labelSmall?.copyWith(letterSpacing: 1.2, fontWeight: FontWeight.w800, color: t.colorScheme.onSurfaceVariant)),
+          ),
+          Expanded(
+            child: agents.isEmpty
+                ? Padding(padding: const EdgeInsets.all(24), child: Text('No agents yet', style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.outline)))
+                : ListView(padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+                    for (final a in agents)
+                      ListTile(
+                        leading: MascotAvatar(name: (a['name'] as String?) ?? '?', size: 36),
+                        title: Text((a['name'] as String?) ?? '?', style: const TextStyle(fontWeight: FontWeight.w600)),
+                        onTap: () => onOpen(a),
+                      ),
+                  ]),
+          ),
+          const Divider(indent: 24, endIndent: 24),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Column(children: [
+              ListTile(leading: const Icon(Icons.refresh_rounded), title: const Text('Refresh'), onTap: onRefresh),
+              if (stopped)
+                ListTile(leading: const Icon(Icons.play_circle_rounded, color: Brand.mint), title: const Text('Resume agents'), onTap: onResume)
+              else
+                ListTile(
+                  enabled: onStopAll != null,
+                  leading: Icon(Icons.stop_circle_rounded, color: t.colorScheme.error),
+                  title: const Text('Stop all agents'),
+                  onTap: onStopAll,
+                ),
+              ListTile(leading: const Icon(Icons.link_off_rounded), title: const Text('Unpair this phone'), onTap: onUnpair),
+            ]),
+          ),
+          const SizedBox(height: 8),
+        ]),
+      ),
     );
   }
 }

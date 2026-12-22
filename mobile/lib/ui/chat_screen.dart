@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../net/connection.dart';
+import 'mascot.dart';
+import 'theme.dart';
 
 class ChatScreen extends StatefulWidget {
   final RemoteConnection conn;
@@ -114,69 +116,136 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
+  Widget _bubble(ThemeData t, Map<String, dynamic> m) {
+    final role = m['role'] as String?;
+    final me = role == 'user';
+    final sys = role == 'system';
+    final cs = t.colorScheme;
+    final bubble = Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
+      decoration: BoxDecoration(
+        gradient: me ? const LinearGradient(colors: [Color(0xFF8C7BFF), Color(0xFFA48BFF)]) : null,
+        color: me ? null : sys ? cs.errorContainer : (t.brightness == Brightness.dark ? const Color(0xFF2A2640) : Colors.white),
+        border: me || sys ? null : Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(20),
+          topRight: const Radius.circular(20),
+          bottomLeft: Radius.circular(me ? 20 : 6),
+          bottomRight: Radius.circular(me ? 6 : 20),
+        ),
+      ),
+      child: SelectableText((m['text'] as String?) ?? '', style: TextStyle(color: me ? Colors.white : sys ? cs.onErrorContainer : cs.onSurface, height: 1.35)),
+    );
+    if (me || sys) return Align(alignment: me ? Alignment.centerRight : Alignment.center, child: bubble);
+    return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+      MascotAvatar(name: widget.name, size: 30),
+      const SizedBox(width: 8),
+      Flexible(child: bubble),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
+    final cs = t.colorScheme;
     final online = widget.conn.state == LinkState.online;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.name), actions: [if (_thinking) IconButton(tooltip: 'Stop this agent', icon: const Icon(Icons.stop), onPressed: _cancel)]),
-      body: Column(children: [
-        if (!online) const LinearProgressIndicator(),
-        Expanded(
-          child: ListView.builder(
-            controller: _scroll,
-            padding: const EdgeInsets.all(12),
-            itemCount: _messages.length + (_thinking ? 1 : 0),
-            itemBuilder: (c, i) {
-              if (i == _messages.length) return const Padding(padding: EdgeInsets.all(8), child: Align(alignment: Alignment.centerLeft, child: Text('Thinking…')));
-              final m = _messages[i];
-              final role = m['role'] as String?;
-              final me = role == 'user';
-              final sys = role == 'system';
-              return Align(
-                alignment: me ? Alignment.centerRight : Alignment.centerLeft,
-                child: Container(
-                  margin: const EdgeInsets.symmetric(vertical: 4),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.85),
-                  decoration: BoxDecoration(
-                    color: sys ? t.colorScheme.errorContainer : me ? t.colorScheme.primaryContainer : t.colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: SelectableText((m['text'] as String?) ?? ''),
-                ),
-              );
-            },
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: Row(children: [
+          MascotAvatar(name: widget.name, size: 38, mood: _thinking ? Mood.thinking : Mood.happy),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(widget.name, overflow: TextOverflow.ellipsis),
+              Text(
+                !online ? 'Reconnecting…' : _thinking ? 'Thinking…' : 'Online',
+                style: t.textTheme.labelSmall?.copyWith(color: !online ? cs.outline : _thinking ? Brand.lavender : Brand.mint, fontWeight: FontWeight.w700),
+              ),
+            ]),
           ),
+        ]),
+        actions: [if (_thinking) IconButton(tooltip: 'Stop this agent', icon: Icon(Icons.stop_circle_rounded, color: cs.error), onPressed: _cancel)],
+      ),
+      body: Column(children: [
+        if (!online) const LinearProgressIndicator(minHeight: 2),
+        Expanded(
+          child: _messages.isEmpty && !_thinking
+              ? Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Mascot(size: 110, color: Brand.forName(widget.name)),
+                    const SizedBox(height: 14),
+                    Text('Say hello to ${widget.name}!', style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  ]),
+                )
+              : ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                  itemCount: _messages.length + (_thinking ? 1 : 0),
+                  itemBuilder: (c, i) {
+                    if (i == _messages.length) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(children: [
+                          MascotAvatar(name: widget.name, size: 30, mood: Mood.thinking),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                            decoration: BoxDecoration(color: Brand.lavender.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
+                            child: const TypingDots(color: Brand.lavender),
+                          ),
+                        ]),
+                      );
+                    }
+                    return _bubble(t, _messages[i]);
+                  },
+                ),
         ),
         for (final p in _perms.values)
-          Card(
+          Container(
             margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            color: t.colorScheme.tertiaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Permission needed', style: t.textTheme.labelLarge),
-                const SizedBox(height: 4),
-                Text((p['title'] as String?) ?? ''),
-                const SizedBox(height: 8),
-                Wrap(spacing: 8, children: [
-                  for (final o in (p['options'] as List).cast<Map<String, dynamic>>())
-                    (o['kind'] as String).startsWith('allow')
-                        ? FilledButton(onPressed: online ? () => _decide(p['request_id'] as String, o['id'] as String) : null, child: Text(o['name'] as String))
-                        : OutlinedButton(onPressed: online ? () => _decide(p['request_id'] as String, o['id'] as String) : null, child: Text(o['name'] as String)),
-                ]),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: Brand.butter.withValues(alpha: 0.22), borderRadius: BorderRadius.circular(22)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Mascot(size: 36, mood: Mood.worried, color: Brand.butter),
+                const SizedBox(width: 10),
+                Expanded(child: Text('Permission needed', style: t.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800))),
               ]),
-            ),
+              const SizedBox(height: 6),
+              Text((p['title'] as String?) ?? ''),
+              const SizedBox(height: 10),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final o in (p['options'] as List).cast<Map<String, dynamic>>())
+                  (o['kind'] as String).startsWith('allow')
+                      ? FilledButton(onPressed: online ? () => _decide(p['request_id'] as String, o['id'] as String) : null, child: Text(o['name'] as String))
+                      : OutlinedButton(onPressed: online ? () => _decide(p['request_id'] as String, o['id'] as String) : null, child: Text(o['name'] as String)),
+              ]),
+            ]),
           ),
-        if (_error != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(_error!, style: TextStyle(color: t.colorScheme.error))),
+        if (_error != null)
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4), child: Text(_error!, style: TextStyle(color: cs.error))),
         SafeArea(
+          top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-            child: Row(children: [
-              Expanded(child: TextField(controller: _input, minLines: 1, maxLines: 5, textInputAction: TextInputAction.newline, decoration: InputDecoration(hintText: 'Message ${widget.name}', border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))), contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10)))),
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Expanded(
+                child: TextField(
+                  controller: _input,
+                  minLines: 1,
+                  maxLines: 5,
+                  textInputAction: TextInputAction.newline,
+                  decoration: InputDecoration(hintText: 'Message ${widget.name}…'),
+                ),
+              ),
               const SizedBox(width: 8),
-              IconButton.filled(onPressed: online ? _send : null, icon: const Icon(Icons.send)),
+              DecoratedBox(
+                decoration: BoxDecoration(gradient: online ? Brand.gradient : null, color: online ? null : cs.surfaceContainerHighest, shape: BoxShape.circle),
+                child: IconButton(onPressed: online ? _send : null, icon: const Icon(Icons.arrow_upward_rounded), color: Colors.white, iconSize: 26, padding: const EdgeInsets.all(12)),
+              ),
             ]),
           ),
         ),
