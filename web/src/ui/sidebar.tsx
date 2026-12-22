@@ -148,18 +148,18 @@ export function Sidebar() {
             {on && <motion.span layoutId="side-bar" transition={{ type: "spring", stiffness: 500, damping: 38 }} className="absolute -left-1.5 bottom-3.5 top-3.5 w-[3px] rounded-full bg-accent" />}
             <span className="relative flex-none">
               <Face avatar={avatarOf(a)} size={42} working={busy} />
-              {unread && !busy && <i className="absolute -right-0.5 -top-0.5 size-3 rounded-full border-2 border-panel bg-accent" />}
             </span>
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5">
                 <span className={cn("truncate text-[15px]", unread ? "font-bold" : "font-semibold")}>{a.name}</span>
                 <span className="max-w-[84px] flex-none truncate rounded-md bg-inset px-1.5 py-px text-[11px] text-ink3">{tag}</span>
                 <span className="flex-1" />
-                {a.last_ts ? <span className="flex-none text-[12px] text-ink3">{shortTime(a.last_ts)}</span> : null}
+                {a.last_ts ? <span className={cn("flex-none text-[12px]", unread ? "font-semibold text-accent" : "text-ink3")}>{shortTime(a.last_ts)}</span> : null}
               </span>
               <span className={cn("flex items-center gap-1.5 truncate text-[13px] leading-[18px]", busy ? "text-accent" : unread ? "text-ink" : "text-ink2")}>
                 {busy && <Activity size={12} className="flex-none animate-pulse" />}
                 <span className="truncate">{preview}</span>
+                {unread && !busy && <i aria-label="unread" className="ml-auto size-2.5 flex-none rounded-full bg-accent" />}
               </span>
             </span>
           </motion.button>
@@ -245,11 +245,13 @@ export function Sidebar() {
         {appMenu}
         <img src="/logo.svg" alt="" width={26} height={26} className="ml-1 mr-1.5" />
         <span className="flex-1 text-[19px] font-bold tracking-tight">Ente</span>
-        <Button variant={estop ? "primary" : "ghost"} size="icon" aria-pressed={estop} aria-label="Emergency stop" onClick={actions.toggleEstop}
-          title={estop ? "Emergency stop is ON: click to resume agents" : "Emergency stop: halt all agents"}
-          className={cn(estop ? "bg-danger text-white hover:bg-danger hover:opacity-90" : "text-danger hover:bg-danger/10")}>
-          <Square size={14} fill="currentColor" />
-        </Button>
+        {/* The stop itself lives in the menu; the header only shows it while everything is stopped. */}
+        {estop && (
+          <Button size="sm" onClick={actions.toggleEstop} title="All agents are stopped. Click to resume."
+            className="mr-1 gap-1.5 rounded-full bg-danger px-2.5 text-white hover:bg-danger hover:opacity-90">
+            <Square size={10} fill="currentColor" />Stopped · Resume
+          </Button>
+        )}
         <Button variant="ghost" size="icon" title="Collapse sidebar" aria-label="Collapse sidebar" onClick={() => setPrefs({ rail: true })}><PanelLeftClose size={18} /></Button>
         <Button variant="ghost" size="icon" title="New agent" aria-label="New agent" onClick={() => openPanel(null)}><Plus size={19} /></Button>
       </div>
