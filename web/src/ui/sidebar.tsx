@@ -48,6 +48,20 @@ function HitRow({ h, q }: { h: Hit; q: string }) {
   );
 }
 
+/** One menu entry: a tinted icon tile, a title and a short line saying what it is for. */
+const Entry = ({ icon, tint, title, sub, onSelect }: { icon: ReactNode; tint: string; title: string; sub: string; onSelect: () => void }) => (
+  <DM.Item onSelect={onSelect} className="flex cursor-default select-none items-center gap-3 rounded-xl px-2 py-1.5 outline-none transition-colors data-[highlighted]:bg-raised">
+    <span className={cn("grid size-8 flex-none place-items-center rounded-lg", tint)}>{icon}</span>
+    <span className="min-w-0 flex-1">
+      <span className="block text-[13.5px] font-medium leading-5">{title}</span>
+      <span className="block truncate text-[11.5px] leading-4 text-ink3">{sub}</span>
+    </span>
+  </DM.Item>
+);
+const Heading = ({ children }: { children: ReactNode }) => (
+  <DM.Label className="px-2 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-[.09em] text-ink3">{children}</DM.Label>
+);
+
 export function Sidebar() {
   const agents = useUi((s) => s.agents);
   const currentId = useUi((s) => s.currentId);
@@ -194,20 +208,6 @@ export function Sidebar() {
       <ConfirmDialog open={dlg?.kind === "delete"} title={`Delete ${dlg?.agent.name ?? "agent"}?`} action="Delete" onClose={() => setDlg(null)} onConfirm={() => dlg && void remove(dlg.agent)}
         body="This removes the agent and its conversation from this device. Its workspace folder and the audit log are kept." />
     </>
-  );
-
-  /** One menu entry: a tinted icon tile, a title and a short line saying what it is for. */
-  const Entry = ({ icon, tint, title, sub, onSelect }: { icon: ReactNode; tint: string; title: string; sub: string; onSelect: () => void }) => (
-    <DM.Item onSelect={onSelect} className="flex cursor-default select-none items-center gap-3 rounded-xl px-2 py-1.5 outline-none transition-colors data-[highlighted]:bg-raised">
-      <span className={cn("grid size-8 flex-none place-items-center rounded-lg", tint)}>{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-[13.5px] font-medium leading-5">{title}</span>
-        <span className="block truncate text-[11.5px] leading-4 text-ink3">{sub}</span>
-      </span>
-    </DM.Item>
-  );
-  const Heading = ({ children }: { children: ReactNode }) => (
-    <DM.Label className="px-2 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-[.09em] text-ink3">{children}</DM.Label>
   );
 
   const appMenu = (

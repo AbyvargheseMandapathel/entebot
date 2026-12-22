@@ -12,7 +12,12 @@ type Vault = { names: string[]; encrypted: boolean };
 const KINDS = [{ id: "daily", label: "Every day at" }, { id: "weekdays", label: "Weekdays at" }, { id: "every", label: "Every N minutes" }];
 const field = "h-9 rounded-lg border border-hair bg-transparent px-2.5 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-accent/40";
 const when = (t: number) => (t ? new Date(t).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "never");
-const describe = (s: string) => { const [k, ...r] = s.split(":"); const v = r.join(":"); return k === "every" ? `every ${v} min` : `${k === "daily" ? "daily" : "weekdays"} ${v}`; };
+const describe = (s: string) => {
+  const [k, ...r] = s.split(":"); const v = r.join(":");
+  if (k === "every") return `every ${v} min`;
+  if (k === "once") return `once, ${when(Number(v))}`;
+  return `${k === "weekdays" ? "weekdays" : "daily"} ${v}`;
+};
 
 export function TasksDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const agents = useUi((s) => s.agents);
@@ -41,7 +46,7 @@ export function TasksDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               <input type="checkbox" checked={t.enabled} aria-label={`Enable ${t.name}`} onChange={(e) => run(() => fetch(`/api/tasks/${t.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: e.target.checked }) }).then(() => {}))} />
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">{t.name} <span className="font-normal text-ink3">· {agents.find((a) => a.id === t.agent_id)?.name ?? "deleted agent"} · {describe(t.schedule)}</span></div>
-                <div className="truncate text-[12px] text-ink3">{t.enabled ? `Next ${when(t.next_run)}` : "Paused"} · last {when(t.last_run)}{t.last_status && t.last_status !== "ok" ? ` · ${t.last_status}` : ""}</div>
+                <div className="truncate text-[12px] text-ink3">{t.enabled ? `Next ${when(t.next_run)}` : t.schedule.startsWith("once:") && t.last_run ? "Done" : "Paused"} · last {when(t.last_run)}{t.last_status && t.last_status !== "ok" ? ` · ${t.last_status}` : ""}</div>
               </div>
               <Button size="icon" variant="ghost" className="size-8" aria-label={`Run ${t.name} now`} onClick={() => run(() => send(`/api/tasks/${t.id}/run`, "POST"))}><Play size={14} /></Button>
               <Button size="icon" variant="danger" className="size-8" aria-label={`Delete ${t.name}`} onClick={() => run(() => send(`/api/tasks/${t.id}`, "DELETE"))}><Trash2 size={14} /></Button>
@@ -59,7 +64,7 @@ export function TasksDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           <div className="flex items-center gap-2">
             <select className={field} value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })} aria-label="Repeat">{KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
             {f.kind === "every" ? <Input type="number" min={1} value={f.mins} onChange={(e) => setF({ ...f, mins: e.target.value })} aria-label="Minutes" /> : <Input type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} aria-label="Time" />}
-            <Button variant="primary" disabled={!agent || !f.name.trim() || !f.prompt.trim()}
+            <Button variant="primary" className="flex-none whitespace-nowrap" disabled={!agent || !f.name.trim() || !f.prompt.trim()}
               onClick={() => run(async () => { await send("/api/tasks", "POST", { agent_id: agent, name: f.name, prompt: f.prompt, schedule, tz: -new Date().getTimezoneOffset() }); setF({ ...f, name: "", prompt: "" }); })}>Add task</Button>
           </div>
         </section>
