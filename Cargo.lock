@@ -1315,6 +1315,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ente-headless"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "entebot-server",
+ "qrcode",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "ente-policy"
 version = "0.1.0"
 dependencies = [

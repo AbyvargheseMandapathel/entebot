@@ -50,6 +50,7 @@ Everything is stored in a SQLite file on your machine; there is no cloud account
 - **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
 - **Local-first and private.** Loopback-only server, SQLite storage, no telemetry.
 - **Desktop or browser.** A Tauri 2 desktop app, or run the server and open it in a browser.
+- **Linux servers and VMs.** `ente`, the same app without a window, runs as a systemd service and is driven from the phone app. See [deploy/linux](deploy/linux/README.md).
 
 ## Screenshots
 <p align="center"><img src="docs/screenshots/browser-gallery.png" alt="An agent with three browsers open, shown as cards with live previews" width="860"><br><sub>An agent with several browsers: cards with live previews. Open one to use it full size. Demo data.</sub></p>

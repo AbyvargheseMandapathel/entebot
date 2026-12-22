@@ -11,3 +11,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cd web && npm ci && npm run build
       - run: cargo test -p ente-core -p entebot-server
+      - run: cargo build -p ente-headless && ./target/debug/ente help

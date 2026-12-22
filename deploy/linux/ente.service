@@ -1,0 +1,22 @@
+# Ente as a per-user service. Installed by deploy/linux/install.sh into ~/.config/systemd/user/.
+#   systemctl --user enable --now ente
+#   journalctl --user -u ente -f
+# To keep it running after you log out of the VM: sudo loginctl enable-linger $USER
+[Unit]
+Description=Ente agent workspace (headless, controlled from the phone app)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/ente serve
+# Ente Remote servers, the listen address and other settings go here (see `ente help`).
+EnvironmentFile=-%h/.config/ente/env
+Restart=on-failure
+RestartSec=3
+# Agents install their CLIs (npm, uv) under the data folder and work in their own workspaces,
+# so the home folder must stay writable.
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
