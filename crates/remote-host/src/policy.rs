@@ -56,7 +56,8 @@ mod tests {
         for (m, p) in [("POST", "/api/agents"), ("PATCH", "/api/agents/a"), ("DELETE", "/api/agents/a"), ("PUT", "/api/vault/x"), ("GET", "/api/vault"),
             ("GET", "/api/credentials"), ("POST", "/api/open-url"), ("GET", "/api/browser/shot"), ("POST", "/api/backends/x/install"),
             ("POST", "/api/tasks"), ("DELETE", "/api/tasks/t"), ("PUT", "/api/claude-auth"), ("POST", "/mcp/tok"), ("GET", "/api/events"),
-            ("POST", "/api/remote/pair"), ("GET", "/api/remote/devices"), ("DELETE", "/api/remote/devices/d1"), ("POST", "/api/remote/signout"), ("POST", "/api/remote/signin/verify")] {
+            ("POST", "/api/remote/pair"), ("GET", "/api/connectors"), ("POST", "/api/connectors"), ("PUT", "/api/connectors/k1"), ("POST", "/api/connectors/k1/test"),
+            ("POST", "/api/skills"), ("POST", "/api/skills/import"), ("PUT", "/api/skills/s"), ("DELETE", "/api/skills/s"), ("PUT", "/api/instructions"), ("GET", "/api/remote/devices"), ("DELETE", "/api/remote/devices/d1"), ("POST", "/api/remote/signout"), ("POST", "/api/remote/signin/verify")] {
             assert!(!allowed(m, p), "{m} {p}");
         }
     }

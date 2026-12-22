@@ -24,6 +24,8 @@ fn now() -> i64 {
 }
 
 pub fn now_ms() -> i64 { now() }
+/// A fresh random id (32 hex characters).
+pub fn new_id() -> String { uuid::Uuid::new_v4().simple().to_string() }
 
 impl Store {
     pub fn open(path: &str) -> anyhow::Result<Self> {
@@ -49,6 +51,7 @@ impl Store {
                id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, name TEXT NOT NULL, prompt TEXT NOT NULL,
                schedule TEXT NOT NULL, tz INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
                next_run INTEGER NOT NULL, last_run INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '');
+             CREATE TABLE IF NOT EXISTS connectors(id TEXT PRIMARY KEY, data TEXT NOT NULL);
              CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
              CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;",
         )?;
@@ -57,7 +60,7 @@ impl Store {
             .prepare("PRAGMA table_info(agents)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
-        for (col, def) in [("backend", "'default'"), ("command", "''"), ("workspace", "''"), ("session_id", "''"), ("model", "''"), ("access", "'full'"), ("avatar", "''"), ("browser", "''"), ("fallbacks", "'[]'"), ("fallback_ask", "''")] {
+        for (col, def) in [("backend", "'default'"), ("command", "''"), ("workspace", "''"), ("session_id", "''"), ("model", "''"), ("access", "'full'"), ("avatar", "''"), ("browser", "''"), ("fallbacks", "'[]'"), ("fallback_ask", "''"), ("connectors", "'[]'"), ("skills", "'[]'")] {
             if !have.iter().any(|h| h == col) {
                 c.execute(&format!("ALTER TABLE agents ADD COLUMN {col} TEXT NOT NULL DEFAULT {def}"), [])?;
             }
@@ -193,6 +196,23 @@ impl Store {
         Ok(())
     }
 
+    pub fn connectors(&self) -> Vec<crate::mcp::Connector> {
+        let c = self.0.lock().unwrap();
+        let Ok(mut s) = c.prepare("SELECT data FROM connectors") else { return vec![] };
+        let mut v: Vec<crate::mcp::Connector> = s.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().filter_map(|d| serde_json::from_str(&d).ok()).collect()).unwrap_or_default();
+        v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        v
+    }
+    pub fn connector(&self, id: &str) -> Option<crate::mcp::Connector> { self.connectors().into_iter().find(|c| c.id == id) }
+    pub fn save_connector(&self, k: &crate::mcp::Connector) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute("INSERT INTO connectors(id,data) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data=?2", params![k.id, serde_json::to_string(k)?])?;
+        Ok(())
+    }
+    pub fn delete_connector(&self, id: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute("DELETE FROM connectors WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
     pub fn setting(&self, key: &str) -> Option<String> {
         self.0.lock().unwrap().query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0)).ok()
     }
@@ -221,6 +241,8 @@ impl Store {
             session_id: String::new(),
             fallbacks: vec![],
             fallback_ask: false,
+            connectors: vec![],
+            skills: vec![],
         };
         self.0.lock().unwrap().execute(
             "INSERT INTO agents(id,name,instructions,backend,command,workspace,session_id) VALUES(?1,?2,?3,?4,?5,?6,'')",
@@ -233,8 +255,8 @@ impl Store {
     /// fresh provider session, so the stored session id is cleared.
     pub fn update_agent(&self, a: &Agent) -> anyhow::Result<()> {
         self.0.lock().unwrap().execute(
-            "UPDATE agents SET name=?2,instructions=?3,backend=?4,command=?5,workspace=?6,model=?7,session_id=?8,access=?9,avatar=?10,browser=?11,fallbacks=?12,fallback_ask=?13 WHERE id=?1",
-            params![a.id, a.name, a.instructions, a.backend, a.command, a.workspace, a.model, a.session_id, a.access, a.avatar, if a.browser { "1" } else { "" }, serde_json::to_string(&a.fallbacks).unwrap_or_else(|_| "[]".into()), if a.fallback_ask { "1" } else { "" }],
+            "UPDATE agents SET name=?2,instructions=?3,backend=?4,command=?5,workspace=?6,model=?7,session_id=?8,access=?9,avatar=?10,browser=?11,fallbacks=?12,fallback_ask=?13,connectors=?14,skills=?15 WHERE id=?1",
+            params![a.id, a.name, a.instructions, a.backend, a.command, a.workspace, a.model, a.session_id, a.access, a.avatar, if a.browser { "1" } else { "" }, serde_json::to_string(&a.fallbacks).unwrap_or_else(|_| "[]".into()), if a.fallback_ask { "1" } else { "" }, serde_json::to_string(&a.connectors).unwrap_or_else(|_| "[]".into()), serde_json::to_string(&a.skills).unwrap_or_else(|_| "[]".into())],
         )?;
         Ok(())
     }
@@ -300,9 +322,9 @@ impl Store {
 
     pub fn agents(&self) -> anyhow::Result<Vec<Agent>> {
         let c = self.0.lock().unwrap();
-        let mut s = c.prepare("SELECT id,name,instructions,backend,command,workspace,session_id,model,access,avatar,browser,fallbacks,fallback_ask FROM agents ORDER BY name")?;
+        let mut s = c.prepare("SELECT id,name,instructions,backend,command,workspace,session_id,model,access,avatar,browser,fallbacks,fallback_ask,connectors,skills FROM agents ORDER BY name")?;
         let rows = s.query_map([], |r| {
-            Ok(Agent { id: r.get(0)?, name: r.get(1)?, instructions: r.get(2)?, backend: r.get(3)?, command: r.get(4)?, workspace: r.get(5)?, session_id: r.get(6)?, model: r.get(7)?, access: r.get(8)?, avatar: r.get(9)?, browser: r.get::<_, String>(10)? == "1", fallbacks: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(), fallback_ask: r.get::<_, String>(12)? == "1" })
+            Ok(Agent { id: r.get(0)?, name: r.get(1)?, instructions: r.get(2)?, backend: r.get(3)?, command: r.get(4)?, workspace: r.get(5)?, session_id: r.get(6)?, model: r.get(7)?, access: r.get(8)?, avatar: r.get(9)?, browser: r.get::<_, String>(10)? == "1", fallbacks: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(), fallback_ask: r.get::<_, String>(12)? == "1", connectors: serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default(), skills: serde_json::from_str(&r.get::<_, String>(14)?).unwrap_or_default() })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

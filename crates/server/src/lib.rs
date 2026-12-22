@@ -1,5 +1,6 @@
 pub use axum::Router as AxumRouter;
 pub mod remote;
+pub mod extensions;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -20,9 +21,9 @@ fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
 }
 
 #[derive(Deserialize)]
-struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>>, fallback_ask: Option<bool> }
+struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>>, fallback_ask: Option<bool>, connectors: Option<Vec<String>>, skills: Option<Vec<String>> }
 #[derive(Deserialize)]
-struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>>, fallback_ask: Option<bool> }
+struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>>, fallback_ask: Option<bool>, connectors: Option<Vec<String>>, skills: Option<Vec<String>> }
 #[derive(Deserialize)]
 struct Decision { option_id: Option<String> }
 
@@ -30,6 +31,18 @@ struct Decision { option_id: Option<String> }
 fn valid_avatar(a: &str) -> Res<()> {
     let ok = a.is_empty() || (a.len() <= 200 && serde_json::from_str::<std::collections::HashMap<String, String>>(a).is_ok());
     if ok { Ok(()) } else { Err((StatusCode::BAD_REQUEST, "avatar must be a small JSON object of strings".into())) }
+}
+
+/// Only connectors and skills that exist.
+fn valid_connectors(rt: &App, v: &[String]) -> Res<Vec<String>> {
+    let have = rt.store.connectors();
+    if let Some(x) = v.iter().find(|x| !have.iter().any(|k| &k.id == *x)) { return Err((StatusCode::BAD_REQUEST, format!("unknown connector `{x}`"))); }
+    let mut out = v.to_vec(); out.dedup(); Ok(out)
+}
+fn valid_skills(rt: &App, v: &[String]) -> Res<Vec<String>> {
+    let have = ente_core::skills::list(&rt.skills_dir());
+    if let Some(x) = v.iter().find(|x| !have.iter().any(|s| &s.slug == *x)) { return Err((StatusCode::BAD_REQUEST, format!("unknown skill `{x}`"))); }
+    let mut out = v.to_vec(); out.dedup(); Ok(out)
 }
 
 /// At most 15 fallbacks, each on a real backend.
@@ -81,6 +94,8 @@ async fn create_agent(State(rt): State<App>, Json(b): Json<NewAgent>) -> Res<imp
     if let Some(x) = b.browser { a.browser = x; changed = true; }
     if let Some(x) = b.fallbacks { valid_fallbacks(&x)?; a.fallbacks = x; changed = true; }
     if let Some(x) = b.fallback_ask { a.fallback_ask = x; changed = true; }
+    if let Some(x) = b.connectors { a.connectors = valid_connectors(&rt, &x)?; changed = true; }
+    if let Some(x) = b.skills { a.skills = valid_skills(&rt, &x)?; changed = true; }
     if changed { rt.store.update_agent(&a).map_err(err)?; }
     Ok(Json(a))
 }
@@ -102,6 +117,12 @@ async fn edit_agent(State(rt): State<App>, Path(id): Path<String>, Json(b): Json
     if let Some(v) = b.fallback_ask { a.fallback_ask = v; }
     if let Some(v) = b.browser { a.browser = v; } // MCP servers are fixed at session start: reset below
     if let Some(v) = b.access { valid_access(&v)?; a.access = v; } // read per turn: no new session needed
+    // Connectors and skills keep the session: the driver restarts (tools are listed at start) and the
+    // next turn tells the agent what changed.
+    let setup_before = (a.connectors.clone(), a.skills.clone());
+    if let Some(v) = b.connectors { a.connectors = valid_connectors(&rt, &v)?; }
+    if let Some(v) = b.skills { a.skills = valid_skills(&rt, &v)?; }
+    let setup_changed = setup_before != (a.connectors.clone(), a.skills.clone());
     if let Some(v) = b.workspace.filter(|v| !v.trim().is_empty()) {
         let p = std::path::absolute(v.trim()).map_err(err)?;
         std::fs::create_dir_all(&p).map_err(err)?;
@@ -110,6 +131,8 @@ async fn edit_agent(State(rt): State<App>, Path(id): Path<String>, Json(b): Json
     // Any change that affects the provider session starts a fresh one.
     if before != (a.backend.clone(), a.command.clone(), a.model.clone(), a.workspace.clone(), a.instructions.clone(), a.browser) {
         a.session_id.clear();
+        rt.reset(&a.id).await;
+    } else if setup_changed {
         rt.reset(&a.id).await;
     }
     rt.store.update_agent(&a).map_err(err)?;
@@ -405,8 +428,8 @@ pub fn router_and_remote(rt: App, web_dir: Option<std::path::PathBuf>) -> (Route
     }
     // Phones are served from `app` as it is now; the phone-access routes are added after, so they are
     // unreachable from a phone even if the allowlist were wrong.
-    let remote = remote::Remote::new(rt, app.clone());
-    (app.merge(remote.clone().routes()), remote)
+    let remote = remote::Remote::new(rt.clone(), app.clone());
+    (app.merge(remote.clone().routes()).merge(extensions::routes(rt)), remote)
 }
 
 pub fn open_runtime(db: &std::path::Path) -> anyhow::Result<App> {

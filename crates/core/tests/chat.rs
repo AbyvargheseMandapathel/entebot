@@ -128,7 +128,7 @@ async fn the_model_can_call_tools_in_the_workspace() {
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.parent().unwrap().join("secret.txt"), "top secret").unwrap();
     let ep = Endpoint { def: provider("custom").unwrap(), key: String::new(), base };
-    let d = ChatDriver::new(ep, String::new(), "m".into(), &[]).with_tools(ChatTools { workspace: ws.clone(), mcp_url: None });
+    let d = ChatDriver::new(ep, String::new(), "m".into(), &[]).with_tools(ChatTools { workspace: ws.clone(), mcp_url: None, browser: false, extra: vec![] });
     let mut tools = vec![];
     let r = d.prompt("make a note", &TurnCtx::auto(), &mut |e| if let ente_core::driver::TurnEvent::Tool { title } = e { tools.push(title) }).await.unwrap();
     assert_eq!(r, "all done");

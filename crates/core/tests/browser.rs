@@ -20,6 +20,13 @@ fn rt() -> Arc<Runtime> {
     let dir = std::env::temp_dir().join(format!("ente-browser-test-{}", uuid::Uuid::new_v4()));
     Runtime::new(Store::open(":memory:").unwrap(), Provider::from_env(), dir.join("workspaces"))
 }
+/// An agent with the browser switched on, as every agent that reaches the browser tools has.
+fn browser_agent(rt: &Runtime, name: &str, instructions: &str, backend: &str, command: &str, ws: &str) -> ente_core::Agent {
+    let mut a = rt.store.create_agent(name, instructions, backend, command, ws).unwrap();
+    a.browser = true;
+    rt.store.update_agent(&a).unwrap();
+    a
+}
 fn call(name: &str, args: Value) -> Value { json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}}) }
 
 #[tokio::test]
@@ -62,7 +69,7 @@ async fn without_a_browser_calls_fail_politely_and_agents_get_no_endpoint() {
     let rt = rt();
     let r = handle_mcp(&rt, "a", call("browser_snapshot", json!({}))).await.unwrap();
     assert_eq!(r["result"]["isError"], true);
-    let mut a = rt.store.create_agent("t", "", "default", "", "ws").unwrap();
+    let mut a = browser_agent(&rt, "t", "", "default", "", "ws");
     rt.set_mcp_base("http://127.0.0.1:1".into());
     a.browser = true;
     assert!(rt.mcp_url_for(&a).is_none(), "no browser attached yet");
@@ -87,7 +94,7 @@ async fn private_destinations_are_blocked_and_audited() {
     let rt = rt();
     let fake = Arc::new(Fake::default());
     rt.set_browser(Arc::new(SingleBrowser(fake.clone())));
-    let a = rt.store.create_agent("t", "", "default", "", "ws").unwrap();
+    let a = browser_agent(&rt, "t", "", "default", "", "ws");
     let r = handle_mcp(&rt, &a.id, call("browser_navigate", json!({"url": "http://127.0.0.1:8787/api/agents"}))).await.unwrap();
     assert_eq!(r["result"]["isError"], true);
     assert!(!fake.log.lock().unwrap().iter().any(|l| l.starts_with("nav")));
@@ -99,7 +106,7 @@ async fn private_destinations_are_blocked_and_audited() {
 async fn full_access_navigates_freely_but_page_driven_navigation_needs_approval() {
     let rt = rt();
     rt.set_browser(Arc::new(SingleBrowser(Arc::new(Fake::default()))));
-    let a = rt.store.create_agent("t", "", "default", "", "ws").unwrap();
+    let a = browser_agent(&rt, "t", "", "default", "", "ws");
     // Fresh from the user: allowed without asking.
     let r = handle_mcp(&rt, &a.id, call("browser_navigate", json!({"url": "example.com"}))).await.unwrap();
     assert!(text_of(&r).starts_with("Opened"));
@@ -120,7 +127,7 @@ async fn full_access_navigates_freely_but_page_driven_navigation_needs_approval(
 async fn submitting_a_form_needs_approval_even_with_full_access() {
     let rt = rt();
     rt.set_browser(Arc::new(SingleBrowser(Arc::new(Fake::default()))));
-    let a = rt.store.create_agent("t", "", "default", "", "ws").unwrap();
+    let a = browser_agent(&rt, "t", "", "default", "", "ws");
     // Typing without submit is fine for a full-access agent.
     let r = handle_mcp(&rt, &a.id, call("browser_type", json!({"ref": 1, "text": "hi"}))).await.unwrap();
     assert_ne!(r["result"]["isError"], true);
@@ -136,7 +143,7 @@ async fn submitting_a_form_needs_approval_even_with_full_access() {
 async fn emergency_stop_blocks_browser_calls() {
     let rt = rt();
     rt.set_browser(Arc::new(SingleBrowser(Arc::new(Fake::default()))));
-    let a = rt.store.create_agent("t", "", "default", "", "ws").unwrap();
+    let a = browser_agent(&rt, "t", "", "default", "", "ws");
     rt.broker.stop_all();
     let r = handle_mcp(&rt, &a.id, call("browser_snapshot", json!({}))).await.unwrap();
     assert_eq!(r["result"]["isError"], true);
@@ -154,8 +161,8 @@ async fn each_agent_drives_its_own_browser() {
     let rt = rt();
     let host = Arc::new(PerAgent(Default::default()));
     rt.set_browser(host.clone());
-    let a = rt.store.create_agent("a", "", "default", "", "ws").unwrap();
-    let b = rt.store.create_agent("b", "", "default", "", "ws").unwrap();
+    let a = browser_agent(&rt, "a", "", "default", "", "ws");
+    let b = browser_agent(&rt, "b", "", "default", "", "ws");
     handle_mcp(&rt, &a.id, call("browser_navigate", json!({"url": "a.example"}))).await.unwrap();
     handle_mcp(&rt, &b.id, call("browser_navigate", json!({"url": "b.example"}))).await.unwrap();
     let logs = host.0.lock().unwrap();
@@ -169,7 +176,7 @@ async fn a_screenshot_is_posted_to_the_chat_so_the_user_sees_it() {
     let rt = rt();
     rt.set_browser(Arc::new(SingleBrowser(Arc::new(Fake::default()))));
     let ws = std::env::temp_dir().join(format!("ente-shot-{}", uuid::Uuid::new_v4()));
-    let a = rt.store.create_agent("shots", "", "opencode", "", ws.to_str().unwrap()).unwrap();
+    let a = browser_agent(&rt, "shots", "", "opencode", "", ws.to_str().unwrap());
     let r = handle_mcp(&rt, &a.id, call("browser_screenshot", json!({}))).await.unwrap();
     assert_eq!(r["result"]["content"][0]["type"], "image");
     let msgs = rt.store.messages(&a.id, 10).unwrap();

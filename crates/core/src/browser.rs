@@ -271,6 +271,12 @@ pub async fn call_tool(b: &dyn Browser, name: &str, args: &Value) -> Value {
 
 /// Handle one MCP JSON-RPC message from an agent (Streamable HTTP, JSON responses only).
 /// `None` means the message was a notification and needs no reply.
+/// An agent can reach this endpoint for its connectors with the browser switched off: then it gets no
+/// browser tools. (An id with no saved agent is only possible in tests.)
+fn browser_allowed(rt: &Arc<Runtime>, agent_id: &str) -> bool {
+    match rt.store.agent(agent_id).ok().flatten() { Some(a) => rt.browser_on(&a), None => rt.browser().is_some() }
+}
+
 pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option<Value> {
     let id = req.get("id").cloned()?; // no id: notification
     let reply = |result: Value| json!({"jsonrpc":"2.0","id":id,"result":result});
@@ -282,12 +288,24 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
             "serverInfo": {"name": "ente-browser", "version": env!("CARGO_PKG_VERSION")},
         })),
         "ping" => reply(json!({})),
-        "tools/list" => { let mut t = tool_list(); t.as_array_mut().unwrap().extend(crate::tasks::tools()); t.as_array_mut().unwrap().extend(crate::handoff::tools()); reply(json!({"tools": t})) }
+        "tools/list" => {
+            let browser = browser_allowed(rt, agent_id);
+            let mut t = if browser { tool_list() } else { json!([]) };
+            let list = t.as_array_mut().unwrap();
+            list.extend(crate::tasks::tools());
+            list.extend(crate::handoff::tools());
+            list.extend(rt.connector_tools(agent_id).await);
+            reply(json!({"tools": t}))
+        }
         "tools/call" => {
             let name = req["params"]["name"].as_str().unwrap_or("");
             let args = &req["params"]["arguments"];
             if crate::tasks::NAMES.contains(&name) { return Some(reply(crate::tasks::call(rt, agent_id, name, args))); }
             if crate::handoff::NAMES.contains(&name) { return Some(reply(crate::handoff::call(rt, agent_id, name, args).await)); }
+            if let Some(r) = rt.call_connector_tool(agent_id, name, args).await { return Some(reply(r)); }
+            if !browser_allowed(rt, agent_id) {
+                return Some(reply(fail(format!("Unknown tool `{name}`, or the browser is not enabled for this agent."))));
+            }
             let Some(host) = rt.browser() else {
                 return Some(reply(fail("The browser is only available in the Ente desktop app.")));
             };

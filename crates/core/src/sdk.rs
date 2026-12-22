@@ -17,12 +17,13 @@ pub struct SdkClient {
     model: Mutex<String>,
     cwd: String,
     mcp_url: Option<String>,
+    browser: bool,
     _child: Child,
 }
 
 impl SdkClient {
     /// `sdk_dir` is the managed install folder that holds `node_modules/@anthropic-ai/claude-agent-sdk`.
-    pub async fn start(sdk_dir: &Path, cwd: &Path, resume: Option<&str>, mcp_url: Option<String>, api_key: Option<String>) -> anyhow::Result<Self> {
+    pub async fn start(sdk_dir: &Path, cwd: &Path, resume: Option<&str>, mcp_url: Option<String>, browser: bool, api_key: Option<String>) -> anyhow::Result<Self> {
         let script = sdk_dir.join("ente-claude-sidecar.mjs");
         std::fs::create_dir_all(sdk_dir)?;
         std::fs::write(&script, SCRIPT)?;
@@ -56,7 +57,7 @@ impl SdkClient {
         Ok(Self {
             stdin: tokio::sync::Mutex::new(stdin), rx: tokio::sync::Mutex::new(rx), alive, running: AtomicBool::new(false),
             session: Mutex::new(resume.unwrap_or("").into()), model: Mutex::new(String::new()),
-            cwd: cwd.to_string_lossy().into(), mcp_url, _child: child,
+            cwd: cwd.to_string_lossy().into(), mcp_url, browser, _child: child,
         })
     }
 
@@ -79,7 +80,7 @@ impl Driver for SdkClient {
         let model = self.model.lock().unwrap().clone();
         let r = async {
             self.write(json!({"t":"prompt","text":text,"cwd":self.cwd,"model":model,
-                "resume":(!resume.is_empty()).then_some(resume),"mcp_url":self.mcp_url,"browser":self.mcp_url.is_some()})).await?;
+                "resume":(!resume.is_empty()).then_some(resume),"mcp_url":self.mcp_url,"browser":self.browser})).await?;
             loop {
                 let Some(m) = rx.recv().await else { anyhow::bail!("the Claude sidecar exited") };
                 match m["t"].as_str() {

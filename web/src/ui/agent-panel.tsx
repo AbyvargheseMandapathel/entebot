@@ -13,6 +13,9 @@ import { Face } from "./components/face";
 import { Input } from "./components/input";
 import { actions, closePanel, setState, useUi } from "./store";
 import { ModelPicker } from "./model-picker";
+import type { Connector } from "./connectors-dialog";
+import { openConnectors, openSkills } from "./mount";
+import type { Skill } from "./skills-dialog";
 import { avatarOf } from "./util";
 
 async function sendJson<T>(path: string, method: "POST" | "PATCH", body: unknown): Promise<T> {
@@ -130,6 +133,9 @@ function Form({ agent }: { agent: Agent | null }) {
   const [access, setAccess] = useState(agent?.access ?? "full");
   const [browser, setBrowser] = useState(agent?.browser ?? browserAvailable);
   const [fallbackAsk, setFallbackAsk] = useState(agent?.fallback_ask ?? false);
+  const [connectors, setConnectors] = useState<string[]>(agent?.connectors ?? []);
+  const [skills, setSkills] = useState<string[]>(agent?.skills ?? []);
+  const [library, setLibrary] = useState<{ connectors: Connector[]; skills: Skill[] }>({ connectors: [], skills: [] });
   const [avatar, setAvatar] = useState<Avatar>(() => (agent ? avatarOf(agent) : randomAvatar()));
   const [presets, setPresets] = useState<string[]>([]);
   const [install, setInstall] = useState<{ busy: boolean; error: string }>({ busy: false, error: "" });
@@ -140,6 +146,7 @@ function Form({ agent }: { agent: Agent | null }) {
   useEffect(() => { nameRef.current?.focus(); }, []);
   useEffect(() => {
     getJson<Backend[]>("/api/backends").then((b) => setState({ backends: b })).catch(() => {});
+    Promise.all([getJson<Connector[]>("/api/connectors"), getJson<Skill[]>("/api/skills")]).then(([c, s]) => setLibrary({ connectors: c, skills: s })).catch(() => {});
     getJson<{ providers: { id: string }[] }>("/api/credentials").then((c) => setPresets(c.providers.map((p) => p.id).filter((id) => id !== "anthropic"))).catch(() => {});
   }, []);
 
@@ -157,7 +164,7 @@ function Form({ agent }: { agent: Agent | null }) {
   const save = async () => {
     if (!name.trim()) { nameRef.current?.focus(); return; }
     setSaving(true); setError("");
-    const body = { name: name.trim(), instructions, backend, command, model, workspace, access, fallbacks: fallbacks.map(({ backend, command, model }) => ({ backend, command, model })), fallback_ask: fallbackAsk, ...(browserAvailable ? { browser } : {}), avatar: JSON.stringify(avatar) };
+    const body = { name: name.trim(), instructions, backend, command, model, workspace, access, fallbacks: fallbacks.map(({ backend, command, model }) => ({ backend, command, model })), fallback_ask: fallbackAsk, connectors, skills, ...(browserAvailable ? { browser } : {}), avatar: JSON.stringify(avatar) };
     try {
       const saved = agent ? await sendJson<Agent>(`/api/agents/${agent.id}`, "PATCH", body) : await sendJson<Agent>("/api/agents", "POST", body);
       closePanel(); actions.saved(saved);
@@ -220,6 +227,16 @@ function Form({ agent }: { agent: Agent | null }) {
             </div>
           )}
         </Group>
+        <Group title="Connectors and skills">
+          <Picks label="Connectors" empty="No connectors yet." manage={openConnectors}
+            items={library.connectors.map((c) => ({ id: c.id, title: c.name, sub: c.enabled ? (c.kind === "http" ? c.url : c.command) : "Switched off for all agents" }))}
+            value={connectors} onChange={setConnectors} />
+          <Hint>MCP servers this agent may use. Each call goes through Ente's permission rules; tools the server marks as destructive always ask first.</Hint>
+          <Picks label="Skills" empty="No skills yet." manage={openSkills}
+            items={library.skills.map((s) => ({ id: s.slug, title: s.name, sub: s.description }))}
+            value={skills} onChange={setSkills} />
+          <Hint>Know-how for specific tasks. The agent reads a skill when a task calls for it.</Hint>
+        </Group>
         <Group title="Backup models">
           <p className="mt-1.5 text-[12.5px] leading-5 text-ink2">When this agent's model reaches a limit or fails with a provider error, Ente switches to the first backup below, in order. Up to {MAX_FALLBACKS}.</p>
           <div className="mt-3 divide-y divide-hair overflow-hidden rounded-xl border border-hair bg-card">
@@ -266,6 +283,35 @@ function Form({ agent }: { agent: Agent | null }) {
       <div className="flex flex-none justify-end gap-2 border-t border-hair px-5 py-3.5">
         <Button onClick={closePanel}>Cancel</Button>
         <Button variant="primary" disabled={saving} onClick={() => void save()}>{saving && <Loader2 size={14} className="animate-spin" />}{agent ? "Save" : "Create"}</Button>
+      </div>
+    </>
+  );
+}
+
+/** A checklist of library items (connectors or skills) with a link to manage the library. */
+function Picks({ label, items, value, onChange, empty, manage }: {
+  label: string; items: { id: string; title: string; sub: string }[]; value: string[]; onChange: (v: string[]) => void; empty: string; manage: () => void;
+}) {
+  return (
+    <>
+      <div className="mb-1.5 mt-4 flex items-center">
+        <span className="flex-1 text-[13px] font-medium text-ink2">{label}</span>
+        <button type="button" onClick={manage} className="text-[12px] font-medium text-accent hover:underline">Manage…</button>
+      </div>
+      <div className="divide-y divide-hair overflow-hidden rounded-xl border border-hair bg-card">
+        {items.length === 0 && <p className="px-3 py-2.5 text-[12.5px] text-ink3">{empty}</p>}
+        {items.map((it) => {
+          const on = value.includes(it.id);
+          return (
+            <label key={it.id} className="flex cursor-pointer items-start gap-3 px-3 py-2.5 hover:bg-raised/60">
+              <input type="checkbox" className="mt-0.5" checked={on} onChange={() => onChange(on ? value.filter((v) => v !== it.id) : [...value, it.id])} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] font-medium">{it.title}</span>
+                {it.sub && <span className="block truncate text-[12px] text-ink3" title={it.sub}>{it.sub}</span>}
+              </span>
+            </label>
+          );
+        })}
       </div>
     </>
   );

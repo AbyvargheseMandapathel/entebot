@@ -38,6 +38,8 @@ pub struct Runtime {
     rehydrate: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Agents with a turn in progress.
     busy: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Live connections to connectors (MCP servers), by connector id. Shared by every agent that uses one.
+    mcp_conns: Mutex<HashMap<String, Arc<crate::mcp::McpConn>>>,
 }
 
 impl Runtime {
@@ -62,6 +64,7 @@ impl Runtime {
             serving: Default::default(),
             rehydrate: Default::default(),
             busy: Default::default(),
+            mcp_conns: Default::default(),
         })
     }
 
@@ -71,6 +74,112 @@ impl Runtime {
     pub fn browser_for(&self, agent_id: &str, name: &str) -> Option<Arc<dyn crate::browser::Browser>> { self.browser().map(|h| h.for_agent(agent_id, name)) }
     pub fn set_mcp_base(&self, url: String) { *self.mcp_base.write().unwrap() = Some(url); }
 
+    /// The agent may use the browser and this app has one.
+    pub fn browser_on(&self, agent: &crate::Agent) -> bool { agent.browser && self.browser().is_some() }
+
+    // ---- instructions and skills ----
+
+    /// Instructions every agent follows, before its own.
+    pub fn global_instructions(&self) -> String { self.store.setting("instructions.global").unwrap_or_default() }
+    pub fn skills_dir(&self) -> std::path::PathBuf { crate::skills::library(&self.workspaces) }
+
+    /// Global instructions, the agent's own, then what it is told about its skills.
+    pub fn instructions_for(&self, agent: &crate::Agent) -> String {
+        [self.global_instructions(), agent.instructions.clone(), crate::skills::prompt_block(&self.skills_dir(), &agent.skills)]
+            .into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// Copy the agent's skills into its workspace (and take away the ones switched off).
+    fn sync_skills(&self, agent: &crate::Agent) {
+        if let Err(e) = crate::skills::sync(&self.skills_dir(), std::path::Path::new(&agent.workspace), &agent.skills) {
+            self.emit_turn_event(&agent.id, TurnEvent::Note { text: format!("could not copy skills into the workspace: {e}") });
+        }
+    }
+
+    /// After the library or the global instructions change: every agent picks them up on its next turn.
+    pub async fn setup_changed(&self) { self.reset_all().await; }
+
+    // ---- connectors (MCP servers) ----
+
+    pub fn agent_connectors(&self, agent: &crate::Agent) -> Vec<crate::mcp::Connector> {
+        if agent.connectors.is_empty() { return vec![]; }
+        self.store.connectors().into_iter().filter(|k| k.enabled && agent.connectors.contains(&k.id)).collect()
+    }
+
+    /// A live connection to a connector, started on first use.
+    pub async fn connector_conn(&self, k: &crate::mcp::Connector) -> anyhow::Result<Arc<crate::mcp::McpConn>> {
+        if let Some(c) = self.mcp_conns.lock().await.get(&k.id).filter(|c| c.alive()) { return Ok(c.clone()); }
+        let secrets: Vec<(String, String)> = k.secrets.iter()
+            .filter_map(|n| self.store.secret(&crate::mcp::secret_id(&k.id, n)).map(|v| (n.clone(), v))).collect();
+        let _ = std::fs::create_dir_all(&self.workspaces);
+        let c = Arc::new(crate::mcp::McpConn::connect(k, secrets, &self.workspaces).await?);
+        self.mcp_conns.lock().await.insert(k.id.clone(), c.clone());
+        Ok(c)
+    }
+
+    /// Close a connector's connection (after it was edited or deleted); the next use reconnects.
+    pub async fn drop_connector(&self, id: &str) { self.mcp_conns.lock().await.remove(id); }
+
+    /// Connect from scratch and list the tools: the Test button.
+    pub async fn test_connector(&self, k: &crate::mcp::Connector) -> anyhow::Result<Vec<serde_json::Value>> {
+        self.drop_connector(&k.id).await;
+        self.connector_conn(k).await?.tools().await
+    }
+
+    /// The connector tools an agent sees, named `<connector>__<tool>`. A connector that fails is left out.
+    pub async fn connector_tools(&self, agent_id: &str) -> Vec<serde_json::Value> {
+        let Some(agent) = self.store.agent(agent_id).ok().flatten() else { return vec![] };
+        let mut out = Vec::new();
+        for k in self.agent_connectors(&agent) {
+            let tools = match self.connector_conn(&k).await { Ok(c) => c.tools().await, Err(e) => Err(e) };
+            match tools {
+                Ok(ts) => for t in ts {
+                    let name = t["name"].as_str().unwrap_or("");
+                    let desc = t["description"].as_str().unwrap_or("");
+                    out.push(serde_json::json!({
+                        "name": crate::mcp::exposed(&k.name, name),
+                        "description": format!("[{}] {}", k.name, desc),
+                        "inputSchema": if t["inputSchema"].is_object() { t["inputSchema"].clone() } else { serde_json::json!({"type":"object"}) },
+                        "annotations": t["annotations"].clone(),
+                    }));
+                },
+                Err(e) => self.emit_turn_event(agent_id, TurnEvent::Note { text: format!("connector {} is unavailable: {e}", k.name) }),
+            }
+        }
+        out
+    }
+
+    /// Run a connector tool for an agent, after the policy engine (and, when needed, the user) allows it.
+    /// None when `name` is not one of this agent's connector tools.
+    pub async fn call_connector_tool(&self, agent_id: &str, name: &str, args: &serde_json::Value) -> Option<serde_json::Value> {
+        let fail = |m: String| serde_json::json!({"content":[{"type":"text","text":m}],"isError":true});
+        let agent = self.store.agent(agent_id).ok().flatten()?;
+        if !name.contains("__") { return None; }
+        for k in self.agent_connectors(&agent) {
+            if !name.starts_with(&format!("{}__", crate::mcp::slug(&k.name))) { continue; }
+            let conn = match self.connector_conn(&k).await { Ok(c) => c, Err(e) => return Some(fail(format!("{} is unavailable: {e}", k.name))) };
+            let tools = match conn.tools().await { Ok(t) => t, Err(e) => return Some(fail(format!("{}: {e}", k.name))) };
+            let Some(tool) = tools.iter().find(|t| crate::mcp::exposed(&k.name, t["name"].as_str().unwrap_or("")) == name) else { continue };
+            let real = tool["name"].as_str().unwrap_or("").to_string();
+            let risk = crate::mcp::risk(tool);
+            // An ACP agent at "Ask first" asks the user itself; the others leave asking to Ente.
+            let acp = backends::BACKENDS.iter().any(|b| b.id == agent.backend && b.protocol == "acp");
+            let auto = if agent.access == "full" || (agent.access == "ask" && acp) { ente_policy::Risk::Medium } else { ente_policy::Risk::Low };
+            let preview: String = args.to_string().chars().take(200).collect();
+            let action = ente_policy::Action {
+                agent_id: agent_id.into(), tool: format!("mcp.{}", crate::mcp::slug(&k.name)), action: real.clone(), resource: k.name.clone(),
+                workspace: agent.workspace.clone(), mode: ente_policy::ExecMode::Sandbox, origin: ente_policy::Origin::Agent, risk,
+            };
+            if !self.broker.authorize_tool(action, &format!("Use {}: {} {}", k.name, real, preview), Some(auto)).await {
+                return Some(fail("This action was not approved (declined by the user or blocked by policy).".into()));
+            }
+            // What a connector returns comes from outside: treat it like page text.
+            self.broker.mark_untrusted(agent_id);
+            return Some(match conn.call(&real, args).await { Ok(r) => r, Err(e) => fail(format!("{} failed: {e}", k.name)) });
+        }
+        None
+    }
+
     /// The agent that owns an MCP endpoint token.
     pub fn agent_for_token(&self, token: &str) -> Option<String> {
         self.mcp_tokens.lock().unwrap().iter().find(|(_, t)| t.as_str() == token).map(|(a, _)| a.clone())
@@ -78,7 +187,7 @@ impl Runtime {
 
     /// MCP endpoint URL for an agent that may use the browser (None: not allowed or not available).
     pub fn mcp_url_for(&self, agent: &crate::Agent) -> Option<String> {
-        if !agent.browser || self.browser().is_none() { return None; }
+        if !self.browser_on(agent) && self.agent_connectors(agent).is_empty() { return None; }
         let base = self.mcp_base.read().unwrap().clone()?;
         let mut t = self.mcp_tokens.lock().unwrap();
         let token = t.entry(agent.id.clone()).or_insert_with(|| uuid::Uuid::new_v4().simple().to_string());
@@ -307,11 +416,15 @@ impl Runtime {
             // Seed with the saved conversation up to the last answered turn (the new message rides in `prompt`).
             let all = self.store.messages(&agent.id, 60)?;
             let upto = all.iter().rposition(|m| m.role == "assistant").map(|i| i + 1).unwrap_or(0);
-            let mut system = agent.instructions.clone();
+            self.sync_skills(agent);
+            let mut system = self.instructions_for(agent);
             if !system.is_empty() { system.push_str("\n\n"); }
             system.push_str("You work in your own workspace folder and can use tools to list, read and write files there. Files the user attaches are saved in the `attachments` folder of your workspace; images are also shown to you directly.");
-            if self.mcp_url_for(agent).is_some() { system.push_str(" You can also browse the web with the browser_* tools: they open Ente's own browser panel. When you start a local server, give the plain URL instead of opening it."); }
-            let driver: Arc<dyn Driver> = Arc::new(crate::chat::ChatDriver::new(ep, system, agent.model.clone(), &all[..upto]).with_tools(crate::chat::ChatTools { workspace: std::path::PathBuf::from(&agent.workspace), mcp_url: self.mcp_url_for(agent) }));
+            if self.browser_on(agent) { system.push_str(" You can also browse the web with the browser_* tools: they open Ente's own browser panel. When you start a local server, give the plain URL instead of opening it."); }
+            let driver: Arc<dyn Driver> = Arc::new(crate::chat::ChatDriver::new(ep, system, agent.model.clone(), &all[..upto]).with_tools(crate::chat::ChatTools {
+                workspace: std::path::PathBuf::from(&agent.workspace), mcp_url: self.mcp_url_for(agent), browser: self.browser_on(agent),
+                extra: self.connector_tools(&agent.id).await,
+            }));
             return self.finish_driver(agent, key, driver).await;
         }
         if backend.protocol == "sdk" {
@@ -324,7 +437,8 @@ impl Runtime {
                 if k.is_empty() { anyhow::bail!("Claude SDK is set to use an API key, but none is saved. Add your Anthropic API key in Settings."); }
                 Some(k)
             } else { None };
-            let driver: Arc<dyn Driver> = Arc::new(crate::sdk::SdkClient::start(&dir, &ws, resume, self.mcp_url_for(agent), api_key).await?);
+            self.sync_skills(agent);
+            let driver: Arc<dyn Driver> = Arc::new(crate::sdk::SdkClient::start(&dir, &ws, resume, self.mcp_url_for(agent), self.browser_on(agent), api_key).await?);
             return self.finish_driver(agent, key, driver).await;
         }
         let cmd = backends::command_for(&agent.backend, &agent.command)
@@ -334,6 +448,7 @@ impl Runtime {
                 anyhow::bail!("`{prog}` is not installed. Open Settings and press Install next to the backend (or set a custom command for this agent), then try again.");
             }
         }
+        self.sync_skills(agent);
         let mcp: Vec<serde_json::Value> = self.mcp_url_for(agent).into_iter()
             .map(|url| serde_json::json!({"type": "http", "name": "ente-browser", "url": url, "headers": []}))
             .collect();
@@ -432,17 +547,25 @@ impl Runtime {
             let mut history = self.store.messages(&agent.id, 40)?;
             // The saved copy of this turn may hold a placeholder where `text` has the real value.
             if primary { if let Some(m) = history.iter_mut().rev().find(|m| m.role == "user") { m.text = text.to_string(); } }
-            let system = format!("You are {}. {}", agent.name, agent.instructions);
+            let system = format!("You are {}. {}", agent.name, self.instructions_for(agent));
             return self.provider.complete(&system, &history, &agent.model).await;
         }
         let driver = self.driver_for(agent, key).await?;
-        // The agent's instructions ride along on the first turn of a fresh session.
-        let mut prefix = agent.instructions.clone();
+        // The agent's instructions ride along on the first turn of a fresh session; when its skills or the
+        // global instructions change later, the next turn carries them again.
+        let setup = self.instructions_for(agent);
+        let sig_key = format!("setup.sent.{}", agent.id);
+        let sig = format!("{:x}", { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); setup.hash(&mut h); h.finish() });
+        let changed = primary && !agent.session_id.is_empty() && self.store.setting(&sig_key).is_some_and(|s| s != sig);
+        if primary { let _ = self.store.set_setting(&sig_key, &sig); }
+        let mut prefix = if changed { format!("[Ente: your instructions or skills changed. From now on:]\n{setup}") } else { setup };
         if agent.browser && agent.backend != "claude-sdk" {
             if !prefix.is_empty() { prefix.push_str("\n\n"); }
             prefix.push_str("You run inside Ente. To browse the web use the browser tools: they open Ente's own browser panel. Never launch the system browser or a shell command to open a page. When you start a local server or finish a page, give the plain URL in your reply instead of opening it; the user clicks it.");
         }
-        let text = if agent.session_id.is_empty() && !prefix.is_empty() { format!("{}\n\n{}", prefix, text) } else { text.to_string() };
+        // API providers already have all of this in their system prompt (and keep no session id).
+        let api = backends::BACKENDS.iter().any(|b| b.id == agent.backend && b.protocol == "api");
+        let text = if !api && (agent.session_id.is_empty() || changed) && !prefix.is_empty() { format!("{}\n\n{}", prefix, text) } else { text.to_string() };
         let ctx = TurnCtx { agent_id: agent.id.clone(), access: agent.access.clone(), broker: self.broker.clone() };
         let id = agent.id.clone();
         let res = driver.prompt(&text, &ctx, &mut |e| self.emit_turn_event(&id, e)).await;

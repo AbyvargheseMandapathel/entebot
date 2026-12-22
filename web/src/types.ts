@@ -3,7 +3,7 @@ export interface Agent {
   fallbacks?: Fallback[];
   fallback_ask?: boolean;
   id: string; name: string; instructions: string; backend: string; workspace: string; model: string;
-  command: string; access: string; browser?: boolean; avatar: string; last_text?: string | null; last_ts?: number | null;
+  command: string; access: string; browser?: boolean; connectors?: string[]; skills?: string[]; avatar: string; last_text?: string | null; last_ts?: number | null;
 }
 export interface Backend { protocol: string; id: string; label: string; command: string; installed: boolean; install_kind: string; install_ref: string }
 export interface Message { id: string; agent_id: string; role: string; text: string; ts: number }

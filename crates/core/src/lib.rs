@@ -6,8 +6,10 @@ pub mod broker;
 pub mod chat;
 pub mod driver;
 pub mod handoff;
+pub mod mcp;
 pub mod provider;
 pub mod schedule;
+pub mod skills;
 pub mod sdk;
 pub mod runtime;
 pub mod store;
@@ -54,6 +56,12 @@ pub struct Agent {
     /// Ask the user before switching to each backup model.
     #[serde(default)]
     pub fallback_ask: bool,
+    /// Ids of the connectors (MCP servers) this agent may use.
+    #[serde(default)]
+    pub connectors: Vec<String>,
+    /// Slugs of the skills switched on for this agent.
+    #[serde(default)]
+    pub skills: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

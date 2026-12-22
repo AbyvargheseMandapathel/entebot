@@ -83,7 +83,9 @@ impl Endpoint {
 
 /// What an API agent may touch: its own workspace folder, and the browser through Ente's MCP endpoint.
 #[derive(Clone)]
-pub struct ChatTools { pub workspace: std::path::PathBuf, pub mcp_url: Option<String> }
+/// `mcp_url`: the agent's Ente MCP endpoint. `browser`: offer the browser tools. `extra`: connector tools
+/// (MCP tool definitions) that run through the same endpoint.
+pub struct ChatTools { pub workspace: std::path::PathBuf, pub mcp_url: Option<String>, pub browser: bool, pub extra: Vec<Value> }
 
 struct ToolDef { name: String, description: String, schema: Value }
 struct ToolCall { id: String, name: String, args: String }
@@ -101,6 +103,15 @@ pub struct ChatDriver {
     tools: Option<ChatTools>,
     /// Set when the model refused a request that carried tools: later requests leave them out.
     no_tools: AtomicBool,
+}
+
+/// Call a tool on the agent's Ente MCP endpoint and flatten the result to text.
+async fn mcp_call(url: &str, name: &str, args: &Value) -> anyhow::Result<String> {
+    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
+    let v: Value = reqwest::Client::new().post(url).json(&body).timeout(std::time::Duration::from_secs(300)).send().await?.json().await?;
+    let parts = v["result"]["content"].as_array().cloned().unwrap_or_default();
+    let text = parts.iter().map(|p| p["text"].as_str().unwrap_or("[image]")).collect::<Vec<_>>().join("\n");
+    Ok(if v["result"]["isError"] == true { format!("Error: {text}") } else { text })
 }
 
 /// `[attachment: name](attachments/file)` markers the composer adds to a message.
@@ -156,7 +167,10 @@ impl ChatDriver {
             ToolDef { name: "write_file".into(), description: "Create or overwrite a text file in your workspace. The user may be asked to approve it.".into(),
                 schema: json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}) },
         ];
-        if t.mcp_url.is_some() {
+        for x in &t.extra {
+            v.push(ToolDef { name: x["name"].as_str().unwrap_or("").into(), description: x["description"].as_str().unwrap_or("").into(), schema: x["inputSchema"].clone() });
+        }
+        if t.browser && t.mcp_url.is_some() {
             for b in crate::browser::tool_list().as_array().into_iter().flatten() {
                 v.push(ToolDef { name: b["name"].as_str().unwrap_or("").into(), description: b["description"].as_str().unwrap_or("").into(), schema: b["inputSchema"].clone() });
             }
@@ -292,14 +306,15 @@ impl ChatDriver {
                     Ok(format!("Wrote {} bytes to {path}", content.len()))
                 }
                 n if n.starts_with("browser_") => {
-                    let Some(url) = &t.mcp_url else { anyhow::bail!("the browser is not enabled for this agent") };
+                    let (Some(url), true) = (&t.mcp_url, t.browser) else { anyhow::bail!("the browser is not enabled for this agent") };
                     let (risk, _, title) = crate::browser::classify(n, args);
                     if ctx.access == "ask" && !matches!(risk, ente_policy::Risk::Low) && !ask(title).await { return Ok("The user declined this action.".into()); }
-                    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":n,"arguments":args}});
-                    let v: Value = reqwest::Client::new().post(url).json(&body).timeout(std::time::Duration::from_secs(120)).send().await?.json().await?;
-                    let parts = v["result"]["content"].as_array().cloned().unwrap_or_default();
-                    let text = parts.iter().map(|p| p["text"].as_str().unwrap_or("[image]")).collect::<Vec<_>>().join("\n");
-                    Ok(if v["result"]["isError"] == true { format!("Error: {text}") } else { text })
+                    mcp_call(url, n, args).await
+                }
+                // Connector tools: Ente's MCP endpoint asks the policy engine (and the user) before it runs them.
+                n if t.extra.iter().any(|x| x["name"] == n) => {
+                    let Some(url) = &t.mcp_url else { anyhow::bail!("connectors are not available") };
+                    mcp_call(url, n, args).await
                 }
                 other => Ok(format!("Error: unknown tool `{other}`")),
             }

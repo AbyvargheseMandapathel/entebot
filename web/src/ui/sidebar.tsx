@@ -1,6 +1,6 @@
 import * as CM from "@radix-ui/react-context-menu";
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Activity, CalendarClock, ChevronDown, Copy, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, Smartphone, Square, Trash2, X } from "lucide-react";
+import { Activity, CalendarClock, ChevronDown, Copy, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Search, Settings2, ShieldCheck, Smartphone, Sparkles, Square, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Agent } from "../types";
@@ -8,7 +8,7 @@ import { cn } from "./cn";
 import { Button } from "./components/button";
 import { Face } from "./components/face";
 import { ConfirmDialog, NameDialog } from "./components/prompts";
-import { openAudit, openKeys, openRemote, openTasks, openUpdate } from "./mount";
+import { openAudit, openConnectors, openKeys, openRemote, openSkills, openTasks, openUpdate } from "./mount";
 import { markSeen, getPrefs, setGroup, setPrefs, toggleCollapsed, togglePin, usePrefs } from "./prefs";
 import { actions, openPanel, useUi } from "./store";
 import { avatarOf, backendLabel, modelLine, shortTime } from "./util";
@@ -202,6 +202,8 @@ export function Sidebar() {
       <DM.Portal container={portal()}>
         <DM.Content align="start" sideOffset={6} className={menuBox}>
           <DM.Item className={item} onSelect={openKeys}><KeyRound size={15} />Providers and keys</DM.Item>
+          <DM.Item className={item} onSelect={openConnectors}><Plug size={15} />Connectors (MCP)</DM.Item>
+          <DM.Item className={item} onSelect={openSkills}><Sparkles size={15} />Skills and instructions</DM.Item>
           <DM.Item className={item} onSelect={openTasks}><CalendarClock size={15} />Scheduled tasks</DM.Item>
           <DM.Item className={item} onSelect={openRemote}><Smartphone size={15} />Pair phone</DM.Item>
           <DM.Item className={item} onSelect={openAudit}><ShieldCheck size={15} />Audit log</DM.Item>
