@@ -196,20 +196,41 @@ export function Sidebar() {
     </>
   );
 
+  /** One menu entry: a tinted icon tile, a title and a short line saying what it is for. */
+  const Entry = ({ icon, tint, title, sub, onSelect }: { icon: ReactNode; tint: string; title: string; sub: string; onSelect: () => void }) => (
+    <DM.Item onSelect={onSelect} className="flex cursor-default select-none items-center gap-3 rounded-xl px-2 py-1.5 outline-none transition-colors data-[highlighted]:bg-raised">
+      <span className={cn("grid size-8 flex-none place-items-center rounded-lg", tint)}>{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13.5px] font-medium leading-5">{title}</span>
+        <span className="block truncate text-[11.5px] leading-4 text-ink3">{sub}</span>
+      </span>
+    </DM.Item>
+  );
+  const Heading = ({ children }: { children: ReactNode }) => (
+    <DM.Label className="px-2 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-[.09em] text-ink3">{children}</DM.Label>
+  );
+
   const appMenu = (
     <DM.Root>
       <DM.Trigger asChild><Button variant="ghost" size="icon" title="Menu" aria-label="Menu"><Menu size={18} /></Button></DM.Trigger>
       <DM.Portal container={portal()}>
-        <DM.Content align="start" sideOffset={6} className={menuBox}>
-          <DM.Item className={item} onSelect={openKeys}><KeyRound size={15} />Providers and keys</DM.Item>
-          <DM.Item className={item} onSelect={openConnectors}><Plug size={15} />Connectors (MCP)</DM.Item>
-          <DM.Item className={item} onSelect={openSkills}><Sparkles size={15} />Skills and instructions</DM.Item>
-          <DM.Item className={item} onSelect={openTasks}><CalendarClock size={15} />Scheduled tasks</DM.Item>
-          <DM.Item className={item} onSelect={openRemote}><Smartphone size={15} />Pair phone</DM.Item>
-          <DM.Item className={item} onSelect={openAudit}><ShieldCheck size={15} />Audit log</DM.Item>
-          <DM.Item className={item} onSelect={actions.toggleEstop}><Square size={13} fill="currentColor" className="text-danger" />{estop ? "Resume agents" : "Emergency stop"}</DM.Item>
+        <DM.Content align="start" sideOffset={6} className={cn(menuBox, "w-[300px] p-1.5")}>
+          <Heading>Agents</Heading>
+          <Entry icon={<KeyRound size={16} />} tint="bg-amber-400/15 text-amber-400" title="Providers and keys" sub="API keys and Claude sign-in" onSelect={openKeys} />
+          <Entry icon={<Plug size={16} />} tint="bg-sky-400/15 text-sky-400" title="Connectors" sub="MCP servers that add tools" onSelect={openConnectors} />
+          <Entry icon={<Sparkles size={16} />} tint="bg-violet-400/15 text-violet-400" title="Skills and instructions" sub="Know-how and rules for every agent" onSelect={openSkills} />
+          <Entry icon={<CalendarClock size={16} />} tint="bg-emerald-400/15 text-emerald-400" title="Scheduled tasks" sub="Prompts that run on a schedule" onSelect={openTasks} />
           <DM.Separator className={sep} />
-          <DM.Item className={item} onSelect={openUpdate}><RefreshCw size={15} />Check for updates</DM.Item>
+          <Heading>Devices and safety</Heading>
+          <Entry icon={<Smartphone size={16} />} tint="bg-pink-400/15 text-pink-400" title="Pair phone" sub="Use your agents from Android" onSelect={openRemote} />
+          <Entry icon={<ShieldCheck size={16} />} tint="bg-teal-400/15 text-teal-400" title="Audit log" sub="Every decision, tamper-evident" onSelect={openAudit} />
+          <Entry icon={<RefreshCw size={16} />} tint="bg-ink/10 text-ink2" title="Check for updates" sub="Look for a newer release" onSelect={openUpdate} />
+          <DM.Separator className={sep} />
+          <DM.Item onSelect={actions.toggleEstop}
+            className={cn("mt-0.5 flex cursor-default select-none items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-[13.5px] font-semibold outline-none transition-colors",
+              estop ? "bg-ok/15 text-ok data-[highlighted]:bg-ok/25" : "bg-danger/12 text-danger data-[highlighted]:bg-danger/20")}>
+            <Square size={12} fill="currentColor" />{estop ? "Resume all agents" : "Emergency stop: halt all agents"}
+          </DM.Item>
         </DM.Content>
       </DM.Portal>
     </DM.Root>
