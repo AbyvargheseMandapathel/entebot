@@ -21,6 +21,7 @@ pub fn routes(rt: App) -> Router {
         .route("/api/connectors/oauth/callback", get(oauth_callback))
         .route("/api/skills", get(list_skills).post(create_skill))
         .route("/api/skills/import", post(import_skill))
+        .route("/api/skills/found", get(found_skills))
         .route("/api/skills/{slug}", get(read_skill).put(update_skill).delete(delete_skill))
         .route("/api/instructions", get(get_instructions).put(put_instructions))
         .with_state(rt)
@@ -212,9 +213,23 @@ async fn delete_skill(State(rt): State<App>, Path(slug): Path<String>) -> Res<St
 #[derive(Deserialize)]
 struct ImportIn { path: String }
 
-/// Add a skill from a folder on this computer (one with a SKILL.md, as Claude Code and Codex use).
+/// Skills agents installed into their own folders (OpenCode, Claude Code, Codex...), ready to import.
+async fn found_skills(State(rt): State<App>) -> Json<Value> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from).unwrap_or_default();
+    Json(serde_json::to_value(ente_core::skills::found(&home, &rt.skills_dir())).unwrap_or_default())
+}
+
+/// Add a skill from a folder on this computer (one with a SKILL.md, as Claude Code and Codex use),
+/// or from a link to a skill folder on GitHub.
 async fn import_skill(State(rt): State<App>, Json(b): Json<ImportIn>) -> Res<Json<Value>> {
-    let p = std::path::PathBuf::from(b.path.trim().trim_matches('"'));
+    let raw = b.path.trim().trim_matches('"');
+    if raw.starts_with("https://") || raw.starts_with("http://") {
+        let slug = ente_core::skills::import_github(&rt.skills_dir(), raw).await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+        rt.setup_changed().await;
+        rt.broker.audit_note("skill_imported", json!({"skill": slug, "from": raw}));
+        return Ok(Json(json!({"slug": slug})));
+    }
+    let p = std::path::PathBuf::from(raw);
     let p = if p.file_name().is_some_and(|n| n == "SKILL.md") { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) } else { p };
     let slug = ente_core::skills::import(&rt.skills_dir(), &p).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     rt.setup_changed().await;

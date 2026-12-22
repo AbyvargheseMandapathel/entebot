@@ -7,6 +7,7 @@ import { Input } from "./components/input";
 import { useUi } from "./store";
 
 export type Skill = { slug: string; name: string; description: string; files: number; agents: string[] };
+type Found = { slug: string; name: string; description: string; path: string; source: string; in_library: boolean };
 
 const area = "w-full resize-y rounded-xl border border-hair bg-inset px-3 py-2.5 font-mono text-[12.5px] leading-5 outline-none focus:border-accent focus:ring-2 focus:ring-accent/25";
 const TEMPLATE = `---
@@ -29,6 +30,7 @@ async function post<T>(path: string, method: "POST" | "PUT", body: unknown): Pro
 export function SkillsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const agents = useUi((s) => s.agents);
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [found, setFound] = useState<Found[]>([]);
   const [global, setGlobal] = useState({ text: "", saved: "" });
   const [edit, setEdit] = useState<{ slug?: string; content: string } | null>(null);
   const [importPath, setImportPath] = useState("");
@@ -38,6 +40,7 @@ export function SkillsDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
   const load = useCallback(() => {
     getJson<Skill[]>("/api/skills").then(setSkills).catch((e) => setErr((e as Error).message));
+    getJson<Found[]>("/api/skills/found").then(setFound).catch(() => {});
     getJson<{ text: string }>("/api/instructions").then((r) => setGlobal({ text: r.text, saved: r.text })).catch(() => {});
   }, []);
   useEffect(() => { if (open) { load(); setEdit(null); setErr(""); setNote(""); } }, [open, load]);
@@ -87,12 +90,30 @@ export function SkillsDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               <Button variant="primary" onClick={() => setEdit({ content: TEMPLATE })}><Plus size={14} />New skill</Button>
             </div>
             <div className="flex gap-2 pt-1">
-              <Input value={importPath} onChange={(e) => setImportPath(e.target.value)} placeholder="Import a folder: C:\Users\me\.claude\skills\pdf" aria-label="Skill folder to import" />
+              <Input value={importPath} onChange={(e) => setImportPath(e.target.value)} placeholder="Paste a GitHub link to a skill folder, or a folder on this computer" aria-label="Skill to import" />
               <Button disabled={!importPath.trim() || busy === "import"}
                 onClick={() => void run("import", async () => { const r = await post<{ slug: string }>("/api/skills/import", "POST", { path: importPath }); setImportPath(""); setNote(`Imported ${r.slug}.`); })}>
                 {busy === "import" ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}Import
               </Button>
             </div>
+            {found.some((f) => !f.in_library) && (
+              <div className="space-y-1 pt-3">
+                <h4 className="text-[11px] font-semibold uppercase tracking-[.08em] text-ink3">Found on this computer</h4>
+                <p className="text-[12px] leading-4 text-ink3">Skills your agent apps installed for themselves. Import one to use it with any Ente agent.</p>
+                {found.filter((f) => !f.in_library).map((f) => (
+                  <div key={f.slug} className="flex items-center gap-3 rounded-xl px-3 py-1.5 hover:bg-raised/60">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13px] font-medium">{f.name} <span className="font-normal text-ink3">· {f.source}</span></div>
+                      <div className="truncate text-[12px] text-ink3" title={f.description}>{f.description}</div>
+                    </div>
+                    <Button size="sm" disabled={busy === `found:${f.slug}`}
+                      onClick={() => void run(`found:${f.slug}`, async () => { await post("/api/skills/import", "POST", { path: f.path }); setNote(`Imported ${f.name}. Switch it on for an agent in its settings.`); })}>
+                      {busy === `found:${f.slug}` ? <Loader2 size={13} className="animate-spin" /> : <FolderInput size={13} />}Import
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
             <p className="text-[12px] leading-4 text-ink3">Switch a skill on for an agent in that agent's settings. Ente copies it into the agent's workspace (.agents/skills) and tells the agent when to read it.</p>
           </section>
         </>)}

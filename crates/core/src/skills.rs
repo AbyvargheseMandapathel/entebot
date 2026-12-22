@@ -155,6 +155,88 @@ pub fn prompt_block(lib: &Path, enabled: &[String]) -> String {
     s
 }
 
+/// Skill folders agent CLIs keep for themselves. A skill an agent installed "for itself" lands in one of these.
+const AGENT_DIRS: &[(&str, &str)] = &[
+    (".claude/skills", "Claude Code"), (".config/opencode/skills", "OpenCode"), (".agents/skills", "Agents"),
+    (".codex/skills", "Codex"), (".gemini/skills", "Gemini"), (".cursor/skills", "Cursor"),
+];
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Found { pub slug: String, pub name: String, pub description: String, pub path: String, pub source: String, pub in_library: bool }
+
+/// Skills on this computer outside Ente's library (from agent CLIs' own folders), for one-click import.
+pub fn found(home: &Path, lib: &Path) -> Vec<Found> {
+    let have: Vec<String> = list(lib).into_iter().map(|s| s.slug).collect();
+    let mut out: Vec<Found> = Vec::new();
+    for (rel, source) in AGENT_DIRS {
+        let Ok(rd) = std::fs::read_dir(home.join(rel)) else { continue };
+        for e in rd.flatten() {
+            let dir = e.path(); // may be a link to a folder: read through it
+            let Ok(md) = std::fs::read_to_string(dir.join("SKILL.md")) else { continue };
+            let (name, desc) = front_matter(&md);
+            let Some(description) = desc else { continue };
+            let folder = e.file_name().to_string_lossy().to_string();
+            let slug = slugify(name.as_deref().unwrap_or(&folder));
+            if !valid_slug(&slug) || out.iter().any(|f| f.slug == slug) { continue; }
+            out.push(Found { in_library: have.contains(&slug), name: name.unwrap_or(folder), description, path: dir.to_string_lossy().to_string(), source: source.to_string(), slug });
+        }
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}
+
+/// `https://github.com/<owner>/<repo>/tree/<ref>/<path>` (or a `blob/.../SKILL.md` link) -> its parts.
+pub fn parse_github(url: &str) -> Option<(String, String, String, String)> {
+    let rest = url.trim().trim_end_matches('/').strip_prefix("https://github.com/")?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    if parts.len() < 4 || !matches!(parts[2], "tree" | "blob") { return None; }
+    let mut path = parts[4..].join("/");
+    if path.ends_with("SKILL.md") { path = path.trim_end_matches("SKILL.md").trim_end_matches('/').to_string(); }
+    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    if !ok(parts[0]) || !ok(parts[1]) || !ok(parts[3]) || path.split('/').any(|p| p == "..") { return None; }
+    Some((parts[0].into(), parts[1].into(), parts[3].into(), path))
+}
+
+/// Download a skill folder from GitHub (through its public API) into the library. Returns the slug.
+pub async fn import_github(lib: &Path, url: &str) -> anyhow::Result<String> {
+    let (owner, repo, rf, path) = parse_github(url).ok_or_else(|| anyhow::anyhow!("Paste a link to a skill folder on GitHub, like https://github.com/owner/repo/tree/main/skills/my-skill"))?;
+    let http = reqwest::Client::builder().user_agent("ente-skills").timeout(std::time::Duration::from_secs(30)).build()?;
+    let tmp = lib.join(format!(".github-{}", uuid::Uuid::new_v4().simple()));
+    let (mut files, mut bytes) = (0usize, 0u64);
+    let mut todo = vec![(path.clone(), tmp.clone(), 0usize)];
+    let r: anyhow::Result<()> = async {
+        while let Some((p, dest, depth)) = todo.pop() {
+            if depth > 6 { continue; }
+            let api = format!("https://api.github.com/repos/{owner}/{repo}/contents/{p}?ref={rf}");
+            let res = http.get(&api).header("accept", "application/vnd.github+json").send().await?;
+            if res.status() == reqwest::StatusCode::NOT_FOUND { anyhow::bail!("GitHub says that folder does not exist (is the repository public?)"); }
+            if res.status() == reqwest::StatusCode::FORBIDDEN { anyhow::bail!("GitHub refused the request (rate limit). Try again in a few minutes."); }
+            let items: Vec<serde_json::Value> = res.error_for_status()?.json().await?;
+            std::fs::create_dir_all(&dest)?;
+            for it in items {
+                let name = it["name"].as_str().unwrap_or("");
+                if name.is_empty() || name.contains(['/', '\\']) || name == ".." || name == ".git" { continue; }
+                match it["type"].as_str() {
+                    Some("dir") => todo.push((format!("{p}/{name}"), dest.join(name), depth + 1)),
+                    Some("file") => {
+                        files += 1;
+                        bytes += it["size"].as_u64().unwrap_or(0);
+                        if files > MAX_FILES || bytes > MAX_BYTES { anyhow::bail!("the skill folder is too large (at most {MAX_FILES} files and {} MB)", MAX_BYTES / 1024 / 1024); }
+                        let dl = it["download_url"].as_str().ok_or_else(|| anyhow::anyhow!("no download link for {name}"))?;
+                        let body = http.get(dl).send().await?.error_for_status()?.bytes().await?;
+                        std::fs::write(dest.join(name), &body)?;
+                    }
+                    _ => {} // links and submodules are skipped
+                }
+            }
+        }
+        Ok(())
+    }.await;
+    let out = r.and_then(|_| import(lib, &tmp));
+    let _ = std::fs::remove_dir_all(&tmp);
+    out
+}
+
 pub fn library(workspaces: &Path) -> PathBuf {
     workspaces.parent().map(|p| p.join("skills")).unwrap_or_else(|| PathBuf::from("skills"))
 }
@@ -168,6 +250,14 @@ mod tests {
         assert_eq!(n.as_deref(), Some("pdf-tools"));
         assert_eq!(d.as_deref(), Some("Fill and merge PDFs"));
         assert_eq!(front_matter("# no front matter").1, None);
+    }
+    #[test]
+    fn github_links() {
+        let p = parse_github("https://github.com/davila7/claude-code-templates/tree/main/cli-tool/components/skills/creative-design/frontend-design").unwrap();
+        assert_eq!(p, ("davila7".into(), "claude-code-templates".into(), "main".into(), "cli-tool/components/skills/creative-design/frontend-design".into()));
+        assert_eq!(parse_github("https://github.com/a/b/blob/main/x/SKILL.md").unwrap().3, "x");
+        assert!(parse_github("https://github.com/a/b").is_none() && parse_github("https://evil.com/a/b/tree/main/x").is_none());
+        assert!(parse_github("https://github.com/a/b/tree/main/../../etc").is_none());
     }
     #[test]
     fn slugs() {
