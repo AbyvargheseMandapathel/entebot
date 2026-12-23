@@ -2,7 +2,15 @@ name: ci
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Ente ships for Windows and Linux from one branch, so every change is built and tested on both.
+    strategy:
+      fail-fast: false # a failure on one system should not hide the result on the other
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash # Git Bash on Windows, so the same commands run on both
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -11,4 +19,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cd web && npm ci && npm run build
       - run: cargo test -p ente-core -p entebot-server
+      # phone access: account service, Signal, the desktop's link and the shared protocol
+      - run: cargo test -p ente-remote -p ente-account -p ente-signal -p ente-remote-host
       - run: cargo build -p ente-headless && ./target/debug/ente help
