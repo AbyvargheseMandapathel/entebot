@@ -1,13 +1,14 @@
 name: ci
-# Runs when code reaches main, on pull requests, and on demand (Actions tab -> ci -> Run workflow, or
-# `gh workflow run ci.yml --ref <branch>`). Pushes to other branches (dev) do not run it.
+# Runs when code reaches main, on pull requests, on demand (Actions tab -> ci -> Run workflow, or
+# `gh workflow run ci.yml --ref <branch>`), and on a push to any other branch whose commit message has
+# [ci] in it (git commit -m "fix relay [ci]"). Other pushes to dev are skipped and use no minutes.
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 jobs:
   test:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[ci]')
     # Ente ships for Windows and Linux from one branch, so every change is built and tested on both.
     strategy:
       fail-fast: false # a failure on one system should not hide the result on the other

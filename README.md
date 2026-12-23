@@ -195,7 +195,7 @@ phone app lock (PIN or biometrics), routines triggered by webhooks or email, run
 sandboxes (Docker), context compaction, voice, attachments from the phone, Telegram, signed installers with auto-update.
 
 ## CI and releases
-- **On pushes to `main`, on pull requests, and when you press *Run workflow*** (Actions tab, or `gh workflow run ci.yml --ref dev`), [CI](.github/workflows/ci.yml) builds the web UI and runs the Rust tests on Linux and Windows (about 5 minutes). Pushes to `dev` do not run it. It builds no release packages.
+- **On pushes to `main`, on pull requests, and when you press *Run workflow*** (Actions tab, or `gh workflow run ci.yml --ref dev`), [CI](.github/workflows/ci.yml) builds the web UI and runs the Rust tests on Linux and Windows (about 5 minutes). Other pushes to `dev` do not run it, unless the commit message contains `[ci]` (`git commit -m "fix relay [ci]"`). It builds no release packages.
 - **Release packages are built only when a version tag is pushed** (`git tag -a v0.2.0 -m "…" && git push origin v0.2.0`). The [release workflow](.github/workflows/release.yml) builds `ente` with the web UI for Linux (x64, arm64), macOS (Apple silicon, Intel) and Windows, and publishes them with SHA-256 files to GitHub Releases, which the one-line installers download.
 - GitHub Actions is free for public repositories, so neither costs anything here.
 
