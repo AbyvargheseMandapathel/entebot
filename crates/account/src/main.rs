@@ -22,7 +22,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ if dev => { eprintln!("account: DEV MODE, sign-in codes are printed to the console"); Arc::new(ConsoleMailer) }
         _ => return Err("no mail provider: set RESEND_API_KEY and ENTE_MAIL_FROM (or ENTE_ACCOUNT_DEV=1 for local testing only)".into()),
     };
-    let opts = Options { internal_token: token, signal_url, trust_proxy: env("ENTE_TRUST_PROXY").as_deref() == Some("1") };
+    // Optional: a Firebase service account file turns on push notifications to phones.
+    let pusher: Option<Arc<dyn ente_account::push::Pusher>> = match env("ENTE_FCM_SERVICE_ACCOUNT") {
+        Some(path) => {
+            let json = std::fs::read_to_string(&path).map_err(|e| format!("ENTE_FCM_SERVICE_ACCOUNT: cannot read {path}: {e}"))?;
+            Some(Arc::new(ente_account::push::Fcm::from_service_account(&json).map_err(|e| format!("ENTE_FCM_SERVICE_ACCOUNT: {e}"))?))
+        }
+        None => { eprintln!("account: push notifications are off (set ENTE_FCM_SERVICE_ACCOUNT to turn them on)"); None }
+    };
+    let opts = Options { internal_token: token, signal_url, trust_proxy: env("ENTE_TRUST_PROXY").as_deref() == Some("1"), pusher };
     let db = env("ENTE_ACCOUNT_DB").unwrap_or_else(|| "account.db".into());
     let bind = env("ENTE_ACCOUNT_BIND").unwrap_or_else(|| "127.0.0.1:8788".into());
 

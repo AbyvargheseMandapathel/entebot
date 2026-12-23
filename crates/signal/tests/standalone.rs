@@ -42,7 +42,7 @@ async fn net_new() -> Net {
     // Signal's address is needed by the account service, so reserve it first
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let sig_addr = l.local_addr().unwrap();
-    let account = Account::open_with(":memory:", mail.clone(), Options { internal_token: Some(TOKEN.into()), signal_url: Some(format!("http://{sig_addr}")), trust_proxy: false }).unwrap();
+    let account = Account::open_with(":memory:", mail.clone(), Options { internal_token: Some(TOKEN.into()), signal_url: Some(format!("http://{sig_addr}")), trust_proxy: false, pusher: None }).unwrap();
     let acct = format!("http://{}", serve(ente_account::router(account)).await);
     let stale = TicketVerifier::from_jwks(&Account::open(":memory:", Arc::new(Mail::default())).unwrap().jwks()).unwrap();
     let signal = Signal::standalone(stale, TOKEN);

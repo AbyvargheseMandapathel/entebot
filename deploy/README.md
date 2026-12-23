@@ -24,6 +24,19 @@ Most mobile networks block a direct connection to your computer, so the phone ne
    (renewed halfway through), and coturn checks them with the shared secret. Nothing is stored.
 coturn refuses to relay into private networks (see `coturn/turnserver.conf`). TURN over TLS (`turns:`) is not set up yet.
 
+## Push notifications (optional)
+The phone gets a notification when an agent needs approval, and when an agent replies in a conversation you
+started from the phone. Notifications say only that ("Approval needed", "New reply"), never what was written;
+tapping one opens the app, which reads the details over the encrypted link. They go through Firebase Cloud
+Messaging, so you need a (free) Firebase project:
+1. In the [Firebase console](https://console.firebase.google.com), create a project and add an Android app with
+   the package name `com.ente.ente_mobile`. Download its `google-services.json` into `mobile/android/app/` and
+   rebuild the phone app. Without that file the app works as before, with push off.
+2. In **Project settings, Service accounts**, choose **Generate new private key**. Save the file as
+   `deploy/secrets/firebase.json` (the folder is ignored by git) and set `ENTE_FCM_SERVICE_ACCOUNT=/secrets/firebase.json` in `.env`.
+3. `docker compose up -d`. The account service log no longer says "push notifications are off".
+Protect the service account file like a password: it can send notifications to every phone of your app.
+
 ## What each setting does
 | Variable | Service | Meaning |
 |---|---|---|
@@ -31,6 +44,7 @@ coturn refuses to relay into private networks (see `coturn/turnserver.conf`). TU
 | `RESEND_API_KEY`, `ENTE_MAIL_FROM` | account | Mail provider. The account service refuses to start without one. `ENTE_ACCOUNT_DEV=1` prints codes to the console instead, for local testing only. |
 | `ENTE_SIGNAL_INTERNAL_URL` | account | Where to tell Signal about revocations. |
 | `ENTE_ACCOUNT_URL` | signal | Where to fetch the signing keys and the revoked list. |
+| `ENTE_FCM_SERVICE_ACCOUNT` | account | Path to a Firebase service account file. Turns on push notifications. |
 | `ENTE_TRUST_PROXY=1` | account | Take the client address from the proxy's `X-Forwarded-For`, for rate limits. Set it only when a proxy you control is in front. |
 | `ENTE_ALLOW_INSECURE_REMOTE=1` | both | Allows plain `http` between the containers on the private Docker network. Never set it for addresses on the internet. |
 | `ENTE_TURN_SECRET`, `ENTE_TURN_URLS` | signal | Turns on TURN credentials. The secret is shared with coturn; the URLs are what apps are told to use. |

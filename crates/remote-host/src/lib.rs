@@ -4,6 +4,7 @@
 pub mod policy;
 pub mod tls;
 mod relay;
+pub mod push;
 mod session;
 pub mod rtc;
 
@@ -143,6 +144,10 @@ async fn send_frame(sink: &mut Sink, dev: &str, chan: &mut Secure, f: Frame) -> 
 pub async fn run(cfg: Config, rt: Arc<Runtime>, api: Router, status: Status) { run_timed(cfg, rt, api, status, Timing::default()).await }
 
 pub async fn run_timed(cfg: Config, rt: Arc<Runtime>, api: Router, status: Status, timing: Timing) {
+    // Ends with this task: aborting remote access stops the pushes too.
+    struct Abort(tokio::task::JoinHandle<()>);
+    impl Drop for Abort { fn drop(&mut self) { self.0.abort(); } }
+    let _push = Abort(tokio::spawn(push::watch(cfg.clone(), rt.clone())));
     let mut wait = 1u64;
     loop {
         let started = std::time::Instant::now();
@@ -315,6 +320,7 @@ fn open_frame(chan: &mut Secure, data: &Value) -> Result<Frame> {
 pub async fn dispatch(api: &Router, r: RpcRequest) -> RpcResponse {
     let fail = |status, m: &str| RpcResponse { id: r.id, status, body: json!(m) };
     if !policy::allowed(&r.method, &r.path) { return fail(403, "not available from a phone"); }
+    push::note_phone_request(&r.method, &r.path);
     let body = match &r.body { Some(b) => serde_json::to_vec(b).unwrap_or_default(), None => vec![] };
     if body.len() > MAX_RPC_BODY { return fail(413, "too large"); }
     let Ok(req) = Request::builder().method(r.method.as_str()).uri(&r.path).header("content-type", "application/json").body(Body::from(body)) else { return fail(400, "bad request") };

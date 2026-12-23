@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../net/connection.dart';
 import '../net/direct.dart';
 import '../net/credentials.dart';
+import '../net/push.dart';
 import 'agents_screen.dart';
 import 'pair_screen.dart';
 import 'splash.dart';
@@ -54,6 +55,7 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
     _cred = c;
     _conn = RemoteConnection(c, directDialer: FlutterWebRtcDialer.new)..start();
     _conn!.addListener(_watch);
+    Push.register(c); // in the background; push stays off when this build has no Firebase set-up
   }
 
   // The desktop removed this phone: forget everything and go back to pairing.
@@ -67,8 +69,9 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
   }
 
   Future<void> _unpair() async {
-    final conn = _conn;
+    final conn = _conn, cred = _cred;
     _conn = null;
+    if (cred != null) await Push.unregister(cred);
     _cred = null;
     await conn?.close();
     await _store.clear();

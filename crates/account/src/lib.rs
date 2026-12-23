@@ -5,6 +5,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ente_remote::ticket::{EpochSource, Jwks, TICKET_LIFETIME_SECS, TicketClaims, TicketSigner, now as now_u64};
 mod limits;
 pub mod mail;
+pub mod push;
 pub use limits::RateLimiter;
 use rand::RngCore;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -29,6 +30,8 @@ pub struct Options {
     pub signal_url: Option<String>,
     /// Read the client address from the last `X-Forwarded-For` entry. Only behind a proxy you control.
     pub trust_proxy: bool,
+    /// Sends push notifications to phones. Without one, `/v1/push` answers 404 and hosts stop asking for a while.
+    pub pusher: Option<Arc<dyn push::Pusher>>,
 }
 
 pub struct Account { db: Mutex<Connection>, signer: TicketSigner, mailer: Arc<dyn Mailer>, opts: Options, limits: RateLimiter, http: reqwest::Client }
@@ -94,6 +97,8 @@ impl Account {
             pub TEXT NOT NULL, fp TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         ")?;
+        // Added later: databases from before push notifications get the column on first start.
+        if db.prepare("SELECT push_token FROM devices LIMIT 0").is_err() { db.execute_batch("ALTER TABLE devices ADD COLUMN push_token TEXT")?; }
         // The signing key is created once and kept, so a restart does not invalidate every ticket.
         let saved = db.query_row("SELECT value FROM kv WHERE key='ticket_signing_key'", [], |r| r.get::<_, String>(0)).optional()?
             .and_then(|v| B64.decode(v).ok()).and_then(|b| TicketSigner::from_secret(&b).ok());
@@ -247,10 +252,50 @@ async fn revoke_device(State(a): State<App>, h: HeaderMap, Path(id): Path<String
     let db = a.db.lock().map_err(ierr)?;
     let n = db.execute("UPDATE devices SET revoked=1, epoch=epoch+1 WHERE id=?1 AND account_id=?2", params![id, acct]).map_err(ierr)?;
     if n == 0 { return fail(StatusCode::NOT_FOUND, "no such device"); }
+    db.execute("UPDATE devices SET push_token=NULL WHERE id=?1", [&id]).map_err(ierr)?;
     db.execute("DELETE FROM sessions WHERE device_id=?1", [&id]).map_err(ierr)?;
     drop(db);
     notify_revoked(&a, &id);
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)] struct PushToken { token: Option<String> }
+/// A paired phone tells us where to send its notifications (or, with no token, to stop).
+async fn push_token(State(a): State<App>, h: HeaderMap, Json(b): Json<PushToken>) -> Res<StatusCode> {
+    let s = session(&a, &h)?;
+    let Some(dev) = s.device else { return fail(StatusCode::FORBIDDEN, "only a paired phone can do this") };
+    let t = b.token.filter(|t| !t.is_empty());
+    if t.as_ref().is_some_and(|t| t.len() > 4096) { return fail(StatusCode::BAD_REQUEST, "bad token"); }
+    a.limit(&format!("push-token:{dev}"), 20, 3600)?;
+    a.db.lock().map_err(ierr)?.execute("UPDATE devices SET push_token=?1 WHERE id=?2 AND revoked=0", params![t, dev]).map_err(ierr)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)] struct PushReq { host_id: String, kind: String }
+/// The signed-in desktop asks for its phones to be notified. The request says only what kind of thing happened.
+async fn push_send(State(a): State<App>, h: HeaderMap, Json(b): Json<PushReq>) -> Res<Json<Value>> {
+    let acct = user_session(&a, &h)?;
+    let Some(pusher) = a.opts.pusher.clone() else { return fail(StatusCode::NOT_FOUND, "push is not set up on this server") };
+    let kind = push::Kind::parse(&b.kind).ok_or((StatusCode::BAD_REQUEST, "bad kind".to_string()))?;
+    a.limit(&format!("push:{}", b.host_id), 60, 600)?;
+    let targets: Vec<(String, String)> = {
+        let db = a.db.lock().map_err(ierr)?;
+        if db.query_row("SELECT 1 FROM hosts WHERE id=?1 AND account_id=?2", params![b.host_id, acct], |_| Ok(())).optional().map_err(ierr)?.is_none() {
+            return fail(StatusCode::NOT_FOUND, "no such host");
+        }
+        let mut st = db.prepare("SELECT id, push_token FROM devices WHERE host_id=?1 AND account_id=?2 AND revoked=0 AND push_token IS NOT NULL").map_err(ierr)?;
+        st.query_map(params![b.host_id, acct], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ierr)?.filter_map(|r| r.ok()).collect()
+    };
+    let n = targets.len();
+    for (dev, token) in targets {
+        let (a, pusher) = (a.clone(), pusher.clone());
+        tokio::spawn(async move {
+            if pusher.send(token.clone(), kind).await == push::Sent::Gone && let Ok(db) = a.db.lock() {
+                let _ = db.execute("UPDATE devices SET push_token=NULL WHERE id=?1 AND push_token=?2", params![dev, token]);
+            }
+        });
+    }
+    Ok(Json(json!({"phones": n})))
 }
 
 async fn jwks(State(a): State<App>) -> Json<Jwks> { Json(a.jwks()) }
@@ -274,6 +319,8 @@ pub fn router(a: App) -> Router {
         .route("/v1/ticket", post(ticket))
         .route("/v1/devices", get(list_devices))
         .route("/v1/devices/{id}", delete(revoke_device))
+        .route("/v1/push/token", axum::routing::put(push_token))
+        .route("/v1/push", post(push_send))
         .route("/.well-known/jwks.json", get(jwks))
         .route("/internal/revoked", get(internal_revoked))
         .route("/healthz", get(|| async { "ok" }))

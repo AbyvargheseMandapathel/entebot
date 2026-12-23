@@ -90,8 +90,8 @@ Data never passes through the account service. Signal sees only sizes and timing
 - Revocation closes a phone's relays at once, and is checked on every frame. Idle peers are
   pinged and dropped like on `/signal`. Private mode switches the relay off.
 - Signal keeps no history and cannot read or undetectably alter anything.
-- Phone app: uses Signal's own path first; after 2 failed attempts in a row it switches to the relay, and goes back after a failed relay attempt. Not yet: the 2 s direct-first timer
-  needs WebRTC, which is not built yet.
+- Phone app: direct WebRTC first, then the relay in the same attempt (see Phone order above); after repeated
+  failures it uses Signal's own path, and goes back after a failed relay attempt.
 
 ## Recovery
 - Network change (Wi-Fi to mobile, VPN on/off): restart ICE, check the path with a cheap RPC,
@@ -117,9 +117,13 @@ sessions of that device. New tickets are refused. The host also checks `epoch` o
 
 ## Decisions
 - Sign-in: email code only (Google can be added later; pairing and tickets are unchanged).
-- Push: FCM carries a content-free wake-up only. The app connects to the host and builds the
-  notification text from data fetched over the encrypted link. If the host is offline, the
-  notification is generic.
+- Push: FCM carries no content. Built: the phone registers its FCM token (`PUT /v1/push/token`, phone session;
+  a null token turns push off). The desktop asks `POST /v1/push {host_id, kind}` with its own session; `kind` is
+  `permission` (every approval request) or `reply` (only for agents the phone sent a message to in the last 6 hours,
+  so desktop use does not buzz the phone). The account service sends a generic notification per kind, one per
+  kind on screen (a newer one replaces it). Stale tokens are dropped when FCM reports them; revoking clears the token.
+  Limits: 60 pushes per host per 10 minutes, and the desktop spaces them (replies 20 s, approvals 3 s).
+  Not yet: a data-only wake-up after which the app builds the notification text from the encrypted link.
 - Host WebRTC: one transport, `webrtc-rs`, on Windows, macOS and Linux, headed and headless.
   Reason: Linux webviews (WebKitGTK) lack reliable WebRTC and a headless host has no webview.
   The transport sits behind an internal trait so another backend can be added later.
@@ -153,6 +157,6 @@ shared secret and, for the account service, a mail provider.
 - Sign-in codes go out through Resend. Limits: 3 codes per email per 10 minutes, 20 per client address per hour,
   5 guesses per code, plus limits on code redemption and ticket requests.
 - Still open: more than one instance (limits and live connections are in memory), rotating the signing key with an
-  overlap, and the encrypted relay fallback, recovery on network changes and push wake-ups.
+  overlap, and ICE restarts on network changes.
 
 ## Open questions

@@ -13,7 +13,9 @@ services:
       ENTE_SIGNAL_INTERNAL_URL: http://signal:8789
       ENTE_TRUST_PROXY: "1"            # the only thing in front of it is the Caddy container below
       ENTE_ALLOW_INSECURE_REMOTE: "1"  # plain http between containers on the private network only
-    volumes: [account-data:/data]
+      # Push notifications to phones: the Firebase service account file, inside ./secrets. Empty: push is off.
+      ENTE_FCM_SERVICE_ACCOUNT: ${ENTE_FCM_SERVICE_ACCOUNT:-}
+    volumes: [account-data:/data, ./secrets:/secrets:ro]
     networks: [internal]
   signal:
     build: { context: .., dockerfile: deploy/Dockerfile, target: signal }

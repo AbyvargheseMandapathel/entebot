@@ -17,7 +17,7 @@ Every agent gets its own mascot, conversation, session and workspace folder.</p>
 
 Ente lets you run the coding agents you already use (Claude Code, Codex, OpenCode, GitHub Copilot CLI and more)
 side by side in one calm, fast window. Each agent keeps its own history and works in its own folder.
-Everything is stored in a SQLite file on your machine, with no telemetry. An account is needed only for the optional phone access (Ente Remote), on servers you run yourself.
+Everything is stored in a SQLite file on your machine, with no telemetry. Ente itself makes only a few outbound connections: the model providers and agent CLIs you configure, a GitHub release lookup when you choose *Check for updates*, and, only if you switch it on, the optional phone access (Ente Remote), which needs an account on servers you run yourself.
 
 > **Status:** early alpha. Expect rough edges and breaking changes.
 
@@ -51,8 +51,8 @@ Everything is stored in a SQLite file on your machine, with no telemetry. An acc
 - **Update check.** Menu, then *Check for updates*, looks up the newest GitHub release.
 - **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now). Each agent gets its own browser profile, and can open several named browsers, shown as a card gallery with live previews. Browsers and their logins stay until you close them, including across restarts. Drag the panel edge to resize it. Browser actions go through the policy engine: reads are low risk, navigating, clicking and typing need approval under *Ask first*, localhost and private network addresses are blocked, and pages the agent has read are treated as untrusted until your next message.
 - **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
-- **Local-first and private.** Loopback-only server, SQLite storage, no telemetry.
-- **Phone app (Android).** Pair your phone with a QR code (Menu, then *Pair phone*) and chat with your agents, answer permission cards and use the emergency stop from anywhere. The phone connects to your computer end-to-end encrypted, directly when it can and otherwise through a relay. This needs the Ente Remote account and relay servers ([deploy](deploy/README.md)). The app is in [mobile](mobile/).
+- **Local-first and private.** The server listens on loopback only (the Linux service can be told to bind elsewhere, which is not recommended), data lives in SQLite, and there is no telemetry or analytics. Outbound traffic is limited to what you set up: your model providers and agent CLIs (installing a backend runs `npx`/`npm`, which download packages), the manual update check, and optional Ente Remote. Use Ollama or LM Studio for fully local models.
+- **Phone app (Android).** Pair your phone with a QR code (Menu, then *Pair phone*) and chat with your agents, answer permission cards and use the emergency stop from anywhere. The phone connects to your computer end-to-end encrypted, directly when it can and otherwise through a relay. With a Firebase project set up, the phone also gets a notification when an agent needs approval or answers a message you sent from the phone; notifications never contain what was written ([set-up](deploy/README.md#push-notifications-optional)). This needs the Ente Remote account and relay servers ([deploy](deploy/README.md)). The app is in [mobile](mobile/).
 - **Desktop or browser.** A Tauri 2 desktop app, or run the server and open it in a browser.
 - **Linux servers and VMs.** `ente`, the same app without a window, runs as a systemd service and is driven from the phone app. See [deploy/linux](deploy/linux/README.md).
 
