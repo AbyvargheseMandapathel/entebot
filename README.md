@@ -24,7 +24,7 @@ Everything is stored in a SQLite file on your machine, with no telemetry. Ente i
 > **Status:** early alpha. Expect rough edges and breaking changes.
 
 ## Table of contents
-[Features](#features) · [Screenshots](#screenshots) · [Supported agents](#supported-agents) · [Getting started](#getting-started) · [Architecture](#architecture) · [Configuration](#configuration) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Author](#author) · [License](#license)
+[Features](#features) · [Screenshots](#screenshots) · [Supported agents](#supported-agents) · [Getting started](#getting-started) · [Architecture](#architecture) · [Configuration](#configuration) · [Roadmap](#roadmap) · [CI and releases](#ci-and-releases) · [Contributing](#contributing) · [Author](#author) · [License](#license)
 
 ## Features
 - **Many agents, one app.** Separate session, history and workspace folder per agent.
@@ -47,15 +47,24 @@ Everything is stored in a SQLite file on your machine, with no telemetry. Ente i
 - **Scheduled tasks.** Menu, then *Scheduled tasks*: run a prompt on an agent once, every N minutes, daily or on weekdays, while Ente is open (a task that came due while it was closed runs once at start). Agents can also schedule reminders for themselves with the `schedule_task` tool, so they show up in their own chat.
 - **Vault for task secrets.** Save passwords and tokens by name in the vault and write `{{secret:NAME}}` in a task's prompt. The value is filled in only when the task runs: the saved task, the chat history and the audit log keep just the placeholder, and the API never returns a value. Agents cannot use placeholders.
 - **Agent-to-agent handoff.** An agent can hand a task to another with `delegate_to_agent` (and see who is there with `list_agents`). The task appears in the other agent's chat as `[Task from ...]`; when it finishes, its answer comes back to the first agent as `[Reply from ...]`. Type `@` in the message box to pick another agent and ping it: it gets your message and its answer appears in your current chat. Handoffs follow the policy engine (*Ask first* agents need your approval), are audited by name, cannot loop back up the chain, and are limited to three agents deep.
-- **Connectors (MCP).** Menu, then *Connectors*: pick from a catalog of about 250 ready-made MCP servers (Notion, Linear, Sentry, Stripe, Supabase, Atlassian, Canva, Zapier and many more, plus local ones such as Files, Git and Playwright), or add any server by web address (streamable HTTP) or as a local command Ente starts. Services that use browser sign-in are signed in with one click: Ente runs the MCP OAuth flow (PKCE, dynamic client registration) and keeps the tokens in the vault, refreshing them when they expire; others take an API key, or nothing. Then switch connectors on per agent in its settings. Ente connects to them itself and offers their tools through the agent's own Ente MCP endpoint, so they work the same with every backend (CLI agents, the Claude SDK and API providers). Every call goes through the policy engine and the audit log: at *Full access* tools run without asking except those the server marks as destructive, which always ask; under *Ask first* every tool that is not marked read-only asks. Header and environment values are kept in the vault and never reach the agent. *Test* connects and lists the tools.
+- **Connectors (MCP).** Menu, then *Connectors*: pick from a catalog of about 250 ready-made MCP servers (Notion, Linear, Sentry, Stripe, Supabase, Atlassian, Canva, Zapier and many more, plus local ones such as Files, Git and Playwright), or add any server by web address (streamable HTTP) or as a local command Ente starts. Services that use browser sign-in are signed in with one click: Ente runs the MCP OAuth flow (PKCE, dynamic client registration) and keeps the tokens in the vault, refreshing them when they expire; others take an API key, or nothing. Then switch connectors on per agent in its settings. Ente connects to them itself and offers their tools through the agent's own Ente MCP endpoint, so they work the same with every backend (CLI agents, the Claude SDK and API providers). Every call goes through the policy engine and the audit log: at *Full access* tools run without asking except those the server marks as destructive, which always ask; under *Ask first* every tool that is not marked read-only asks. Header and environment values are kept in the vault and never reach the agent. *Test* connects and lists the tools. A local connector (a command Ente starts) stays off until you press *Allow* for its exact command.
 - **Skills.** Menu, then *Skills and instructions*: write a skill (a `SKILL.md` with a description at the top) or import a folder that has one, such as a Claude Code or Codex skill. Switch skills on per agent; Ente copies them into the agent's workspace (`.agents/skills/`) and tells the agent which it has and when to read them. Edits reach every agent that uses the skill.
 - **Instructions for every agent.** In the same window, instructions that every agent follows before its own. Changes, like changes to an agent's skills, reach a running conversation on its next message.
 - **Update check.** Menu, then *Check for updates*, looks up the newest GitHub release.
 - **Built-in browser.** A browser panel in the sidebar that you can use yourself. Agents with *Browser control* switched on can open pages, read them, click and type through Ente's own MCP tools (Windows for now). Each agent gets its own browser profile, and can open several named browsers, shown as a card gallery with live previews. Browsers and their logins stay until you close them, including across restarts. Drag the panel edge to resize it. Browser actions go through the policy engine: reads are low risk, navigating, clicking and typing need approval under *Ask first*, localhost and private network addresses are blocked, and pages the agent has read are treated as untrusted until your next message.
+- **Group chats.** Several agents in one thread (menu, then *New group chat*, or `/group`). A message goes to the lead, which splits the work with the others and has them check each other; `@mention` a member to ask it directly. Every answer appears under its author's name, and handoffs show as "asked @…" lines.
+- **Pages.** Agents build dashboards and documents you come back to: Markdown with tables, charts and diagrams, or a whole HTML page (sandboxed, with no access to Ente). A page opens full screen, has its own link, updates live when the agent changes it, and you can ask its agent about it. Menu, then *Pages*.
+- **Charts and diagrams in replies.** Agents can answer with ` ```chart ` blocks (bar, line, area, pie, donut, with hover and a table view) and ` ```mermaid ` diagrams.
+- **Memory per agent.** Agents keep lasting facts (preferences, decisions, names) with `remember` and `forget`, so a fresh session still knows them. A "remembered: …" line appears in the chat each time. See, edit, add or clear them in the agent's settings. Secrets are refused.
+- **Usage dashboard.** Menu, then *Usage*: cost (API-price estimate) or tokens by day, week or month, per provider, model, agent and skill; cache hit rate; savings against your Claude, ChatGPT, Gemini or Grok plan; and this computer's CPU, memory and disk.
+- **"/" commands, and settings by asking.** Type `/` for app commands (`/model opus`, `/usage`, `/pages`, `/group`, `/settings`…) and your skills. Or just ask an agent: "switch to Opus", "turn on the pdf skill".
+- **Agents that manage agents.** An agent can create agents, change their settings and start group chats. You approve each action; new agents start on *Ask first*, and no agent's access level or workspace can be changed this way.
+- **Browser take-over.** *Take over* in the browser bar lets you drive an agent's browser, for example to sign in, while the agent waits; *Hand back* gives it back. Agents can ask for this themselves, and are told never to type passwords.
 - **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
 - **Local-first and private.** The server listens on loopback only (the Linux service can be told to bind elsewhere, which is not recommended), data lives in SQLite, and there is no telemetry or analytics. Outbound traffic is limited to what you set up: your model providers and agent CLIs (installing a backend runs `npx`/`npm`, which download packages), the manual update check, and optional Ente Remote. Use Ollama or LM Studio for fully local models.
 - **Phone app (Android).** Pair your phone with a QR code (Menu, then *Pair phone*) and chat with your agents, answer permission cards and use the emergency stop from anywhere. The phone connects to your computer end-to-end encrypted, directly when it can and otherwise through a relay. With a Firebase project set up, the phone also gets a notification when an agent needs approval or answers a message you sent from the phone; notifications never contain what was written ([set-up](deploy/README.md#push-notifications-optional)). This needs the Ente Remote account and relay servers ([deploy](deploy/README.md)). The app is in [mobile](mobile/).
 - **Desktop or browser.** A Tauri 2 desktop app, or run the server and open it in a browser.
+- **Ollama.** Pick *Ollama (local models)* when you create an agent: no key, models from `ollama pull`.
 - **Linux servers and VMs.** `ente`, the same app without a window, runs as a systemd service and is driven from the phone app. See [deploy/linux](deploy/linux/README.md).
 
 ## Screenshots
@@ -148,6 +157,10 @@ desktop (Tauri) embeds the server              |- store.rs     SQLite: agents, m
                                                |- browser.rs   browser tools, risk classes, destination blocking
                                                |- mcp.rs       connectors: MCP client (HTTP and stdio), tools offered per agent
                                                |- skills.rs    skill library, copied into agent workspaces
+                                               |- teams.rs     group chats    |- pages.rs     agents' pages
+                                               |- memory.rs    agent memory   |- manage.rs    agents managing agents
+                                               |- usage.rs     usage records and totals; pricing.rs list prices
+                                               |- takeover.rs  browser take-over, local connector allowlist
                                                '- backends.rs  backend catalog and managed installs
 
 crates: ente-policy (decision engine), ente-audit (hash-chained log),
@@ -159,7 +172,7 @@ mobile: Flutter Android app
 - Messages are **saved first**, then the agent's worker is woken, so a crash never loses a request.
 - Agents run in parallel; each agent handles its messages strictly first in, first out.
 - One SSE stream (`/api/events`) drives every UI update; the server is the source of truth.
-- Model output is untrusted: the UI renders it as text nodes only, never as HTML.
+- Model output is untrusted: replies are rendered as text nodes, never as HTML. Diagrams are drawn by Mermaid in strict mode, and HTML pages run in a sandboxed frame with no access to Ente.
 
 ## Configuration
 | Variable | Purpose | Default |
@@ -169,6 +182,7 @@ mobile: Flutter Android app
 | `ENTE_ACCOUNT_URL`, `ENTE_SIGNAL_URL` | Ente Remote servers, for phone access | unset |
 | `ENTE_DATA_DIR` | data folder for the desktop app and `ente` | app data folder |
 | `ENTE_MASTER_KEY` | vault secret, instead of the system credential store | unset |
+| `ENTE_MCP_STDIO_ALLOWED` | local connector commands allowed in advance (one per line or `;`) | unset |
 
 `ente` (the Linux service) uses `ENTE_BIND` instead of `BIND`; run `ente help` for its options.
 
@@ -177,8 +191,13 @@ Browser control is opt-in per agent. Page text is untrusted input to the agent, 
 The server has **no authentication** and binds to loopback only. Do not expose it to a network.
 
 ## Roadmap
-shell and code-run tools for API providers, workspace-only permission level, per-agent memory and skills, handoff UI and rooms, running tasks from the tray, MCP in both directions,
-multi-agent rooms, context compaction, voice, usage and cost tracking, Telegram, signed installers with auto-update.
+phone app lock (PIN or biometrics), routines triggered by webhooks or email, run history beside the chat, budgets and spend alerts, shell and code-run tools for API providers,
+sandboxes (Docker), context compaction, voice, attachments from the phone, Telegram, signed installers with auto-update.
+
+## CI and releases
+- **On every push and pull request**, [CI](.github/workflows/ci.yml) builds the web UI and runs the Rust tests on Linux and Windows (about 5 minutes). It builds no release packages.
+- **Release packages are built only when a version tag is pushed** (`git tag -a v0.2.0 -m "…" && git push origin v0.2.0`). The [release workflow](.github/workflows/release.yml) builds `ente` with the web UI for Linux (x64, arm64), macOS (Apple silicon, Intel) and Windows, and publishes them with SHA-256 files to GitHub Releases, which the one-line installers download.
+- GitHub Actions is free for public repositories, so neither costs anything here.
 
 ## Contributing
 Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first and
