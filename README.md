@@ -5,6 +5,8 @@
 <p align="center"><b>A local-first desktop app for AI agents.</b><br>
 Every agent gets its own mascot, conversation, session and workspace folder.</p>
 
+<p align="center">Created by <a href="https://github.com/AbyvargheseMandapathel">Aby Varghese Mandapathel</a></p>
+
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg"></a>
   <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange.svg">
@@ -159,6 +161,9 @@ report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## Acknowledgements
 Agent names and logos belong to their owners; Ente is not affiliated with them.
+
+## Author
+Created by [Aby Varghese Mandapathel](https://github.com/AbyvargheseMandapathel).
 
 ## License
 [AGPL-3.0](LICENSE). If you run a modified Ente as a network service, the AGPL requires you to offer its source to users.
