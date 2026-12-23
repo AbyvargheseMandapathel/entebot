@@ -313,10 +313,33 @@ async fn emergency_state(State(rt): State<App>) -> impl IntoResponse { Json(serd
 async fn resume(State(rt): State<App>) -> StatusCode { rt.broker.resume(); StatusCode::NO_CONTENT }
 async fn revoke_grants(State(rt): State<App>) -> StatusCode { rt.broker.revoke_grants(); StatusCode::NO_CONTENT }
 #[derive(Deserialize)]
-struct UsageQuery { days: Option<i64>, tz: Option<i64> }
+struct UsageQuery { days: Option<i64>, tz: Option<i64>, agent: Option<String> }
 /// Usage over the last `days` (default 30), in the caller's `tz` (minutes east of UTC).
 async fn usage(State(rt): State<App>, axum::extract::Query(q): axum::extract::Query<UsageQuery>) -> impl IntoResponse {
-    Json(ente_core::usage::summary(&rt.store, q.days.unwrap_or(30), q.tz.unwrap_or(0)))
+    Json(ente_core::usage::summary(&rt.store, q.days.unwrap_or(30), q.tz.unwrap_or(0), q.agent.as_deref().filter(|a| !a.is_empty())))
+}
+/// This computer's CPU, memory and disk (the disk that holds Ente's data), for the Usage screen's meter.
+async fn machine(State(rt): State<App>) -> impl IntoResponse {
+    let dir = rt.workspaces.clone();
+    let v = tokio::task::spawn_blocking(move || {
+        use sysinfo::{Disks, System};
+        let Ok(mut sys) = System::new() else { return serde_json::json!({"error": "machine metrics are not available here"}) };
+        sys.refresh_memory();
+        sys.refresh_cpu_usage();
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+        sys.refresh_cpu_usage();
+        let disks = Disks::new_with_refreshed_list().ok();
+        let here = std::path::absolute(&dir).unwrap_or(dir);
+        // The disk whose mount point is the longest prefix of the data folder.
+        let disk = disks.as_ref().into_iter().flat_map(|d| d.iter()).filter(|d| here.starts_with(d.mount_point())).max_by_key(|d| d.mount_point().as_os_str().len());
+        serde_json::json!({
+            "cpu_percent": sys.global_cpu_usage(),
+            "memory_total": sys.total_memory(), "memory_available": sys.available_memory(),
+            "disk_total": disk.map(|d| d.total_space()), "disk_free": disk.map(|d| d.available_space()),
+            "checked_ms": ente_core::store::now_ms(),
+        })
+    }).await.unwrap_or_default();
+    Json(v)
 }
 async fn audit(State(rt): State<App>) -> impl IntoResponse {
     let (entries, intact) = rt.broker.audit_log();
@@ -407,6 +430,7 @@ pub fn router_and_remote(rt: App, web_dir: Option<std::path::PathBuf>) -> (Route
         .route("/api/emergency/revoke-grants", axum::routing::post(revoke_grants))
         .route("/api/audit", get(audit))
         .route("/api/usage", get(usage))
+        .route("/api/machine", get(machine))
         .route("/api/browser", get(browser_status))
         .route("/api/browser/layout", axum::routing::post(browser_layout))
         .route("/api/browser/state", get(browser_state))

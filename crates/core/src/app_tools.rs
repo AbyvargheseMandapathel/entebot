@@ -51,7 +51,7 @@ pub async fn call(rt: &Arc<Runtime>, agent_id: &str, name: &str, args: &Value) -
     let skills = crate::skills::list(&rt.skills_dir());
     let connectors = rt.store.connectors();
     if name == "get_usage" {
-        return ok(crate::usage::summary(&rt.store, args["days"].as_i64().unwrap_or(30), args["tz"].as_i64().unwrap_or(0)).to_string());
+        return ok(crate::usage::summary(&rt.store, args["days"].as_i64().unwrap_or(30), args["tz"].as_i64().unwrap_or(0), None).to_string());
     }
     if name == "get_my_settings" {
         let models = rt.models(&a.backend, &a.command, false).await.unwrap_or_default();

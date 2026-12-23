@@ -26,7 +26,18 @@ fn now() -> i64 {
 pub fn now_ms() -> i64 { now() }
 
 #[derive(Clone, Debug, serde::Serialize)]
-pub struct UsageRow { pub ts: i64, pub agent_id: String, pub backend: String, pub model: String, pub input: u64, pub output: u64, pub cost: Option<f64>, pub ms: i64, pub ok: bool }
+pub struct UsageRow {
+    pub ts: i64, pub agent_id: String, pub backend: String, pub model: String,
+    /// Uncached input; cache reads (`cached`) and cache writes are counted apart.
+    pub input: u64, pub cached: u64, pub cache_write: u64, pub output: u64,
+    /// The cost estimate in USD; `priced` false when some request had no known price (cost covers the rest).
+    pub cost: Option<f64>, pub priced: bool,
+    /// False when the backend reported no token counts for this call.
+    pub reported: bool,
+    pub ms: i64, pub ok: bool,
+    /// Skills the agent read during the call.
+    pub skills: Vec<String>,
+}
 /// A fresh random id (32 hex characters).
 pub fn new_id() -> String { uuid::Uuid::new_v4().simple().to_string() }
 
@@ -68,6 +79,11 @@ impl Store {
             .prepare("PRAGMA table_info(agents)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
+        // The usage table grew cache and skill columns after it first shipped.
+        let have_usage: Vec<String> = c.prepare("PRAGMA table_info(usage)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
+        for (col, def) in [("cached", "INTEGER NOT NULL DEFAULT 0"), ("cache_write", "INTEGER NOT NULL DEFAULT 0"), ("reported", "INTEGER NOT NULL DEFAULT 1"), ("priced", "INTEGER NOT NULL DEFAULT 0"), ("skills", "TEXT NOT NULL DEFAULT ''")] {
+            if !have_usage.iter().any(|h| h == col) { c.execute(&format!("ALTER TABLE usage ADD COLUMN {col} {def}"), [])?; }
+        }
         for (col, def) in [("backend", "'default'"), ("command", "''"), ("workspace", "''"), ("session_id", "''"), ("model", "''"), ("access", "'full'"), ("avatar", "''"), ("browser", "''"), ("fallbacks", "'[]'"), ("fallback_ask", "''"), ("connectors", "'[]'"), ("skills", "'[]'")] {
             if !have.iter().any(|h| h == col) {
                 c.execute(&format!("ALTER TABLE agents ADD COLUMN {col} TEXT NOT NULL DEFAULT {def}"), [])?;
@@ -184,19 +200,25 @@ impl Store {
             params![t.id, t.agent_id, t.name, t.prompt, t.schedule, t.tz, t.enabled, t.next_run])?;
         Ok(())
     }
-    /// One model call: who made it, on what, the tokens it used (0 when the backend does not say) and how long it took.
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_usage(&self, agent_id: &str, backend: &str, model: &str, input: u64, output: u64, cost: Option<f64>, ms: i64, ok: bool) -> anyhow::Result<()> {
+    /// One model call: who made it, on what, the tokens it used, its cost estimate and how long it took.
+    pub fn add_usage(&self, r: &UsageRow) -> anyhow::Result<()> {
         self.0.lock().unwrap().execute(
-            "INSERT INTO usage(ts,agent_id,backend,model,input,output,cost,ms,ok) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![now(), agent_id, backend, model, input as i64, output as i64, cost, ms, ok as i64])?;
+            "INSERT INTO usage(ts,agent_id,backend,model,input,output,cost,ms,ok,cached,cache_write,reported,priced,skills) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            params![r.ts, r.agent_id, r.backend, r.model, r.input as i64, r.output as i64, r.cost, r.ms, r.ok as i64, r.cached as i64, r.cache_write as i64, r.reported as i64, r.priced as i64, r.skills.join(",")])?;
         Ok(())
     }
+    /// When usage counting began (the first recorded call), if it has.
+    pub fn usage_started(&self) -> Option<i64> { self.0.lock().unwrap().query_row("SELECT MIN(ts) FROM usage", [], |r| r.get::<_, Option<i64>>(0)).ok().flatten() }
     /// Model calls since `since` (ms), oldest first.
     pub fn usage_since(&self, since: i64) -> Vec<UsageRow> {
         let c = self.0.lock().unwrap();
-        let Ok(mut s) = c.prepare("SELECT ts,agent_id,backend,model,input,output,cost,ms,ok FROM usage WHERE ts>=?1 ORDER BY ts") else { return vec![] };
-        s.query_map([since], |r| Ok(UsageRow { ts: r.get(0)?, agent_id: r.get(1)?, backend: r.get(2)?, model: r.get(3)?, input: r.get::<_, i64>(4)? as u64, output: r.get::<_, i64>(5)? as u64, cost: r.get(6)?, ms: r.get(7)?, ok: r.get::<_, i64>(8)? != 0 }))
+        let Ok(mut s) = c.prepare("SELECT ts,agent_id,backend,model,input,output,cost,ms,ok,cached,cache_write,reported,priced,skills FROM usage WHERE ts>=?1 ORDER BY ts") else { return vec![] };
+        s.query_map([since], |r| Ok(UsageRow {
+            ts: r.get(0)?, agent_id: r.get(1)?, backend: r.get(2)?, model: r.get(3)?, input: r.get::<_, i64>(4)? as u64, output: r.get::<_, i64>(5)? as u64,
+            cost: r.get(6)?, ms: r.get(7)?, ok: r.get::<_, i64>(8)? != 0, cached: r.get::<_, i64>(9)? as u64, cache_write: r.get::<_, i64>(10)? as u64,
+            reported: r.get::<_, i64>(11)? != 0, priced: r.get::<_, i64>(12)? != 0,
+            skills: r.get::<_, String>(13)?.split(',').filter(|s| !s.is_empty()).map(String::from).collect(),
+        }))
             .map(|i| i.flatten().collect()).unwrap_or_default()
     }
     pub fn tasks(&self) -> Vec<Task> {

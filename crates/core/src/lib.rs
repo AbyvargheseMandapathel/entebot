@@ -6,6 +6,7 @@ pub mod broker;
 pub mod chat;
 pub mod driver;
 pub mod app_tools;
+pub mod pricing;
 pub mod usage;
 pub mod handoff;
 pub mod mcp;

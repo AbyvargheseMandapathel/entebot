@@ -87,7 +87,10 @@ impl Driver for SdkClient {
                     Some("session") => *self.session.lock().unwrap() = m["id"].as_str().unwrap_or("").into(),
                     Some("delta") => { if let Some(t) = m["text"].as_str() { on_event(TurnEvent::Delta { text: t.into() }); } }
                     Some("tool_use") => on_event(TurnEvent::Tool { title: m["name"].as_str().unwrap_or("tool").into() }),
-                    Some("usage") => on_event(TurnEvent::Usage { input: m["input"].as_u64().unwrap_or(0), output: m["output"].as_u64().unwrap_or(0), cost: m["cost"].as_f64() }),
+                    Some("usage") => {
+                        let n = |k: &str| m[k].as_u64().unwrap_or(0);
+                        on_event(TurnEvent::Usage { input: n("input"), cached: n("cached"), cache_write: n("cache_write"), output: n("output"), cost: m["cost"].as_f64(), model: m["model"].as_str().map(String::from) });
+                    }
                     Some("result") => return Ok(m["text"].as_str().unwrap_or("").to_string()),
                     Some("error") => anyhow::bail!("{}", m["message"].as_str().unwrap_or("Claude failed")),
                     Some("permission") => {

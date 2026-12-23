@@ -16,8 +16,9 @@ pub enum TurnEvent {
     Note { text: String },
     /// A piece of the reply as it is written. Sent to clients live, never saved: the final message is.
     Delta { text: String },
-    /// Tokens a model call used (and its cost, when the backend says). Counted into usage, not shown.
-    Usage { input: u64, output: u64, cost: Option<f64> },
+    /// Tokens one model request used: `input` is the uncached input; cache reads and writes are apart.
+    /// `cost` when the backend states it, `model` when it names the model it ran. Counted into usage, not shown.
+    Usage { input: u64, cached: u64, cache_write: u64, output: u64, cost: Option<f64>, model: Option<String> },
 }
 
 /// Per-turn context handed to a driver: who is asking, and how to answer permission requests.

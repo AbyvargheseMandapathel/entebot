@@ -226,6 +226,8 @@ impl ChatDriver {
             anyhow::bail!("{} error {status}: {msg}", self.ep.def.label);
         }
         let mut text = String::new();
+        // Anthropic gives a request's input at its start and its output at the end: report both together.
+        let mut started: Option<(u64, u64, u64)> = None;
         let mut calls: Vec<(usize, ToolCall)> = vec![];
         let mut buf: Vec<u8> = vec![];
         while let Some(chunk) = res.chunk().await.map_err(|e| anyhow::anyhow!("{} stream broke: {e}", self.ep.def.label))? {
@@ -245,10 +247,11 @@ impl ChatDriver {
                         let u = if v["type"] == "message_start" { &v["message"]["usage"] } else { &v["usage"] };
                         if u.is_object() {
                             let n = |k: &str| u[k].as_u64().unwrap_or(0);
-                            let input = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens");
-                            // message_start carries the input; message_delta the output so far (a running total).
-                            if v["type"] == "message_start" { on_event(TurnEvent::Usage { input, output: 0, cost: None }); }
-                            else if v["type"] == "message_delta" { on_event(TurnEvent::Usage { input: 0, output: n("output_tokens"), cost: None }); }
+                            if v["type"] == "message_start" { started = Some((n("input_tokens"), n("cache_read_input_tokens"), n("cache_creation_input_tokens"))); }
+                            else if v["type"] == "message_delta" {
+                                let (input, cached, cache_write) = started.take().unwrap_or((n("input_tokens"), n("cache_read_input_tokens"), n("cache_creation_input_tokens")));
+                                on_event(TurnEvent::Usage { input, cached, cache_write, output: n("output_tokens"), cost: None, model: None });
+                            }
                         }
                         match v["type"].as_str() {
                             Some("content_block_start") if v["content_block"]["type"] == "tool_use" => calls.push((idx, ToolCall { id: v["content_block"]["id"].as_str().unwrap_or("").into(), name: v["content_block"]["name"].as_str().unwrap_or("").into(), args: String::new() })),
@@ -264,7 +267,9 @@ impl ChatDriver {
                         // Count the final chunk's usage only: some servers repeat running totals on every chunk.
                         let last = v["choices"].as_array().is_none_or(|c| c.is_empty()) || !v["choices"][0]["finish_reason"].is_null();
                         if let (true, Some(i), Some(o)) = (last, v["usage"]["prompt_tokens"].as_u64(), v["usage"]["completion_tokens"].as_u64()) {
-                            on_event(TurnEvent::Usage { input: i, output: o, cost: None });
+                            // prompt_tokens includes the cached part.
+                            let cached = v["usage"]["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0).min(i);
+                            on_event(TurnEvent::Usage { input: i - cached, cached, cache_write: 0, output: o, cost: None, model: None });
                         }
                         piece = v["choices"][0]["delta"]["content"].as_str();
                         for tc in v["choices"][0]["delta"]["tool_calls"].as_array().into_iter().flatten() {
@@ -283,6 +288,7 @@ impl ChatDriver {
                 }
             }
         }
+        if let Some((input, cached, cache_write)) = started { on_event(TurnEvent::Usage { input, cached, cache_write, output: 0, cost: None, model: None }); }
         calls.sort_by_key(|(i, _)| *i);
         let mut calls: Vec<ToolCall> = calls.into_iter().map(|(_, c)| c).filter(|c| !c.name.is_empty()).collect();
         for (n, c) in calls.iter_mut().enumerate() { if c.id.is_empty() { c.id = format!("call_{n}"); } }

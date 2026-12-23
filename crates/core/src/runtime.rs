@@ -3,6 +3,37 @@ use crate::{acp::AcpClient, backends, broker::Broker, driver::{Driver, TurnCtx, 
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{broadcast, mpsc, Mutex};
 
+/// Usage of the model call in progress for one agent.
+#[derive(Default)]
+struct UsageAcc {
+    backend: String, model: String,
+    input: u64, cached: u64, cache_write: u64, output: u64,
+    cost: Option<f64>, requests: u32, unpriced: u32,
+    skills: std::collections::BTreeSet<String>,
+}
+impl UsageAcc {
+    fn add(&mut self, input: u64, cached: u64, cache_write: u64, output: u64, cost: Option<f64>, model: Option<String>) {
+        if let Some(m) = model.filter(|m| !m.is_empty()) { self.model = m; }
+        self.input += input; self.cached += cached; self.cache_write += cache_write; self.output += output; self.requests += 1;
+        // The backend's own figure wins; otherwise the list price.
+        let c = cost.or_else(|| crate::pricing::cost(&self.backend, &self.model, input, cached, cache_write, output, &crate::pricing::day_of(crate::store::now_ms())));
+        match c { Some(c) => self.cost = Some(self.cost.unwrap_or(0.0) + c), None => self.unpriced += 1 }
+    }
+    /// A tool call or a message that names a skill: ".agents/skills/<id>/..." or "/<id> ..." at the start.
+    fn saw(&mut self, text: &str) {
+        let mut rest = text;
+        while let Some(i) = rest.find("skills/") {
+            rest = &rest[i + 7..];
+            let id: String = rest.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').collect();
+            if crate::skills::valid_slug(&id) { self.skills.insert(id); }
+        }
+        if let Some(cmd) = text.strip_prefix('/') {
+            let id: String = cmd.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').collect();
+            if crate::skills::valid_slug(&id) { self.skills.insert(id); }
+        }
+    }
+}
+
 /// What every agent is told about drawing in its replies (the web app renders these fences).
 const RICH_REPLIES: &str = "Your replies are shown as Markdown. When numbers are easier to read as a chart, add a fenced block with the language `chart` holding JSON: {\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"donut\",\"title\":\"…\",\"unit\":\"%\",\"stacked\":false,\"labels\":[\"Jan\",\"Feb\"],\"series\":[{\"name\":\"Sales\",\"data\":[12,19]}]}. Use real data only, one value scale per chart, at most 8 series. For a flowchart, sequence diagram, timeline or other diagram, use a fenced `mermaid` block. Keep the table or numbers in the text too when they matter.\n\nWhen the user asks you to change your model, name, skills, connectors or browser (\"switch to Opus\"), use get_my_settings and update_my_settings instead of telling them where the setting is.";
 
@@ -43,8 +74,8 @@ pub struct Runtime {
     busy: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Agents that changed their own settings during a turn: when it ends, Some(true) also starts a new session.
     after_turn: std::sync::Mutex<HashMap<String, bool>>,
-    /// Tokens reported during the model call running for each agent (input, output, cost).
-    usage_acc: std::sync::Mutex<HashMap<String, (u64, u64, Option<f64>)>>,
+    /// What the model call running for each agent has used so far.
+    usage_acc: std::sync::Mutex<HashMap<String, UsageAcc>>,
     /// Live connections to connectors (MCP servers), by connector id. Shared by every agent that uses one.
     mcp_conns: Mutex<HashMap<String, Arc<crate::mcp::McpConn>>>,
     /// Browser sign-ins in progress, by OAuth `state`.
@@ -541,13 +572,11 @@ impl Runtime {
 
     /// Log a turn event and tell every client.
     fn emit_turn_event(&self, agent_id: &str, event: TurnEvent) {
-        if let TurnEvent::Usage { input, output, cost } = event {
-            let mut m = self.usage_acc.lock().unwrap();
-            let e = m.entry(agent_id.to_string()).or_insert((0, 0, None));
-            e.0 += input; e.1 += output;
-            if let Some(c) = cost { e.2 = Some(e.2.unwrap_or(0.0) + c); }
+        if let TurnEvent::Usage { input, cached, cache_write, output, cost, model } = event {
+            if let Some(a) = self.usage_acc.lock().unwrap().get_mut(agent_id) { a.add(input, cached, cache_write, output, cost, model); }
             return;
         }
+        if let (TurnEvent::Tool { title }, Some(a)) = (&event, self.usage_acc.lock().unwrap().get_mut(agent_id)) { a.saw(title); }
         if let (false, Ok(data)) = (matches!(event, TurnEvent::Delta { .. }), serde_json::to_value(&event)) {
             let _ = self.store.log_event(agent_id, "turn", &data);
         }
@@ -623,12 +652,25 @@ impl Runtime {
 
     /// One try with one backend, recorded in usage (tokens when the backend reports them, always the time).
     async fn attempt(&self, agent: &crate::Agent, key: &str, text: &str, primary: bool) -> anyhow::Result<String> {
-        self.usage_acc.lock().unwrap().remove(&agent.id);
+        // A model left empty means the backend's default: name it when the provider has one, so it can be priced.
+        let model = if !agent.model.is_empty() { agent.model.clone() } else {
+            crate::chat::resolve(&agent.backend, &agent.command).map(|d| d.default_model.to_string()).filter(|m| !m.is_empty()).unwrap_or_default()
+        };
+        let mut acc = UsageAcc { backend: self.label(&agent.backend, &agent.command), model, ..Default::default() };
+        acc.saw(text); // "/pdf ..." asks for a skill
+        self.usage_acc.lock().unwrap().insert(agent.id.clone(), acc);
         let start = std::time::Instant::now();
         let r = self.attempt_once(agent, key, text, primary).await;
-        let (input, output, cost) = self.usage_acc.lock().unwrap().remove(&agent.id).unwrap_or((0, 0, None));
-        let model = if agent.model.is_empty() { "(default)" } else { agent.model.as_str() };
-        let _ = self.store.add_usage(&agent.id, &self.label(&agent.backend, &agent.command), model, input, output, cost, start.elapsed().as_millis() as i64, r.is_ok());
+        if let Some(a) = self.usage_acc.lock().unwrap().remove(&agent.id) {
+            let skills: Vec<String> = a.skills.into_iter().filter(|s| agent.skills.contains(s)).collect();
+            let row = crate::store::UsageRow {
+                ts: crate::store::now_ms(), agent_id: agent.id.clone(), backend: a.backend, model: if a.model.is_empty() { "(default)".into() } else { a.model },
+                input: a.input, cached: a.cached, cache_write: a.cache_write, output: a.output,
+                cost: a.cost, priced: a.requests > 0 && a.unpriced == 0, reported: a.requests > 0,
+                ms: start.elapsed().as_millis() as i64, ok: r.is_ok(), skills,
+            };
+            let _ = self.store.add_usage(&row);
+        }
         r
     }
 
