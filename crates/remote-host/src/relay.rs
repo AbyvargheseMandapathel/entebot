@@ -4,12 +4,9 @@
 //! Records travel as binary frames; the handshake is JSON text.
 use crate::{session::{Ctx, Msg, run_session}, tls, Timing};
 use anyhow::{Result, anyhow, bail};
-use axum::Router;
-use ente_core::runtime::Runtime;
-use ente_remote::{identity::Identity, ticket::TicketVerifier};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, time::Duration};
 use tokio::{sync::mpsc, task::{AbortHandle, JoinSet}};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -20,10 +17,7 @@ pub fn relay_url(signal_url: &str) -> String {
     match signal_url.strip_suffix("/signal") { Some(base) => format!("{base}/relay"), None => format!("{}/relay", signal_url.trim_end_matches('/')) }
 }
 
-pub struct Job {
-    pub url: String, pub grant: String, pub device: String, pub host_id: String, pub identity: Identity,
-    pub verifier: Arc<TicketVerifier>, pub rt: Arc<Runtime>, pub api: Router, pub timing: Timing,
-}
+pub struct Job { pub ctx: Ctx, pub url: String, pub grant: String, pub timing: Timing }
 
 /// Live relay sessions of one Signal connection. Dropping it ends them all.
 #[derive(Default)]
@@ -33,7 +27,7 @@ impl Sessions {
         while self.set.try_join_next().is_some() {}
         self.by_device.retain(|_, h| !h.is_finished());
         if self.by_device.len() >= MAX_SESSIONS { eprintln!("remote: too many relay sessions, refusing one"); return; }
-        let device = job.device.clone();
+        let device = job.ctx.device.clone();
         if let Some(old) = self.by_device.remove(&device) { old.abort(); } // a phone's newer session replaces its older one
         let h = self.set.spawn(async move {
             if let Err(e) = serve(job).await { eprintln!("remote: relay session: {e:#}"); }
@@ -82,9 +76,8 @@ async fn serve(j: Job) -> Result<()> {
 
     let (in_tx, in_rx) = mpsc::channel(64);
     let (out_tx, out_rx) = mpsc::channel(64);
-    let ctx = Ctx { device: j.device, host_id: j.host_id, identity: j.identity, verifier: j.verifier, rt: j.rt, api: j.api };
     tokio::select! {
-        r = run_session(ctx, in_rx, out_tx) => r,
+        r = run_session(j.ctx, in_rx, out_tx) => r,
         r = pump(ws, in_tx, out_rx, j.timing) => r,
     }
 }

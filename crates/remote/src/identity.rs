@@ -13,6 +13,7 @@ pub enum IdentityError {
 
 /// An Ed25519 identity. A host has one (created on first run); each paired phone has its own.
 /// The caller stores `secret_bytes()` in the OS credential store; this crate never touches disk.
+#[derive(Clone)]
 pub struct Identity { key: SigningKey }
 
 impl Identity {

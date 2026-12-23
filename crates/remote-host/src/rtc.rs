@@ -7,10 +7,7 @@
 //! Signal exchange to two messages.
 use crate::session::{Ctx, Msg, run_session};
 use anyhow::{Result, anyhow, bail};
-use axum::Router;
 use bytes::BytesMut;
-use ente_core::runtime::Runtime;
-use ente_remote::{identity::Identity, ticket::TicketVerifier};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, task::{AbortHandle, JoinSet}};
@@ -46,8 +43,7 @@ impl RtcConfig {
 }
 
 pub struct Job {
-    pub offer: Value, pub device: String, pub host_id: String, pub identity: Identity, pub verifier: Arc<TicketVerifier>,
-    pub rt: Arc<Runtime>, pub api: Router, pub cfg: RtcConfig,
+    pub ctx: Ctx, pub offer: Value, pub cfg: RtcConfig,
     /// TURN credentials from Signal: `{urls, username, credential}`
     pub turn: Option<Value>,
     /// Where the answer goes: `(device, message)` for Signal.
@@ -61,7 +57,7 @@ impl Sessions {
         while self.set.try_join_next().is_some() {}
         self.by_device.retain(|_, (h, _)| !h.is_finished());
         if self.by_device.len() >= MAX_SESSIONS { eprintln!("remote: too many direct sessions, refusing one"); return; }
-        let device = job.device.clone();
+        let device = job.ctx.device.clone();
         if let Some(old) = self.by_device.remove(&device) { let _ = old.1.send(()); }
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         let h = self.set.spawn(async move { if let Err(e) = serve(job, stop_rx).await { eprintln!("remote: direct session: {e:#}"); } });
@@ -109,14 +105,13 @@ async fn serve(j: Job, mut stop: tokio::sync::oneshot::Receiver<()>) -> Result<(
     pc.set_local_description(answer).await?;
     tokio::time::timeout(SETUP, g_rx.recv()).await.map_err(|_| anyhow!("ICE gathering did not finish"))?;
     let local = pc.local_description().await.ok_or_else(|| anyhow!("no local description"))?;
-    let _ = j.signal.send((j.device.clone(), json!({"t": "rtc_answer", "sdp": local})));
+    let _ = j.signal.send((j.ctx.device.clone(), json!({"t": "rtc_answer", "sdp": local})));
 
     let dc = tokio::time::timeout(SETUP, dc_rx.recv()).await.map_err(|_| anyhow!("the phone never opened a channel"))?.ok_or_else(|| anyhow!("closed"))?;
     let (in_tx, in_rx) = mpsc::channel(64);
     let (out_tx, out_rx) = mpsc::channel(64);
-    let ctx = Ctx { device: j.device, host_id: j.host_id, identity: j.identity, verifier: j.verifier, rt: j.rt, api: j.api };
     let r = tokio::select! {
-        r = run_session(ctx, in_rx, out_tx) => r,
+        r = run_session(j.ctx, in_rx, out_tx) => r,
         r = pump(dc, in_tx, out_rx) => r,
         _ = &mut stop => Ok(()),
         r = async { while let Some(s) = s_rx.recv().await { if matches!(s, RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed) { bail!("the direct connection {s}"); } } Ok(()) } => r,

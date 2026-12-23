@@ -1,3 +1,4 @@
+export 'carrier.dart' show RemoteException, HostOffline, relayUrlFor;
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,7 @@ import '../protocol/codec.dart';
 import '../protocol/frame.dart';
 import '../protocol/secure.dart';
 import 'backoff.dart';
+import 'carrier.dart';
 import 'direct.dart';
 import 'credentials.dart';
 import 'network.dart';
@@ -23,21 +25,6 @@ class RpcResult {
   bool get ok => status >= 200 && status < 300;
 }
 
-class RemoteException implements Exception {
-  final String message;
-  RemoteException(this.message);
-  @override
-  String toString() => message;
-}
-
-/// The desktop is not connected to Signal. Another path would not help, so this does not count against the direct path.
-class HostOffline extends RemoteException {
-  HostOffline() : super('Your desktop is offline.');
-}
-
-/// `wss://host/signal` -> `wss://host/relay`
-String relayUrlFor(String signalUrl) =>
-    signalUrl.endsWith('/signal') ? '${signalUrl.substring(0, signalUrl.length - '/signal'.length)}/relay' : '${signalUrl.replaceAll(RegExp(r'/+$'), '')}/relay';
 
 /// One live, authenticated, end-to-end encrypted link to the paired desktop, kept up with
 /// backoff. RPC goes through the desktop's allowlist; events stream back.
@@ -91,7 +78,6 @@ class RemoteConnection extends ChangeNotifier {
 
   /// Which path carries the current connection, for display. Null unless online.
   String? get pathLabel => state != LinkState.online ? null : viaDirect ? 'Direct' : viaRelay ? 'Relay' : 'Server';
-  DirectLink? _direct;
   int _pathFailures = 0;
 
   LinkState state = LinkState.connecting;
@@ -99,9 +85,8 @@ class RemoteConnection extends ChangeNotifier {
   final _events = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get events => _events.stream;
 
-  WebSocketChannel? _ws; // carries the records
-  WebSocketChannel? _sig; // Signal, kept open beside the relay so revocation reaches us
-  void Function(Uint8List)? _sendRec;
+  Carrier? _carrier; // carries the session: Signal, the relay or a direct channel
+  WebSocketChannel? _sig; // Signal, kept open beside the other paths so revocation reaches us
   SecureChannel? _chan;
   final _pending = <int, Completer<RpcResult>>{};
   int _nextId = 0;
@@ -210,6 +195,48 @@ class RemoteConnection extends ChangeNotifier {
     } on PairingException catch (e) {
       throw RemoteException(e.message);
     }
+    final ticket = await _ticket();
+    viaRelay = false;
+    viaDirect = false;
+
+    final sig = _sig = await _open(cred.signalUrl, 'the relay');
+    final sigIn = Inbox(sig.stream);
+    sig.sink.add(jsonEncode({'type': 'hello', 'ticket': ticket}));
+    final ready = await sigIn.next('Signal');
+    if (ready['type'] == 'error') refused(ready);
+
+    // Path order: direct first (unless it keeps failing on this network), then the relay in the same attempt;
+    // Signal's own path after repeated failures elsewhere.
+    Carrier? carrier;
+    final tryDirect = directDialer != null && !forceRelay && _directFailures < 2;
+    if (tryDirect) carrier = await _tryDirect(sig, sigIn, ready['turn']);
+    final relay = forceRelay || _pathFailures >= relayAfter || tryDirect; // a failed direct attempt goes to the relay
+    carrier ??= relay ? await _openRelay(sig, sigIn) : SignalCarrier(sig, sigIn);
+    viaDirect = carrier is RawCarrier && !carrier.relayed;
+    viaRelay = carrier is RawCarrier && carrier.relayed;
+    _carrier = carrier;
+
+    await _authenticate(carrier, ticket);
+    lastError = null;
+    connectCount++;
+    _backoff.reset();
+    _pathFailures = 0;
+    _set(LinkState.online);
+
+    // Off Signal's path, Signal stays open only to tell us about revocation: a close there ends the session too.
+    if (carrier is! SignalCarrier) unawaited(sigIn.it.moveNext().then((_) => _endSession(), onError: (_) => _endSession()));
+
+    final failed = Completer<void>();
+    await for (final rec in carrier.records()) {
+      _inbox = _inbox.then((_) => _onRecord(rec)).catchError((Object e) {
+        if (!failed.isCompleted) failed.completeError(e);
+      });
+      if (failed.isCompleted) break;
+    }
+    if (failed.isCompleted) await failed.future;
+  }
+
+  Future<String> _ticket() async {
     final tr = await _http.post(Uri.parse('${cred.accountUrl}/v1/ticket'),
         headers: {'content-type': 'application/json', 'authorization': 'Bearer ${cred.session}'}, body: jsonEncode({'host_id': cred.hostId}));
     if (tr.statusCode == 401) {
@@ -217,159 +244,67 @@ class RemoteConnection extends ChangeNotifier {
       throw RemoteException('This phone was removed from the desktop. Pair it again.');
     }
     if (tr.statusCode != 200) throw RemoteException('The account service refused (${tr.statusCode}).');
-    final ticket = (jsonDecode(tr.body) as Map)['ticket'] as String;
+    return (jsonDecode(tr.body) as Map)['ticket'] as String;
+  }
 
-    var relay = forceRelay || _pathFailures >= relayAfter;
-    var direct = false;
-    viaRelay = false;
-    viaDirect = false;
+  /// The ping is what notices a dead path: if no answer comes, dart:io closes the socket.
+  Future<WebSocketChannel> _open(String url, String what) async {
+    final w = IOWebSocketChannel.connect(Uri.parse(url), pingInterval: pingEvery);
+    await w.ready.timeout(const Duration(seconds: 10), onTimeout: () => throw RemoteException('Could not reach $what.'));
+    return w;
+  }
 
-    // The ping is what notices a dead path: if no answer comes, dart:io closes the socket.
-    Future<WebSocketChannel> open(String url, String what) async {
-      final w = IOWebSocketChannel.connect(Uri.parse(url), pingInterval: pingEvery);
-      await w.ready.timeout(const Duration(seconds: 10), onTimeout: () => throw RemoteException('Could not reach $what.'));
-      return w;
+  /// One WebRTC attempt. Null when there is no direct path on this network (the relay is next, in this same attempt).
+  Future<Carrier?> _tryDirect(WebSocketChannel sig, Inbox sigIn, Object? turn) async {
+    final dialer = directDialer!();
+    try {
+      // TURN credentials arrive with Signal's `ready`
+      final servers = <Map<String, dynamic>>[
+        if (turn is Map && turn['urls'] is List && turn['username'] != null)
+          {'urls': List<String>.from(turn['urls'] as List), 'username': turn['username'], 'credential': turn['credential']},
+      ];
+      final offer = await dialer.offer(servers, const Duration(seconds: 3));
+      sig.sink.add(jsonEncode({'type': 'msg', 'data': {'t': 'rtc_offer', 'sdp': offer}}));
+      // the desktop's challenge over Signal is not for us
+      final a = await sigIn.until('msg', 'the desktop', match: (m) => m['data']?['t'] == 'rtc_answer');
+      return RawCarrier.direct(await dialer.accept(Map<String, dynamic>.from(a['data']['sdp'] as Map), directTimeout));
+    } on HostOffline {
+      await dialer.close();
+      rethrow;
+    } catch (_) {
+      await dialer.close();
+      _directFailures++;
+      return null;
     }
+  }
 
-    final sig = await open(cred.signalUrl, 'the relay');
-    _sig = sig;
-    final sigIn = StreamIterator<dynamic>(sig.stream);
-    Future<Map<String, dynamic>> nextOn(StreamIterator<dynamic> it, String what) async {
-      while (true) {
-        if (!await it.moveNext().timeout(const Duration(seconds: 15), onTimeout: () => throw RemoteException('Timed out waiting for $what.'))) {
-          throw RemoteException('The connection closed while waiting for $what.');
-        }
-        if (it.current is String) return jsonDecode(it.current as String) as Map<String, dynamic>;
-      }
-    }
+  Future<Carrier> _openRelay(WebSocketChannel sig, Inbox sigIn) async {
+    sig.sink.add(jsonEncode({'type': 'relay_request'}));
+    final grant = await sigIn.until('relay_grant', 'a relay');
+    return RawCarrier.relay(await _open(relayUrlFor(cred.signalUrl), 'the relay'), grant['grant'] as String);
+  }
 
-    Never refused(Map<String, dynamic> m) =>
-        throw m['code'] == 'host_unavailable' ? HostOffline() : RemoteException('The server refused this phone (${m['code']}).');
-
-    sig.sink.add(jsonEncode({'type': 'hello', 'ticket': ticket}));
-    var m = await nextOn(sigIn, 'Signal');
-    if (m['type'] == 'error') refused(m);
-
-    // Over Signal each message is wrapped as {type: msg, data}; over the relay it is sent as is.
-    late StreamIterator<dynamic> incoming;
-    late void Function(Map<String, dynamic>) sendData;
-    Future<Map<String, dynamic>> read(String what) async {
-      final j = await nextOn(incoming, what);
-      if (j['type'] == 'error') refused(j);
-      if (relay || direct) return j;
-      if (j['type'] != 'msg') throw RemoteException('Unexpected reply from the desktop.');
-      return Map<String, dynamic>.from(j['data'] as Map);
-    }
-
-    // TURN credentials for the direct path arrive with Signal's `ready`
-    final turn = m['turn'];
-    if (directDialer != null && !forceRelay && _directFailures < 2) {
-      final dialer = directDialer!();
-      try {
-        final servers = <Map<String, dynamic>>[
-          if (turn is Map && turn['urls'] is List && turn['username'] != null)
-            {'urls': List<String>.from(turn['urls'] as List), 'username': turn['username'], 'credential': turn['credential']},
-        ];
-        final offer = await dialer.offer(servers, const Duration(seconds: 3));
-        sig.sink.add(jsonEncode({'type': 'msg', 'data': {'t': 'rtc_offer', 'sdp': offer}}));
-        Map<String, dynamic> a;
-        while (true) {
-          a = await nextOn(sigIn, 'the desktop');
-          if (a['type'] == 'error') refused(a);
-          if (a['type'] == 'msg' && a['data']?['t'] == 'rtc_answer') break; // the desktop's challenge over Signal is not for us
-        }
-        _direct = await dialer.accept(Map<String, dynamic>.from(a['data']['sdp'] as Map), directTimeout);
-        direct = true;
-      } on HostOffline {
-        await dialer.close();
-        rethrow;
-      } catch (_) {
-        await dialer.close(); // no direct path on this network; the relay is next, in this same attempt
-        _directFailures++;
-        relay = true;
-      }
-    }
-    viaDirect = direct;
-    viaRelay = relay && !direct;
-
-    if (direct) {
-      final link = _direct!;
-      incoming = StreamIterator<dynamic>(link.messages);
-      sendData = (d) => link.sendText(jsonEncode(d));
-      _sendRec = (rec) => link.sendBinary(rec);
-    } else if (!relay) {
-      _ws = sig;
-      incoming = sigIn;
-      sendData = (d) => sig.sink.add(jsonEncode({'type': 'msg', 'data': d}));
-      _sendRec = (rec) => sendData({'t': 'rec', 'd': b64(rec)});
-    } else {
-      sig.sink.add(jsonEncode({'type': 'relay_request'}));
-      Map<String, dynamic> grant;
-      while (true) {
-        grant = await nextOn(sigIn, 'a relay');
-        if (grant['type'] == 'relay_grant') break;
-        if (grant['type'] == 'error') refused(grant); // the desktop's challenge over Signal is not for us
-      }
-      final rw = await open(relayUrlFor(cred.signalUrl), 'the relay');
-      _ws = rw;
-      incoming = StreamIterator<dynamic>(rw.stream);
-      rw.sink.add(jsonEncode({'grant': grant['grant']}));
-      final ready = await nextOn(incoming, 'the desktop to join the relay');
-      if (ready['type'] != 'ready') throw RemoteException('The relay refused this phone.');
-      sendData = (d) => rw.sink.add(jsonEncode(d));
-      _sendRec = (rec) => rw.sink.add(rec);
-    }
-
-    // mutual authentication; the desktop's challenge arrives once it sees us join
-    final d1 = await read('the desktop');
+  /// Mutual authentication; the desktop's challenge arrives once it sees us join. Leaves the channel keys in [_chan].
+  Future<void> _authenticate(Carrier c, String ticket) async {
+    final d1 = await c.nextData('the desktop');
     if (d1['t'] != 'challenge') throw RemoteException('Unexpected reply from the desktop.');
     final ch = d1['c'] as Map<String, dynamic>;
     final eph = await Ephemeral.generate();
     final hostEph = unb64(ch['eph'] as String);
     final binding = Binding(eph.publicKey, hostEph);
     final id = await DeviceIdentity.fromSeed(unb64(cred.deviceSeed));
-    sendData({'t': 'auth', 'a': await clientAuth(id, ticket, ch['nonce'] as String, binding)});
-    final d2 = await read('the desktop');
+    c.sendData({'t': 'auth', 'a': await clientAuth(id, ticket, ch['nonce'] as String, binding)});
+    final d2 = await c.nextData('the desktop');
     if (d2['t'] == 'refused') throw RemoteException('The desktop refused this phone.');
     if (d2['t'] != 'host_auth') throw RemoteException('Unexpected reply from the desktop.');
     await clientFinish(unb64(cred.hostFp), ch['nonce'] as String, ticket, binding, d2['a'] as Map<String, dynamic>);
     _chan = await eph.establish(hostEph);
-    lastError = null;
-    connectCount++;
-    _backoff.reset();
-    _pathFailures = 0;
-    _set(LinkState.online);
-
-    // While relayed, Signal stays open only to tell us about revocation: a close there ends the session too.
-    if (relay || direct) {
-      unawaited(sigIn.moveNext().then((_) => _endSession(), onError: (_) => _endSession()));
-    }
-
-    final done = Completer<void>();
-    void onRecord(String d) {
-      _inbox = _inbox.then((_) => _onRecord(d)).catchError((Object e) {
-        if (!done.isCompleted) done.completeError(e);
-      });
-    }
-
-    while (await incoming.moveNext()) {
-      final cur = incoming.current;
-      if (cur is String) {
-        final msg = jsonDecode(cur) as Map<String, dynamic>;
-        if (msg['type'] == 'error' || msg['type'] == 'closed') break;
-        if (!relay && !direct && msg['type'] == 'msg' && msg['data']?['t'] == 'rec') onRecord(msg['data']['d'] as String);
-      } else if ((relay || direct) && cur is List<int>) {
-        onRecord(b64(Uint8List.fromList(cur)));
-      }
-      if (done.isCompleted) break;
-    }
-    if (done.isCompleted) await done.future;
   }
 
-  Future<void> _onRecord(String d) async {
+  Future<void> _onRecord(Uint8List rec) async {
     final chan = _chan;
     if (chan == null) return;
-    final f = Frame.decode(await chan.open(unb64(d)));
+    final f = Frame.decode(await chan.open(rec));
     final j = jsonDecode(utf8.decode(f.payload)) as Map<String, dynamic>;
     if (f.channel == Channel.rpc) {
       _pending.remove(j['id'])?.complete(RpcResult(j['status'] as int, j['body']));
@@ -380,39 +315,31 @@ class RemoteConnection extends ChangeNotifier {
 
   Future<RpcResult> rpc(String method, String path, [Object? body, Duration timeout = const Duration(seconds: 30)]) async {
     final chan = _chan;
-    final send = _sendRec;
-    if (state != LinkState.online || chan == null || send == null) throw RemoteException('Not connected to your desktop.');
+    final carrier = _carrier;
+    if (state != LinkState.online || chan == null || carrier == null) throw RemoteException('Not connected to your desktop.');
     final id = ++_nextId;
     final c = Completer<RpcResult>();
     _pending[id] = c;
     final payload = utf8.encode(jsonEncode({'id': id, 'method': method, 'path': path, 'body': ?body}));
     final rec = await chan.seal(Frame(Channel.rpc, Uint8List.fromList(payload)).encode());
-    send(rec);
+    carrier.sendRecord(rec);
     return c.future.timeout(timeout, onTimeout: () {
       _pending.remove(id);
       throw RemoteException('The desktop did not answer.');
     });
   }
 
-  /// Close whatever carries the records (relay or Signal socket, or the direct channel).
-  void _endSession() {
-    try {
-      _ws?.sink.close();
-    } catch (_) {}
-    final d = _direct;
-    if (d != null) unawaited(d.close());
-  }
+  /// Close whatever carries the session (Signal or relay socket, or the direct channel).
+  void _endSession() => _carrier?.close();
 
   void _teardown() {
     _chan = null;
     _endSession();
-    _direct = null;
-    _ws = null;
+    _carrier = null;
     try {
       _sig?.sink.close();
     } catch (_) {}
     _sig = null;
-    _sendRec = null;
     for (final p in _pending.values) {
       p.completeError(RemoteException('The connection dropped.'));
     }

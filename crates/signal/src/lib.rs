@@ -3,7 +3,6 @@
 //! and a phone (WebRTC offers and answers, or the auth handshake in tests). It keeps nothing
 //! on disk and cannot read what the peers authenticate to each other.
 use axum::{Json, Router, extract::{State, WebSocketUpgrade, ws::{Message, WebSocket}}, http::{HeaderMap, StatusCode}, response::Response, routing::{get, post}};
-use sha2::{Digest, Sha256};
 pub mod sync;
 pub mod relay;
 pub mod turn;
@@ -42,15 +41,18 @@ pub type App = Arc<Signal>;
 
 impl Signal {
     /// Shares revocation state with the caller (tests run the account service in the same process).
-    pub fn new(verifier: TicketVerifier, epochs: Arc<dyn EpochSource>) -> App {
-        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs, internal: None, rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1), relay: relay::Relay::default(), turn: RwLock::new(None) })
-    }
+    pub fn new(verifier: TicketVerifier, epochs: Arc<dyn EpochSource>) -> App { Self::build(verifier, epochs, None) }
 
     /// A separate process: keeps its own revocation list, fed through `/internal/revoke` and `sync`.
     /// `token` is the secret shared with the account service.
     pub fn standalone(verifier: TicketVerifier, token: &str) -> App {
         let list = Arc::new(RevocationList::default());
-        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs: list.clone(), internal: Some(Internal { token: token.into(), list }), rooms: Mutex::new(HashMap::new()), next: AtomicU64::new(1), relay: relay::Relay::default(), turn: RwLock::new(None) })
+        Self::build(verifier, list.clone(), Some(Internal { token: token.into(), list }))
+    }
+
+    fn build(verifier: TicketVerifier, epochs: Arc<dyn EpochSource>, internal: Option<Internal>) -> App {
+        Arc::new(Signal { timing: RwLock::new(Timing::default()), verifier: RwLock::new(verifier), epochs, internal, rooms: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1), relay: relay::Relay::default(), turn: RwLock::new(None) })
     }
 
     /// False in private mode: no relay grants are issued.
@@ -100,8 +102,7 @@ pub fn router(s: App) -> Router {
 #[derive(serde::Deserialize)] struct Revoke { sub: String }
 async fn revoke(State(s): State<App>, h: HeaderMap, Json(b): Json<Revoke>) -> StatusCode {
     let Some(i) = &s.internal else { return StatusCode::NOT_FOUND };
-    let got = h.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
-    if Sha256::digest(got.as_bytes()) != Sha256::digest(i.token.as_bytes()) { return StatusCode::UNAUTHORIZED; }
+    if !ente_remote::secret::bearer_matches(h.get("authorization").and_then(|v| v.to_str().ok()), &i.token) { return StatusCode::UNAUTHORIZED; }
     if b.sub.is_empty() || b.sub.len() > 128 { return StatusCode::BAD_REQUEST; }
     s.revoke_all([b.sub]);
     StatusCode::NO_CONTENT
@@ -205,7 +206,7 @@ async fn handle(s: App, sock: WebSocket) {
         last_seen = tokio::time::Instant::now(); // any frame, including a pong, proves the peer is there
         let Message::Text(t) = m else { continue };
         // revocation also takes effect on the next message, in case a push was missed
-        if !still_valid(&s, &c) { break; }
+        if !s.device_valid(&c.sub, c.epoch) { break; }
         let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
         if v["type"] == "relay_request" && !is_host { relay_request(&s, &c, &tx); continue; }
         if v["type"] != "msg" { continue; }
@@ -216,8 +217,6 @@ async fn handle(s: App, sock: WebSocket) {
     let _ = tx.send(Out::Close);
     let _ = writer.await;
 }
-
-fn still_valid(s: &Signal, c: &TicketClaims) -> bool { matches!(s.epochs.min_epoch(&c.sub), Some(min) if c.epoch >= min) }
 
 /// Pass one message along. Synchronous, so no lock is ever held across an await.
 fn forward(s: &Signal, c: &TicketClaims, is_host: bool, v: &Value) -> bool {

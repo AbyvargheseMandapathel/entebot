@@ -2,12 +2,14 @@
 //! (Signal's relay socket or a WebRTC data channel). The carrier hands over text and binary messages
 //! and takes them back; liveness (pings, idle limits) is the carrier's job and it ends the session by
 //! closing the channels. The handshake is JSON text; every record after it is one binary message.
-use crate::{dispatch, handshake};
+use crate::{policy, push};
 use anyhow::{Context, Result, anyhow, bail};
-use axum::Router;
+use axum::{Router, body::{Body, to_bytes}, http::Request};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ente_core::runtime::Runtime;
 use ente_remote::{
-    auth::host_challenge,
+    auth::{Binding, ClientAuth, HostAuth, host_challenge, host_respond},
+    ticket::{EpochSource, HostTicketCheck},
     frame::{Channel, Decoder, Frame},
     identity::Identity,
     rpc::{EventEnvelope, RpcRequest, RpcResponse},
@@ -87,4 +89,38 @@ pub async fn run_session(c: Ctx, mut inbox: mpsc::Receiver<Msg>, out: mpsc::Send
 async fn send(out: &mpsc::Sender<Msg>, chan: &mut Secure, f: Frame) -> Result<()> {
     let rec = chan.seal(&f.encode()?).map_err(|e| anyhow!("{e}"))?;
     out.send(Msg::Binary(rec)).await.map_err(|_| anyhow!("the connection closed"))
+}
+
+/// Signal already checks revocation on every message; the host relies on that and on the
+/// five-minute ticket life.
+struct TrustSignal;
+impl EpochSource for TrustSignal { fn min_epoch(&self, _: &str) -> Option<u64> { Some(0) } }
+
+/// Check the phone's ticket and signature, sign our side, and derive the encrypted channel.
+fn handshake(id: &Identity, host_id: &str, verifier: &TicketVerifier, nonce: [u8; 32], eph: Ephemeral, data: &Value) -> Result<(HostAuth, Secure)> {
+    let msg: ClientAuth = serde_json::from_value(data["a"].clone())?;
+    let client_pub: [u8; 32] = B64.decode(&msg.eph)?.try_into().map_err(|_| anyhow!("bad key"))?;
+    let host_pub = eph.public();
+    let bind = Binding { client: client_pub, host: host_pub };
+    let check = HostTicketCheck { verifier, epochs: &TrustSignal };
+    let (reply, _claims) = host_respond(id, host_id, &nonce, &bind, &check, &msg).map_err(|e| anyhow!("{e}"))?;
+    let chan = eph.establish(&client_pub, &client_pub, &host_pub, false).map_err(|e| anyhow!("{e}"))?;
+    Ok((reply, chan))
+}
+
+const MAX_RPC_BODY: usize = 256 * 1024;
+
+/// Run one allowlisted request against the local API, in process.
+pub async fn dispatch(api: &Router, r: RpcRequest) -> RpcResponse {
+    let fail = |status, m: &str| RpcResponse { id: r.id, status, body: json!(m) };
+    if !policy::allowed(&r.method, &r.path) { return fail(403, "not available from a phone"); }
+    push::note_phone_request(&r.method, &r.path);
+    let body = match &r.body { Some(b) => serde_json::to_vec(b).unwrap_or_default(), None => vec![] };
+    if body.len() > MAX_RPC_BODY { return fail(413, "too large"); }
+    let Ok(req) = Request::builder().method(r.method.as_str()).uri(&r.path).header("content-type", "application/json").body(Body::from(body)) else { return fail(400, "bad request") };
+    let resp = tower::ServiceExt::oneshot(api.clone(), req).await.unwrap_or_else(|e| match e {}); // the router cannot fail
+    let status = resp.status().as_u16();
+    let bytes = to_bytes(resp.into_body(), 8 * 1024 * 1024).await.unwrap_or_default();
+    let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()));
+    RpcResponse { id: r.id, status, body }
 }
