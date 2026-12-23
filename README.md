@@ -112,7 +112,7 @@ irm https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/script
 ```
 Each release also lists a `.sha256` for every download, and the installers check it.
 
-**In the cloud, on [Instabox](https://instabox.sh):** `sh scripts/deploy-instabox.sh` creates a machine, installs Ente there and prints a private HTTPS link (it needs the Instabox CLI signed in: `npx instabox@latest sh`). The link carries a secret token: Ente has no login of its own, so anyone holding the link controls your agents. Remove it with `--remove`.
+**In the cloud, on [Instabox](https://instabox.sh):** `sh scripts/deploy-instabox.sh --email you@example.com --account-url … --signal-url …` creates a machine, installs Ente there and shows a QR code for the phone app. Ente stays on the machine's own `127.0.0.1` with no public address; your phone reaches it end to end encrypted through Ente Remote. It needs the Instabox CLI signed in (`npx instabox@latest sh`) and your Ente Remote servers ([deploy](deploy/README.md)). `--pair` shows a new code, `--remove` deletes the machine.
 
 **Let an agent do it:** paste [SETUP_PROMPT.md](SETUP_PROMPT.md) into Claude Code, Codex or Cursor. It installs Ente, checks it works, sets up a model and makes your first agent.
 

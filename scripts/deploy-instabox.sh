@@ -1,30 +1,42 @@
 #!/bin/sh
-# Deploy Ente to an Instabox cloud machine (instabox.sh) in one command:
+# Deploy Ente to an Instabox cloud machine (instabox.sh) and connect your phone to it:
 #
-#   sh scripts/deploy-instabox.sh                 # or: curl -fsSL <raw url>/scripts/deploy-instabox.sh | sh
+#   sh scripts/deploy-instabox.sh --email you@example.com --account-url https://… --signal-url wss://…
 #
-# It creates a machine, installs Ente there with the one-line installer, runs it as a service and publishes
-# it as a PRIVATE (token-gated) HTTPS link, which it prints. Ente's API has no login of its own (it trusts
-# that only you can reach it), so the link is always private: anyone holding it controls your agents.
+# It creates a machine, installs Ente there with the one-line installer and runs it as a service on the
+# machine's own 127.0.0.1: no port is published and there is no web address to protect. You use it from
+# the Ente phone app, which reaches it end to end encrypted through Ente Remote (the account and Signal
+# servers in deploy/). The script signs the machine in (you type the emailed code here) and shows the QR
+# code to scan.
 #
 # Needs the Instabox CLI signed in (`npx instabox@latest sh`, or INSTABOX_API_KEY set for no browser).
 # Options (after `sh -s --` when piped):
-#   --name NAME        machine name (default ente)
-#   --version vX.Y.Z   Ente release to install (default latest)
-#   --remove           delete the machine (asks Instabox to confirm by name)
+#   --email EMAIL        your Ente Remote account (required unless --remove)
+#   --account-url URL    your account server  (or ENTE_ACCOUNT_URL)
+#   --signal-url URL     your Signal server   (or ENTE_SIGNAL_URL)
+#   --name NAME          machine name (default ente)
+#   --version vX.Y.Z     Ente release to install (default latest)
+#   --pair               only show a new pairing QR code for an existing machine
+#   --remove             delete the machine
 set -eu
 
 NAME=ente
 VERSION=latest
-REMOVE=0
+EMAIL=""
+ACCOUNT_URL="${ENTE_ACCOUNT_URL:-}"
+SIGNAL_URL="${ENTE_SIGNAL_URL:-}"
+MODE=deploy
 REPO="${ENTE_REPO:-AbyvargheseMandapathel/entebot}"
-PORT=8787
 while [ $# -gt 0 ]; do
   case "$1" in
+    --email) EMAIL="$2"; shift 2 ;;
+    --account-url) ACCOUNT_URL="$2"; shift 2 ;;
+    --signal-url) SIGNAL_URL="$2"; shift 2 ;;
     --name) NAME="$2"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
-    --remove) REMOVE=1; shift ;;
-    -h|--help) sed -n '2,17p' "$0" 2>/dev/null || true; exit 0 ;;
+    --pair) MODE=pair; shift ;;
+    --remove) MODE=remove; shift ;;
+    -h|--help) sed -n '2,21p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "deploy-instabox.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -33,54 +45,68 @@ die() { printf 'deploy-instabox.sh: %s\n' "$*" >&2; exit 1; }
 
 if command -v instabox >/dev/null 2>&1; then IB="instabox"
 elif command -v npx >/dev/null 2>&1; then IB="npx -y instabox@latest"
-else die "the Instabox CLI is needed: npm install -g instabox (Node.js), then sign in with: instabox login"; fi
+else die "the Instabox CLI is needed: npm install -g instabox (Node.js), then sign in: npx instabox@latest sh"; fi
+ENTE='$HOME/.local/bin/ente'
+on_box() { $IB exec "$NAME" -- sh -lc "$1"; }
 
-if [ "$REMOVE" = 1 ]; then
-  say "Deleting the Instabox machine $NAME"
-  $IB rm "$NAME"
-  exit 0
-fi
+pair() {
+  say "Pairing code for your phone (open the Ente app → Pair, and scan it):"
+  on_box "$ENTE pair --light"
+}
 
-# Runs once on the new machine, as its user. The installer checks the download's SHA-256 itself.
+case "$MODE" in
+  remove) say "Deleting the Instabox machine $NAME"; $IB rm "$NAME"; exit 0 ;;
+  pair) pair; exit 0 ;;
+esac
+
+[ -n "$EMAIL" ] || die "--email is needed: the Ente Remote account your phone uses"
+[ -n "$ACCOUNT_URL" ] && [ -n "$SIGNAL_URL" ] || die "--account-url and --signal-url are needed: your Ente Remote servers (see deploy/README.md)"
+
+# Runs once on the new machine. The installer checks the download's SHA-256 itself. Ente stays on 127.0.0.1.
 SETUP="$(mktemp)"
 trap 'rm -f "$SETUP"' EXIT
 cat > "$SETUP" <<SETUPFILE
 #!/bin/sh
 set -eu
 mkdir -p "\$HOME/.config/ente"
-# Listen on the machine's network too, so Instabox's port proxy reaches it (only the private link is exposed).
-printf 'ENTE_BIND=0.0.0.0:$PORT\n' > "\$HOME/.config/ente/env"
+printf 'ENTE_ACCOUNT_URL=%s\nENTE_SIGNAL_URL=%s\n' '$ACCOUNT_URL' '$SIGNAL_URL' > "\$HOME/.config/ente/env"
 chmod 600 "\$HOME/.config/ente/env"
 curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | ENTE_REPO=$REPO sh -s -- --version $VERSION
 # Keep the user service running without a login session, and after the machine restarts.
 sudo loginctl enable-linger "\$(id -un)" 2>/dev/null || true
-if ! curl -fsS http://127.0.0.1:$PORT/api/agents >/dev/null 2>&1; then
+if ! curl -fsS http://127.0.0.1:8787/api/agents >/dev/null 2>&1; then
   # No systemd user session here: run it in the background, and again at every boot.
-  nohup "\$HOME/.local/bin/ente" serve --bind 0.0.0.0:$PORT >"\$HOME/ente.log" 2>&1 &
-  (crontab -l 2>/dev/null; echo "@reboot \$HOME/.local/bin/ente serve --bind 0.0.0.0:$PORT >>\$HOME/ente.log 2>&1") | crontab - 2>/dev/null || true
+  set -a; . "\$HOME/.config/ente/env"; set +a
+  nohup "\$HOME/.local/bin/ente" serve >"\$HOME/ente.log" 2>&1 &
+  (crontab -l 2>/dev/null; echo "@reboot set -a; . \$HOME/.config/ente/env; \$HOME/.local/bin/ente serve >>\$HOME/ente.log 2>&1") | crontab - 2>/dev/null || true
 fi
 SETUPFILE
 
-say "Creating the Instabox machine $NAME (Debian, 4 vCPU / 8 GiB) and installing Ente on it"
+say "Creating the Instabox machine $NAME and installing Ente on it"
 $IB create --name "$NAME" --setup-file "$SETUP"
 
-say "Waiting for Ente to answer on the machine"
+say "Waiting for Ente to start on the machine"
 i=0
-until $IB exec "$NAME" -- curl -fsS "http://127.0.0.1:$PORT/api/agents" >/dev/null 2>&1; do
-  i=$((i + 1)); [ "$i" -ge 30 ] && die "Ente did not start. See the log: $IB exec $NAME -- cat ~/ente.log (or journalctl --user -u ente)"
+until on_box "curl -fsS http://127.0.0.1:8787/api/agents" >/dev/null 2>&1; do
+  i=$((i + 1)); [ "$i" -ge 30 ] && die "Ente did not start. Its log: $IB exec $NAME -- sh -lc 'cat ~/ente.log; journalctl --user -u ente -n 50'"
   sleep 2
 done
 
-say "Publishing it as a private HTTPS link"
-LINK="$($IB port publish "$NAME" "$PORT" --name ente --private | grep -Eo 'https://[^ ]+' | head -1)"
-[ -n "$LINK" ] || die "could not publish port $PORT; try: $IB port publish $NAME $PORT --private"
+say "Signing the machine in to Ente Remote as $EMAIL"
+on_box "$ENTE signin --email '$EMAIL' --account-url '$ACCOUNT_URL' --signal-url '$SIGNAL_URL' --no-wait"
+printf 'Code from the email: '
+read -r CODE </dev/tty || die "no code typed"
+on_box "$ENTE signin --email '$EMAIL' --code '$CODE'"
+
+pair
 
 cat <<MSG
 
-  Ente is running on Instabox:  $LINK
+  Ente is running on Instabox ($NAME) with no public address: only your paired phone reaches it,
+  end to end encrypted. Use the Ente app.
 
-  That link includes a secret token: anyone who has it controls your agents. Keep it to yourself.
-  On the free plan the machine pauses after 30 idle minutes; opening the link wakes it.
-  Update:  $IB exec $NAME -- sh -c 'curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sh'
-  Remove:  sh scripts/deploy-instabox.sh --remove
+  On the free plan the machine pauses after 30 idle minutes; start it again with: $IB start $NAME
+  Another phone:  sh scripts/deploy-instabox.sh --name $NAME --pair
+  Update Ente:    $IB exec $NAME -- sh -lc 'curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sh'
+  Remove:         sh scripts/deploy-instabox.sh --name $NAME --remove
 MSG

@@ -40,7 +40,7 @@ ente: Ente without a window, controlled from your phone.
 
 Usage:
   ente serve [--bind ADDR] [--data DIR] [--web DIR]
-  ente signin --email EMAIL [--account-url URL] [--signal-url URL]
+  ente signin --email EMAIL [--account-url URL] [--signal-url URL] [--no-wait | --code CODE]
   ente pair [--light]       QR for the phone (--light: for terminals with a light background)
   ente status
   ente devices
@@ -202,13 +202,25 @@ async fn client(cmd: &str, o: Opts) -> anyhow::Result<()> {
         }
         "signin" => {
             let email = o.get("email").ok_or_else(|| anyhow::anyhow!("usage: ente signin --email you@example.com"))?;
-            api.post("/api/remote/signin/start", serde_json::json!({
-                "email": email, "account_url": o.get("account-url"), "signal_url": o.get("signal-url"),
-            })).await?;
-            print!("We emailed a code to {email}. Code: ");
-            std::io::stdout().flush()?;
-            let mut code = String::new();
-            std::io::stdin().read_line(&mut code)?;
+            // Two steps for scripts and remote shells with no keyboard: `--no-wait` only sends the code,
+            // `--code CODE` only checks it. Without either, it does both and asks for the code here.
+            let given = o.get("code");
+            if given.is_none() {
+                api.post("/api/remote/signin/start", serde_json::json!({
+                    "email": email, "account_url": o.get("account-url"), "signal_url": o.get("signal-url"),
+                })).await?;
+                if o.has("no-wait") { println!("We emailed a code to {email}. Finish with: ente signin --email {email} --code CODE"); return Ok(()); }
+            }
+            let code = match given {
+                Some(c) => c,
+                None => {
+                    print!("We emailed a code to {email}. Code: ");
+                    std::io::stdout().flush()?;
+                    let mut c = String::new();
+                    std::io::stdin().read_line(&mut c)?;
+                    c
+                }
+            };
             api.post("/api/remote/signin/verify", serde_json::json!({"email": email, "code": code.trim()})).await?;
             println!("Signed in. Run `ente pair` to connect your phone.");
         }
