@@ -1,5 +1,11 @@
 name: ci
-on: [push, pull_request]
+# Runs when code reaches main, on pull requests, and on demand (Actions tab -> ci -> Run workflow, or
+# `gh workflow run ci.yml --ref <branch>`). Pushes to other branches (dev) do not run it.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 jobs:
   test:
     # Ente ships for Windows and Linux from one branch, so every change is built and tested on both.
