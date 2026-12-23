@@ -11,6 +11,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 #[derive(Default)] struct Mail(Mutex<Vec<String>>);
 impl Mailer for Mail { fn send_code(&self, _: &str, c: &str) { self.0.lock().unwrap().push(c.into()); } }
 type Ws = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+const PING: Duration = Duration::from_millis(200);
+const IDLE: Duration = Duration::from_millis(3000);
 
 struct Env { acct: String, sig: String, mail: Arc<Mail>, http: reqwest::Client, host_session: String, phone_session: String, host_id: String }
 
@@ -18,7 +20,9 @@ async fn env() -> Env {
     let mail = Arc::new(Mail::default());
     let account = Account::open(":memory:", mail.clone()).unwrap();
     let signal = ente_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
-    signal.set_timing(Timing { ping: Duration::from_millis(100), idle: Duration::from_millis(1000) });
+    // Short enough to test quickly, long enough that a busy CI machine (debug build, tests in parallel) never
+    // stalls a live peer past the idle limit.
+    signal.set_timing(Timing { ping: PING, idle: IDLE });
     let (a, s) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
     let (acct, sig) = (format!("http://{}", a.local_addr().unwrap()), format!("ws://{}/signal", s.local_addr().unwrap()));
     let acc2 = account.clone();
@@ -53,11 +57,14 @@ impl Env {
 }
 
 /// Next text message, `{"type":"closed"}` if the socket ended, `{"type":"timeout"}` if nothing came in `ms`.
-/// Reading is what lets the client library answer Signal's pings, so a peer that keeps calling this stays alive.
+/// A peer that keeps calling this answers Signal's pings, like a real phone or browser does, so it stays alive.
+/// The pong is sent (and flushed) here: tungstenite only queues its automatic pong until the next write or
+/// flush, and a peer that only reads may never send it, which on a slow machine looks like a silent peer.
 async fn hear(w: &mut Ws, ms: u64) -> Value {
     loop {
         match tokio::time::timeout(Duration::from_millis(ms), w.next()).await {
             Err(_) => return json!({"type": "timeout"}),
+            Ok(Some(Ok(Message::Ping(p)))) => { let _ = w.send(Message::Pong(p)).await; }
             Ok(Some(Ok(Message::Text(t)))) => return serde_json::from_str(&t).unwrap(),
             Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Ok(Some(Err(_))) => return json!({"type": "closed"}),
             _ => {}
@@ -73,8 +80,8 @@ async fn a_peer_that_goes_silent_is_dropped_and_the_host_is_told() {
     let (_phone, r) = e.join(&e.phone_session).await; // joined, then never read again: it cannot answer pings
     assert_eq!(r["type"], "ready");
     assert_eq!(hear(&mut host, 2000).await["state"], "joined");
-    // idle limit is 1s; the host keeps reading, so it keeps answering pings itself
-    let left = hear(&mut host, 6000).await;
+    // the host keeps reading, so it keeps answering pings itself; the phone falls past the idle limit
+    let left = hear(&mut host, (IDLE * 3).as_millis() as u64).await;
     assert_eq!((left["type"].as_str(), left["state"].as_str()), (Some("peer"), Some("left")), "{left}");
 }
 
@@ -85,7 +92,7 @@ async fn peers_that_answer_pings_are_never_dropped() {
     let (mut phone, _) = e.join(&e.phone_session).await;
     assert_eq!(hear(&mut host, 2000).await["state"], "joined");
     // twice the idle limit, both sides reading
-    let end = tokio::time::Instant::now() + Duration::from_millis(2200);
+    let end = tokio::time::Instant::now() + IDLE * 2 + PING;
     while tokio::time::Instant::now() < end {
         let (h, p) = tokio::join!(hear(&mut host, 100), hear(&mut phone, 100));
         assert_eq!((h["type"].as_str(), p["type"].as_str()), (Some("timeout"), Some("timeout")), "nobody should have been dropped: {h} {p}");
