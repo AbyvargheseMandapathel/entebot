@@ -294,6 +294,7 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
             let list = t.as_array_mut().unwrap();
             list.extend(crate::tasks::tools());
             list.extend(crate::handoff::tools());
+            list.extend(crate::app_tools::tools());
             list.extend(rt.connector_tools(agent_id).await);
             reply(json!({"tools": t}))
         }
@@ -301,6 +302,7 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
             let name = req["params"]["name"].as_str().unwrap_or("");
             let args = &req["params"]["arguments"];
             if crate::tasks::NAMES.contains(&name) { return Some(reply(crate::tasks::call(rt, agent_id, name, args))); }
+            if crate::app_tools::NAMES.contains(&name) { return Some(reply(crate::app_tools::call(rt, agent_id, name, args).await)); }
             if crate::handoff::NAMES.contains(&name) { return Some(reply(crate::handoff::call(rt, agent_id, name, args).await)); }
             if let Some(r) = rt.call_connector_tool(agent_id, name, args).await { return Some(reply(r)); }
             if !browser_allowed(rt, agent_id) {

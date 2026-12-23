@@ -5,6 +5,8 @@ pub mod browser;
 pub mod broker;
 pub mod chat;
 pub mod driver;
+pub mod app_tools;
+pub mod usage;
 pub mod handoff;
 pub mod mcp;
 pub mod mcp_oauth;

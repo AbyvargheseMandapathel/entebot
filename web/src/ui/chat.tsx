@@ -1,11 +1,14 @@
-import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, FileText, Paperclip, Pencil, RotateCcw, Square, Wrench, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, FileText, Paperclip, Pencil, RotateCcw, Slash, Sparkles, Square, Wrench, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Message, Perm } from "../types";
-import { send } from "./api";
+import type { Agent, Message, Perm } from "../types";
+import { getJson, send } from "./api";
+import { openConnectors, openSkills, openTasks, openUsage } from "./mount";
+import type { Skill } from "./skills-dialog";
 import { cn } from "./cn";
 import { Face } from "./components/face";
 import { Button } from "./components/button";
+import { ChartBlock, Mermaid } from "./chart";
 import { actions, getState, openPanel, setState, useUi } from "./store";
 import { avatarOf, modelLine } from "./util";
 
@@ -89,9 +92,14 @@ function Rich({ text }: { text: string }) {
   const parts = text.split("```");
   return (
     <>
-      {parts.map((p, i) => i % 2 === 0
-        ? (p.trim() ? <Blocks key={i} text={p} /> : null)
-        : <Code key={i} code={p.replace(/^[^\n]*\n/, "").replace(/\n$/, "")} lang={p.split("\n")[0].trim()} />)}
+      {parts.map((p, i) => {
+        if (i % 2 === 0) return p.trim() ? <Blocks key={i} text={p} /> : null;
+        const lang = p.split("\n")[0].trim().toLowerCase(), code = p.replace(/^[^\n]*\n/, "").replace(/\n$/, "");
+        const closed = i < parts.length - 1; // a fence still being written stays code until it closes
+        if (closed && lang === "chart") return <ChartBlock key={i} code={code} />;
+        if (closed && lang === "mermaid") return <Mermaid key={i} code={code} />;
+        return <Code key={i} code={code} lang={lang} />;
+      })}
     </>
   );
 }
@@ -355,6 +363,36 @@ function Log() {
   );
 }
 
+/** A "/" command: one of the app's own (run) or a skill from the library (inserted, then sent with the message). */
+type Cmd = { name: string; hint: string; arg?: boolean; run?: (a: Agent) => void; when?: (typing: boolean) => boolean; skill?: Skill; on?: boolean };
+const BUILTIN: Cmd[] = [
+  { name: "stop", hint: "Stop the reply that is running", run: () => void actions.cancel(), when: (t) => t },
+  { name: "settings", hint: "This agent's settings: model, workspace, skills", run: (a) => openPanel(a) },
+  { name: "skills", hint: "Manage skills and instructions for every agent", run: () => openSkills() },
+  { name: "connectors", hint: "Manage connectors (MCP servers)", run: () => openConnectors() },
+  { name: "tasks", hint: "Scheduled tasks", run: () => openTasks() },
+  { name: "usage", hint: "Usage: tokens and calls by agent and model", run: () => openUsage() },
+  { name: "new", hint: "Create a new agent", run: () => openPanel(null) },
+  { name: "model", hint: "Switch model: /model opus", arg: true },
+];
+
+/** "/model opus": the model whose id or name has every word asked for (the first, when several do). */
+async function switchModel(a: Agent, want: string) {
+  const say = (text: string, err = false) => setState({ status: { text, err } });
+  if (!want.trim()) { openPanel(a); return; }
+  try {
+    const r = await getJson<{ models: { id: string; name: string }[]; error?: string }>(`/api/backends/${encodeURIComponent(a.backend)}/models?command=${encodeURIComponent(a.command)}`);
+    const w = want.trim().toLowerCase(), words = w.split(/[\s-]+/).filter(Boolean);
+    const exact = r.models.find((m) => m.id.toLowerCase() === w || m.name.toLowerCase() === w);
+    const hit = exact ?? r.models.find((m) => words.every((x) => `${m.id} ${m.name}`.toLowerCase().includes(x)));
+    if (!hit && r.models.length) { say(`No model matches "${want}". Try one of: ${r.models.slice(0, 6).map((m) => m.id).join(", ")}`, true); return; }
+    const id = hit?.id ?? want.trim();
+    await send(`/api/agents/${a.id}`, "PATCH", { model: id });
+    await actions.refresh();
+    say(`${a.name} now uses ${hit?.name || id}.`);
+  } catch (e) { say(`could not switch model: ${(e as Error).message}`, true); }
+}
+
 type Att = { key: string; name: string; path?: string; image: boolean; url: string; busy: boolean; err?: string };
 /** The composer registers itself here so the drop zone around the chat can hand it files. */
 let addFilesTo: ((f: File[]) => void) | null = null;
@@ -380,6 +418,31 @@ function Composer() {
     const next = `${value.slice(0, start)}@${name} ${value.slice(caret)}`;
     const pos = start + name.length + 2;
     setValue(next); setCaret(pos); setSel(0);
+    requestAnimationFrame(() => { ta.current?.focus(); ta.current?.setSelectionRange(pos, pos); });
+  };
+  // "/" at the very start opens the commands: the app's own, then every skill in the library.
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const slash = /^\/([a-z0-9-]*)$/i.exec(value.slice(0, caret));
+  const slashOpen = !!slash && !!agent && dismissed !== value;
+  useEffect(() => { if (slashOpen) getJson<Skill[]>("/api/skills").then(setSkills).catch(() => {}); }, [slashOpen]);
+  const q = slash?.[1].toLowerCase() ?? "";
+  const cmds: Cmd[] = !slashOpen ? [] : [
+    ...BUILTIN.filter((c) => !c.when || c.when(typing)),
+    ...skills.map((s): Cmd => ({ name: s.slug, hint: s.description, skill: s, on: agent!.skills?.includes(s.slug) })),
+  ].filter((c) => c.name.includes(q) || (c.skill?.name.toLowerCase().includes(q) ?? false)).slice(0, 12);
+  /** A skill used from "/" is switched on for this agent first, so it is in the agent's workspace. */
+  const enableSkill = async (slug: string) => {
+    if (!agent || agent.skills?.includes(slug)) return;
+    await send(`/api/agents/${agent.id}`, "PATCH", { skills: [...(agent.skills ?? []), slug] });
+    await actions.refresh();
+    setState({ status: { text: `Switched on the ${slug} skill for ${agent.name}.`, err: false } });
+  };
+  const chooseCmd = (c: Cmd) => {
+    setSel(0);
+    if (c.run) { setValue(""); setCaret(0); c.run(agent!); return; }
+    const next = `/${c.name} ${value.slice(caret).replace(/^\s+/, "")}`, pos = c.name.length + 2;
+    setValue(next); setCaret(pos);
+    void enableSkill(c.name).catch((e: Error) => setState({ status: { text: `could not switch on ${c.name}: ${e.message}`, err: true } }));
     requestAnimationFrame(() => { ta.current?.focus(); ta.current?.setSelectionRange(pos, pos); });
   };
   const pick = useRef<HTMLInputElement>(null);
@@ -410,6 +473,18 @@ function Composer() {
   const submit = async () => {
     if (stop) { await actions.cancel(); return; }
     if (!has || !ready || !agent) return;
+    // A typed "/name" that matches a built-in runs it; one that matches a skill switches the skill on.
+    const typed = /^\/([a-z0-9-]+)(\s|$)/i.exec(value.trim());
+    if (typed) {
+      const b = BUILTIN.find((c) => c.name === typed[1].toLowerCase());
+      const rest = value.trim().slice(typed[0].length).trim();
+      if (b?.run && !rest) { setValue(""); b.run(agent); return; }
+      if (b?.name === "model") { setValue(""); await switchModel(agent, rest); return; }
+      const lib = skills.length ? skills : await getJson<Skill[]>("/api/skills").catch(() => [] as Skill[]);
+      if (lib.some((s) => s.slug === typed[1].toLowerCase())) {
+        try { await enableSkill(typed[1].toLowerCase()); } catch (e) { setState({ status: { text: `could not switch on ${typed[1]}: ${(e as Error).message}`, err: true } }); return; }
+      }
+    }
     const sent = atts.filter((a) => a.path);
     const t = [value.trim(), ...sent.map((a) => marker({ name: a.name, path: a.path! }))].filter(Boolean).join("\n\n");
     if (typing) setState({ status: { text: "Queued: it runs after the current reply.", err: false } });
@@ -438,6 +513,20 @@ function Composer() {
           ))}
         </div>
       )}
+      {cmds.length > 0 && (
+        <div role="listbox" aria-label="Commands" className="mb-2 max-h-72 overflow-auto rounded-xl border border-hair bg-card p-1 shadow-[var(--shadow)]">
+          {cmds.map((c, i) => (<div key={c.name}>
+            {(i === 0 || !!cmds[i - 1].skill !== !!c.skill) && <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-[.08em] text-ink3">{c.skill ? "Skills" : "Commands"}</div>}
+            <button type="button" role="option" aria-selected={i === sel % cmds.length} onMouseEnter={() => setSel(i)} onMouseDown={(e) => { e.preventDefault(); chooseCmd(c); }}
+              className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[14px]", i === sel % cmds.length ? "bg-raised" : "")}>
+              {c.skill ? <Sparkles size={14} className="flex-none text-accent" /> : <Slash size={14} className="flex-none text-ink3" />}
+              <span className="flex-none font-medium">/{c.name}</span>
+              <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink3" title={c.hint}>{c.hint}</span>
+              {c.skill && !c.on && <span className="flex-none text-[11px] text-ink3">turns on</span>}
+            </button>
+          </div>))}
+        </div>
+      )}
       {mentionList.length > 0 && (
         <div role="listbox" aria-label="Agents" className="mb-2 max-h-52 overflow-auto rounded-xl border border-hair bg-card p-1 shadow-[var(--shadow)]">
           <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-[.08em] text-ink3">Ping an agent</div>
@@ -453,6 +542,13 @@ function Composer() {
         placeholder={agent ? `Message ${agent.name}…` : "Message the agent"}
         onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); void addFiles(f); } }}
         onKeyDown={(e) => {
+          if (cmds.length) {
+            const i = sel % cmds.length;
+            if (e.key === "ArrowDown") { e.preventDefault(); setSel(i + 1); return; }
+            if (e.key === "ArrowUp") { e.preventDefault(); setSel(i + cmds.length - 1); return; }
+            if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); chooseCmd(cmds[i]); return; }
+            if (e.key === "Escape") { e.preventDefault(); setDismissed(value); return; }
+          }
           if (mentionList.length) {
             const i = sel % mentionList.length;
             if (e.key === "ArrowDown") { e.preventDefault(); setSel(i + 1); return; }

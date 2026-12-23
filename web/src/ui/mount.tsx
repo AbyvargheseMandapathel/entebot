@@ -4,6 +4,7 @@ import "./styles.css";
 import { AuditDialog } from "./audit-dialog";
 import { ConnectorsDialog } from "./connectors-dialog";
 import { SkillsDialog } from "./skills-dialog";
+import { UsageDialog } from "./usage-dialog";
 import { AgentPanel } from "./agent-panel";
 import { Chat } from "./chat";
 import { Header } from "./header";
@@ -16,8 +17,8 @@ import { Sidebar } from "./sidebar";
 
 /** React islands: the rest of the app is plain TypeScript, so screens move over one at a time.
  *  They open through these functions and share nothing else with it. */
-type Open = { keys: boolean; tasks: boolean; audit: boolean; update: boolean; remote: boolean; connectors: boolean; skills: boolean };
-let state: Open = { keys: false, tasks: false, audit: false, update: false, remote: false, connectors: false, skills: false };
+type Open = { keys: boolean; tasks: boolean; audit: boolean; update: boolean; remote: boolean; connectors: boolean; skills: boolean; usage: boolean };
+let state: Open = { keys: false, tasks: false, audit: false, update: false, remote: false, connectors: false, skills: false, usage: false };
 const subs = new Set<() => void>();
 const set = (p: Partial<Open>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
 export const openKeys = () => set({ keys: true });
@@ -27,6 +28,7 @@ export const openUpdate = () => set({ update: true });
 export const openRemote = () => set({ remote: true });
 export const openConnectors = () => set({ connectors: true });
 export const openSkills = () => set({ skills: true });
+export const openUsage = () => set({ usage: true });
 
 function App() {
   const panelOpen = useUi((s) => s.panel.open);
@@ -41,6 +43,7 @@ function App() {
       <UpdateDialog open={s.update} onOpenChange={(update) => set({ update })} />
       <ConnectorsDialog open={s.connectors} onOpenChange={(connectors) => set({ connectors })} />
       <SkillsDialog open={s.skills} onOpenChange={(skills) => set({ skills })} />
+      <UsageDialog open={s.usage} onOpenChange={(usage) => set({ usage })} />
     </>
   );
 }

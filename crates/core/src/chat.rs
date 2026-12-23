@@ -212,6 +212,8 @@ impl ChatDriver {
                 if !self.system.is_empty() { m.push(json!({"role": "system", "content": self.system})); }
                 m.extend(msgs.iter().cloned());
                 let mut b = json!({"model": model, "messages": m, "stream": true});
+                // Ask for token counts in the last chunk (servers that do not know the option ignore it; Mistral and custom servers may not).
+                if !matches!(self.ep.def.id, "mistral" | "custom") { b["stream_options"] = json!({"include_usage": true}); }
                 if !tools.is_empty() { b["tools"] = json!(tools.iter().map(|t| json!({"type":"function","function":{"name": t.name, "description": t.description, "parameters": t.schema}})).collect::<Vec<_>>()); }
                 (format!("{}/chat/completions", self.ep.base), b)
             }
@@ -240,6 +242,14 @@ impl ChatDriver {
                 match self.ep.def.wire {
                     Wire::Anthropic => {
                         let idx = v["index"].as_u64().unwrap_or(0) as usize;
+                        let u = if v["type"] == "message_start" { &v["message"]["usage"] } else { &v["usage"] };
+                        if u.is_object() {
+                            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+                            let input = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens");
+                            // message_start carries the input; message_delta the output so far (a running total).
+                            if v["type"] == "message_start" { on_event(TurnEvent::Usage { input, output: 0, cost: None }); }
+                            else if v["type"] == "message_delta" { on_event(TurnEvent::Usage { input: 0, output: n("output_tokens"), cost: None }); }
+                        }
                         match v["type"].as_str() {
                             Some("content_block_start") if v["content_block"]["type"] == "tool_use" => calls.push((idx, ToolCall { id: v["content_block"]["id"].as_str().unwrap_or("").into(), name: v["content_block"]["name"].as_str().unwrap_or("").into(), args: String::new() })),
                             Some("content_block_delta") => match v["delta"]["type"].as_str() {
@@ -251,6 +261,11 @@ impl ChatDriver {
                         }
                     }
                     Wire::OpenAi => {
+                        // Count the final chunk's usage only: some servers repeat running totals on every chunk.
+                        let last = v["choices"].as_array().is_none_or(|c| c.is_empty()) || !v["choices"][0]["finish_reason"].is_null();
+                        if let (true, Some(i), Some(o)) = (last, v["usage"]["prompt_tokens"].as_u64(), v["usage"]["completion_tokens"].as_u64()) {
+                            on_event(TurnEvent::Usage { input: i, output: o, cost: None });
+                        }
                         piece = v["choices"][0]["delta"]["content"].as_str();
                         for tc in v["choices"][0]["delta"]["tool_calls"].as_array().into_iter().flatten() {
                             let idx = tc["index"].as_u64().unwrap_or(0) as usize;

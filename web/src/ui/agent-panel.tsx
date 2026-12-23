@@ -62,6 +62,9 @@ function AvatarEditor({ value, onChange }: { value: Avatar; onChange: (a: Avatar
   );
 }
 
+/** Ollama is the OpenAI-compatible backend with the "ollama" preset; the list shows it as its own entry. */
+const OLLAMA = "ollama";
+const pickValue = (backend: string, command: string) => (backend === "openai-compat" && command.trim() === OLLAMA ? OLLAMA : backend);
 function BackendSelect({ value, onChange, backends }: { value: string; onChange: (v: string) => void; backends: Backend[] }) {
   const item = (id: string, label: string, note?: string) => (
     <S.Item key={id} value={id} className="relative flex cursor-pointer select-none items-center gap-2 rounded-lg py-2 pl-8 pr-3 text-[13px] outline-none data-[highlighted]:bg-raised">
@@ -79,6 +82,7 @@ function BackendSelect({ value, onChange, backends }: { value: string; onChange:
           <S.Viewport>
             {item("default", "Built-in (Anthropic API or echo)")}
             {backends.map((b) => item(b.id, b.label, b.installed ? undefined : b.protocol === "api" ? "add key" : "not installed"))}
+            {backends.some((b) => b.id === "openai-compat") && item(OLLAMA, "Ollama (local models)", "no key")}
           </S.Viewport>
         </S.Content>
       </S.Portal>
@@ -93,7 +97,7 @@ function FallbackRow({ index, total, value, backends, presets, onChange, onMove,
   onChange: (f: Fallback) => void; onMove: (d: -1 | 1) => void; onRemove: () => void;
 }) {
   const [open, setOpen] = useState(startOpen);
-  const compat = value.backend === "openai-compat";
+  const compat = value.backend === "openai-compat" && value.command.trim() !== OLLAMA;
   const label = value.backend === "default" ? "Built-in" : compat ? (value.command || "openai") : backends.find((x) => x.id === value.backend)?.label ?? value.backend;
   return (
     <motion.div layout="position" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} className="px-3 py-2.5">
@@ -110,7 +114,7 @@ function FallbackRow({ index, total, value, backends, presets, onChange, onMove,
       </div>
       {open && (
         <div className="mt-2.5 flex flex-col gap-2 pl-[26px]">
-          <BackendSelect value={value.backend} onChange={(b) => onChange({ ...value, backend: b, model: "", command: b === "openai-compat" ? value.command : "" })} backends={backends} />
+          <BackendSelect value={pickValue(value.backend, value.command)} onChange={(b) => onChange(b === OLLAMA ? { ...value, backend: "openai-compat", model: "", command: OLLAMA } : { ...value, backend: b, model: "", command: b === "openai-compat" && value.command.trim() !== OLLAMA ? value.command : "" })} backends={backends} />
           {compat && <Input list="presets" value={value.command} onChange={(e) => onChange({ ...value, command: e.target.value, model: "" })} placeholder="Provider, e.g. openai" aria-label="Provider" />}
           <ModelPicker backend={value.backend} command={value.command} value={value.model} onChange={(m) => onChange({ ...value, model: m })} />
         </div>
@@ -125,7 +129,7 @@ function Form({ agent }: { agent: Agent | null }) {
   const [name, setName] = useState(agent?.name ?? "");
   const [instructions, setInstructions] = useState(agent?.instructions ?? "");
   const [backend, setBackendRaw] = useState(agent?.backend ?? "default");
-  const setBackend = (b: string) => { setBackendRaw(b); setModel(""); setCommand((c) => (b === "openai-compat" ? c : "")); }; // a model id from one backend means nothing to another
+  const setBackend = (b: string) => { setBackendRaw(b); setModel(""); setCommand((c) => (b === "openai-compat" && c.trim() !== OLLAMA ? c : "")); }; // a model id from one backend means nothing to another
   const [model, setModel] = useState(agent?.model ?? "");
   const [command, setCommand] = useState(agent?.command ?? "");
   const [workspace, setWorkspace] = useState(agent?.workspace ?? "");
@@ -153,7 +157,9 @@ function Form({ agent }: { agent: Agent | null }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [justAdded, setJustAdded] = useState("");
   const b = backends.find((x) => x.id === backend);
-  const compat = backend === "openai-compat";
+  const ollama = backend === "openai-compat" && command.trim() === OLLAMA;
+  const compat = backend === "openai-compat" && !ollama;
+  const pickBackend = (v: string) => { if (v === OLLAMA) { setBackendRaw("openai-compat"); setModel(""); setCommand(OLLAMA); } else setBackend(v); };
 
   const doInstall = async () => {
     setInstall({ busy: true, error: "" });
@@ -183,8 +189,9 @@ function Form({ agent }: { agent: Agent | null }) {
         </Group>
         <Group title="Engine">
           <Label htmlFor="backend">Backend</Label>
-          <BackendSelect value={backend} onChange={setBackend} backends={backends} />
-          {b && !b.installed && (
+          <BackendSelect value={pickValue(backend, command)} onChange={pickBackend} backends={backends} />
+          {ollama && <Hint>Runs models on this computer. Install Ollama from ollama.com, start it, and pull a model (for example <code>ollama pull llama3.2</code>); it then appears under Model.</Hint>}
+          {b && !b.installed && !ollama && (
             <div className="mt-2.5 rounded-xl border border-hair bg-card p-3 text-[13px] text-ink2">
               {b.protocol === "api" ? <>{b.label} needs an API key. Add it with the key icon in the sidebar.</>
                 : b.install_kind === "npm" || b.install_kind === "uv" ? (

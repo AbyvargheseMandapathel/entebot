@@ -148,7 +148,7 @@ pub fn prompt_block(lib: &Path, enabled: &[String]) -> String {
     let all = list(lib);
     let mine: Vec<&Skill> = all.iter().filter(|s| enabled.contains(&s.slug)).collect();
     if mine.is_empty() { return String::new(); }
-    let mut s = String::from("You have skills: instructions for specific kinds of tasks, in your workspace. When a task matches a skill's description, read its SKILL.md first and follow it (it may point to other files in the same folder).\n");
+    let mut s = String::from("You have skills: instructions for specific kinds of tasks, in your workspace. When a task matches a skill's description, read its SKILL.md first and follow it (it may point to other files in the same folder). When a message starts with /<skill id> (the folder name), the user is asking for that skill: read its SKILL.md and apply it to the rest of the message.\n");
     for k in mine {
         s.push_str(&format!("- {} ({}/{}/SKILL.md): {}\n", k.name, DIR_IN_WORKSPACE, k.slug, k.description));
     }

@@ -1,6 +1,6 @@
 import * as CM from "@radix-ui/react-context-menu";
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Activity, CalendarClock, ChevronDown, Copy, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Search, Settings2, ShieldCheck, Smartphone, Sparkles, Square, Trash2, X } from "lucide-react";
+import { Activity, BarChart3, CalendarClock, ChevronDown, Copy, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Search, Settings2, ShieldCheck, Smartphone, Sparkles, Square, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Agent } from "../types";
@@ -8,7 +8,7 @@ import { cn } from "./cn";
 import { Button } from "./components/button";
 import { Face } from "./components/face";
 import { ConfirmDialog, NameDialog } from "./components/prompts";
-import { openAudit, openConnectors, openKeys, openRemote, openSkills, openTasks, openUpdate } from "./mount";
+import { openAudit, openConnectors, openKeys, openRemote, openSkills, openTasks, openUpdate, openUsage } from "./mount";
 import { markSeen, getPrefs, setGroup, setPrefs, toggleCollapsed, togglePin, usePrefs } from "./prefs";
 import { actions, openPanel, useUi } from "./store";
 import { avatarOf, backendLabel, modelLine, shortTime } from "./util";
@@ -225,6 +225,7 @@ export function Sidebar() {
           <Entry icon={<Plug size={16} />} tint="bg-sky-400/15 text-sky-400" title="Connectors" sub="MCP servers that add tools" onSelect={openConnectors} />
           <Entry icon={<Sparkles size={16} />} tint="bg-violet-400/15 text-violet-400" title="Skills and instructions" sub="Know-how and rules for every agent" onSelect={openSkills} />
           <Entry icon={<CalendarClock size={16} />} tint="bg-emerald-400/15 text-emerald-400" title="Scheduled tasks" sub="Prompts that run on a schedule" onSelect={openTasks} />
+          <Entry icon={<BarChart3 size={16} />} tint="bg-blue-400/15 text-blue-400" title="Usage" sub="Tokens and calls by agent and model" onSelect={openUsage} />
           <DM.Separator className={sep} />
           <Heading>Devices and safety</Heading>
           <Entry icon={<Smartphone size={16} />} tint="bg-pink-400/15 text-pink-400" title="Pair phone" sub="Use your agents from Android" onSelect={openRemote} />

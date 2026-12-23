@@ -3,6 +3,9 @@ use crate::{acp::AcpClient, backends, broker::Broker, driver::{Driver, TurnCtx, 
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{broadcast, mpsc, Mutex};
 
+/// What every agent is told about drawing in its replies (the web app renders these fences).
+const RICH_REPLIES: &str = "Your replies are shown as Markdown. When numbers are easier to read as a chart, add a fenced block with the language `chart` holding JSON: {\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"donut\",\"title\":\"…\",\"unit\":\"%\",\"stacked\":false,\"labels\":[\"Jan\",\"Feb\"],\"series\":[{\"name\":\"Sales\",\"data\":[12,19]}]}. Use real data only, one value scale per chart, at most 8 series. For a flowchart, sequence diagram, timeline or other diagram, use a fenced `mermaid` block. Keep the table or numbers in the text too when they matter.\n\nWhen the user asks you to change your model, name, skills, connectors or browser (\"switch to Opus\"), use get_my_settings and update_my_settings instead of telling them where the setting is.";
+
 /// A task one agent handed to another: the answer goes back to `from`.
 #[derive(Clone, Debug)]
 pub struct Handoff { pub from: String, /// Every agent upstream, `from` included.
@@ -38,6 +41,10 @@ pub struct Runtime {
     rehydrate: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Agents with a turn in progress.
     busy: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Agents that changed their own settings during a turn: when it ends, Some(true) also starts a new session.
+    after_turn: std::sync::Mutex<HashMap<String, bool>>,
+    /// Tokens reported during the model call running for each agent (input, output, cost).
+    usage_acc: std::sync::Mutex<HashMap<String, (u64, u64, Option<f64>)>>,
     /// Live connections to connectors (MCP servers), by connector id. Shared by every agent that uses one.
     mcp_conns: Mutex<HashMap<String, Arc<crate::mcp::McpConn>>>,
     /// Browser sign-ins in progress, by OAuth `state`.
@@ -66,6 +73,8 @@ impl Runtime {
             serving: Default::default(),
             rehydrate: Default::default(),
             busy: Default::default(),
+            after_turn: Default::default(),
+            usage_acc: Default::default(),
             mcp_conns: Default::default(),
             oauth_pending: Default::default(),
         })
@@ -86,9 +95,9 @@ impl Runtime {
     pub fn global_instructions(&self) -> String { self.store.setting("instructions.global").unwrap_or_default() }
     pub fn skills_dir(&self) -> std::path::PathBuf { crate::skills::library(&self.workspaces) }
 
-    /// Global instructions, the agent's own, then what it is told about its skills.
+    /// Global instructions, the agent's own, what it is told about its skills, then how replies can show charts.
     pub fn instructions_for(&self, agent: &crate::Agent) -> String {
-        [self.global_instructions(), agent.instructions.clone(), crate::skills::prompt_block(&self.skills_dir(), &agent.skills)]
+        [self.global_instructions(), agent.instructions.clone(), crate::skills::prompt_block(&self.skills_dir(), &agent.skills), RICH_REPLIES.to_string()]
             .into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
@@ -331,6 +340,8 @@ impl Runtime {
                 let res = rt.turn(&agent_id).await;
                 rt.busy.lock().unwrap().remove(&agent_id);
                 rt.serving.lock().unwrap().remove(&agent_id);
+                let pending = rt.after_turn.lock().unwrap().remove(&agent_id);
+                if let Some(new_session) = pending { rt.apply_settings(&agent_id, new_session).await; }
                 if let Some(h) = mark { crate::handoff::reply(&rt, &agent_id, &h, res.as_ref().err().map(|e| e.to_string())).await; }
                 if let Err(e) = res {
                     // Persist the failure so it survives a reload, then tell live clients.
@@ -428,6 +439,22 @@ impl Runtime {
         Ok(log)
     }
 
+    /// An agent changed its own settings (from a tool, mid-turn). Applied once the turn ends, so the
+    /// running turn is not cut off; at once when nothing is running.
+    pub async fn reset_after_turn(&self, agent_id: &str, new_session: bool) {
+        if self.busy.lock().unwrap().contains(agent_id) {
+            let mut m = self.after_turn.lock().unwrap();
+            let e = m.entry(agent_id.to_string()).or_insert(false);
+            *e |= new_session;
+        } else {
+            self.apply_settings(agent_id, new_session).await;
+        }
+    }
+    async fn apply_settings(&self, agent_id: &str, new_session: bool) {
+        if new_session { let _ = self.store.set_session_id(agent_id, ""); }
+        self.reset(agent_id).await;
+    }
+
     /// Drop an agent's live driver (its settings changed). Dropping kills an ACP process.
     pub async fn reset(&self, agent_id: &str) {
         self.broker.cancel_agent(agent_id);
@@ -514,6 +541,13 @@ impl Runtime {
 
     /// Log a turn event and tell every client.
     fn emit_turn_event(&self, agent_id: &str, event: TurnEvent) {
+        if let TurnEvent::Usage { input, output, cost } = event {
+            let mut m = self.usage_acc.lock().unwrap();
+            let e = m.entry(agent_id.to_string()).or_insert((0, 0, None));
+            e.0 += input; e.1 += output;
+            if let Some(c) = cost { e.2 = Some(e.2.unwrap_or(0.0) + c); }
+            return;
+        }
         if let (false, Ok(data)) = (matches!(event, TurnEvent::Delta { .. }), serde_json::to_value(&event)) {
             let _ = self.store.log_event(agent_id, "turn", &data);
         }
@@ -587,8 +621,19 @@ impl Runtime {
         if lines.is_empty() { text.to_string() } else { format!("Earlier in this conversation (another model was answering):\n{}\n\nCurrent message from the user:\n{}", lines.join("\n"), text) }
     }
 
-    /// One try with one backend. Only the primary keeps its provider session id.
+    /// One try with one backend, recorded in usage (tokens when the backend reports them, always the time).
     async fn attempt(&self, agent: &crate::Agent, key: &str, text: &str, primary: bool) -> anyhow::Result<String> {
+        self.usage_acc.lock().unwrap().remove(&agent.id);
+        let start = std::time::Instant::now();
+        let r = self.attempt_once(agent, key, text, primary).await;
+        let (input, output, cost) = self.usage_acc.lock().unwrap().remove(&agent.id).unwrap_or((0, 0, None));
+        let model = if agent.model.is_empty() { "(default)" } else { agent.model.as_str() };
+        let _ = self.store.add_usage(&agent.id, &self.label(&agent.backend, &agent.command), model, input, output, cost, start.elapsed().as_millis() as i64, r.is_ok());
+        r
+    }
+
+    /// One try with one backend. Only the primary keeps its provider session id.
+    async fn attempt_once(&self, agent: &crate::Agent, key: &str, text: &str, primary: bool) -> anyhow::Result<String> {
         if agent.backend == "default" {
             let mut history = self.store.messages(&agent.id, 40)?;
             // The saved copy of this turn may hold a placeholder where `text` has the real value.

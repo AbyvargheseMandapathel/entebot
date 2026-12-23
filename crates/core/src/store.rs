@@ -24,6 +24,9 @@ fn now() -> i64 {
 }
 
 pub fn now_ms() -> i64 { now() }
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct UsageRow { pub ts: i64, pub agent_id: String, pub backend: String, pub model: String, pub input: u64, pub output: u64, pub cost: Option<f64>, pub ms: i64, pub ok: bool }
 /// A fresh random id (32 hex characters).
 pub fn new_id() -> String { uuid::Uuid::new_v4().simple().to_string() }
 
@@ -52,6 +55,11 @@ impl Store {
                schedule TEXT NOT NULL, tz INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
                next_run INTEGER NOT NULL, last_run INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '');
              CREATE TABLE IF NOT EXISTS connectors(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS usage(
+               id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, agent_id TEXT NOT NULL,
+               backend TEXT NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL,
+               cost REAL, ms INTEGER NOT NULL, ok INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
              CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
              CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;",
         )?;
@@ -175,6 +183,21 @@ impl Store {
             "INSERT INTO tasks(id,agent_id,name,prompt,schedule,tz,enabled,next_run) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
             params![t.id, t.agent_id, t.name, t.prompt, t.schedule, t.tz, t.enabled, t.next_run])?;
         Ok(())
+    }
+    /// One model call: who made it, on what, the tokens it used (0 when the backend does not say) and how long it took.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_usage(&self, agent_id: &str, backend: &str, model: &str, input: u64, output: u64, cost: Option<f64>, ms: i64, ok: bool) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO usage(ts,agent_id,backend,model,input,output,cost,ms,ok) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![now(), agent_id, backend, model, input as i64, output as i64, cost, ms, ok as i64])?;
+        Ok(())
+    }
+    /// Model calls since `since` (ms), oldest first.
+    pub fn usage_since(&self, since: i64) -> Vec<UsageRow> {
+        let c = self.0.lock().unwrap();
+        let Ok(mut s) = c.prepare("SELECT ts,agent_id,backend,model,input,output,cost,ms,ok FROM usage WHERE ts>=?1 ORDER BY ts") else { return vec![] };
+        s.query_map([since], |r| Ok(UsageRow { ts: r.get(0)?, agent_id: r.get(1)?, backend: r.get(2)?, model: r.get(3)?, input: r.get::<_, i64>(4)? as u64, output: r.get::<_, i64>(5)? as u64, cost: r.get(6)?, ms: r.get(7)?, ok: r.get::<_, i64>(8)? != 0 }))
+            .map(|i| i.flatten().collect()).unwrap_or_default()
     }
     pub fn tasks(&self) -> Vec<Task> {
         let c = self.0.lock().unwrap();

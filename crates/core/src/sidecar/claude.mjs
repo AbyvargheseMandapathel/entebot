@@ -77,6 +77,8 @@ async function turn(m) {
           if (c.type === "text") text += c.text;
         }
       } else if (msg.type === "result") {
+        const u = msg.usage || {};
+        send({ t: "usage", input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0, cost: typeof msg.total_cost_usd === "number" ? msg.total_cost_usd : null });
         if (msg.subtype === "success") { send({ t: "result", text: msg.result || text }); return; }
         send({ t: "error", message: (msg.errors || []).join("; ") || `turn ended: ${msg.subtype}` }); return;
       }

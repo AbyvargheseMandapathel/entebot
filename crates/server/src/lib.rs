@@ -312,6 +312,12 @@ async fn stop_all(State(rt): State<App>) -> StatusCode {
 async fn emergency_state(State(rt): State<App>) -> impl IntoResponse { Json(serde_json::json!({"stopped": rt.broker.is_stopped()})) }
 async fn resume(State(rt): State<App>) -> StatusCode { rt.broker.resume(); StatusCode::NO_CONTENT }
 async fn revoke_grants(State(rt): State<App>) -> StatusCode { rt.broker.revoke_grants(); StatusCode::NO_CONTENT }
+#[derive(Deserialize)]
+struct UsageQuery { days: Option<i64>, tz: Option<i64> }
+/// Usage over the last `days` (default 30), in the caller's `tz` (minutes east of UTC).
+async fn usage(State(rt): State<App>, axum::extract::Query(q): axum::extract::Query<UsageQuery>) -> impl IntoResponse {
+    Json(ente_core::usage::summary(&rt.store, q.days.unwrap_or(30), q.tz.unwrap_or(0)))
+}
 async fn audit(State(rt): State<App>) -> impl IntoResponse {
     let (entries, intact) = rt.broker.audit_log();
     Json(serde_json::json!({"intact": intact, "entries": entries}))
@@ -400,6 +406,7 @@ pub fn router_and_remote(rt: App, web_dir: Option<std::path::PathBuf>) -> (Route
         .route("/api/emergency/resume", axum::routing::post(resume))
         .route("/api/emergency/revoke-grants", axum::routing::post(revoke_grants))
         .route("/api/audit", get(audit))
+        .route("/api/usage", get(usage))
         .route("/api/browser", get(browser_status))
         .route("/api/browser/layout", axum::routing::post(browser_layout))
         .route("/api/browser/state", get(browser_state))
