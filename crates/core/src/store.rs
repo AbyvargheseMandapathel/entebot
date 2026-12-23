@@ -25,6 +25,24 @@ fn now() -> i64 {
 
 pub fn now_ms() -> i64 { now() }
 
+/// A fact an agent keeps across sessions. `by_agent`: it saved it itself (false: the user wrote it).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Memory { pub id: String, pub agent_id: String, pub text: String, pub by_agent: bool, pub created: i64, pub updated: i64 }
+fn memory_row(r: &rusqlite::Row) -> rusqlite::Result<Memory> {
+    Ok(Memory { id: r.get(0)?, agent_id: r.get(1)?, text: r.get(2)?, by_agent: r.get::<_, i64>(3)? != 0, created: r.get(4)?, updated: r.get(5)? })
+}
+
+/// A group chat: agents in one thread. The lead answers messages that @mention no one and splits the work.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Team { pub id: String, pub name: String, pub members: Vec<String>, pub lead: String, pub created: i64 }
+
+/// A page an agent made: a document or dashboard (Markdown with charts, or a whole HTML page).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Page { pub id: String, pub agent_id: String, pub title: String, pub kind: String, pub content: String, pub created: i64, pub updated: i64 }
+fn page_row(r: &rusqlite::Row) -> rusqlite::Result<Page> {
+    Ok(Page { id: r.get(0)?, agent_id: r.get(1)?, title: r.get(2)?, kind: r.get(3)?, content: r.get(4)?, created: r.get(5)?, updated: r.get(6)? })
+}
+
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct UsageRow {
     pub ts: i64, pub agent_id: String, pub backend: String, pub model: String,
@@ -66,6 +84,14 @@ impl Store {
                schedule TEXT NOT NULL, tz INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
                next_run INTEGER NOT NULL, last_run INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '');
              CREATE TABLE IF NOT EXISTS connectors(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS teams(id TEXT PRIMARY KEY, name TEXT NOT NULL, members TEXT NOT NULL, lead TEXT NOT NULL, created INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS pages(
+               id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL,
+               created INTEGER NOT NULL, updated INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS memories(
+               id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, text TEXT NOT NULL, by_agent INTEGER NOT NULL,
+               created INTEGER NOT NULL, updated INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS memories_agent ON memories(agent_id, created);
              CREATE TABLE IF NOT EXISTS usage(
                id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, agent_id TEXT NOT NULL,
                backend TEXT NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL,
@@ -79,6 +105,8 @@ impl Store {
             .prepare("PRAGMA table_info(agents)")?
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<Result<_, _>>()?;
+        let have_msg: Vec<String> = c.prepare("PRAGMA table_info(messages)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
+        if !have_msg.iter().any(|h| h == "author") { c.execute("ALTER TABLE messages ADD COLUMN author TEXT NOT NULL DEFAULT ''", [])?; }
         // The usage table grew cache and skill columns after it first shipped.
         let have_usage: Vec<String> = c.prepare("PRAGMA table_info(usage)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
         for (col, def) in [("cached", "INTEGER NOT NULL DEFAULT 0"), ("cache_write", "INTEGER NOT NULL DEFAULT 0"), ("reported", "INTEGER NOT NULL DEFAULT 1"), ("priced", "INTEGER NOT NULL DEFAULT 0"), ("skills", "TEXT NOT NULL DEFAULT ''")] {
@@ -313,6 +341,7 @@ impl Store {
         tx.execute("DELETE FROM messages WHERE agent_id=?1", params![id])?;
         tx.execute("DELETE FROM events WHERE agent_id=?1", params![id])?;
         tx.execute("DELETE FROM tasks WHERE agent_id=?1", params![id])?;
+        tx.execute("DELETE FROM memories WHERE agent_id=?1", params![id])?;
         tx.execute("DELETE FROM agents WHERE id=?1", params![id])?;
         tx.commit()?;
         Ok(())
@@ -378,17 +407,20 @@ impl Store {
         Ok(self.agents()?.into_iter().find(|a| a.id == id))
     }
 
-    pub fn add_message(&self, agent_id: &str, role: &str, text: &str) -> anyhow::Result<Message> {
+    pub fn add_message(&self, agent_id: &str, role: &str, text: &str) -> anyhow::Result<Message> { self.add_message_by(agent_id, role, text, "") }
+    /// A message with an author: in a group chat, the agent that wrote it.
+    pub fn add_message_by(&self, agent_id: &str, role: &str, text: &str, author: &str) -> anyhow::Result<Message> {
         let m = Message {
             id: uuid::Uuid::new_v4().to_string(),
             agent_id: agent_id.into(),
             role: role.into(),
             text: text.into(),
             ts: now(),
+            author: author.into(),
         };
         self.0.lock().unwrap().execute(
-            "INSERT INTO messages(id,agent_id,role,text,ts) VALUES(?1,?2,?3,?4,?5)",
-            params![m.id, m.agent_id, m.role, m.text, m.ts],
+            "INSERT INTO messages(id,agent_id,role,text,ts,author) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![m.id, m.agent_id, m.role, m.text, m.ts, m.author],
         )?;
         Ok(m)
     }
@@ -400,7 +432,7 @@ impl Store {
         let mut s = c.prepare(
             "SELECT m.id,m.agent_id,m.role,m.text,m.ts,a.name FROM messages m JOIN agents a ON a.id=m.agent_id
              WHERE m.role IN ('user','assistant') AND m.text LIKE ?1 ESCAPE '\\' ORDER BY m.ts DESC LIMIT ?2")?;
-        let rows = s.query_map(params![like, limit as i64], |r| Ok((Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)? }, r.get::<_, String>(5)?)))?;
+        let rows = s.query_map(params![like, limit as i64], |r| Ok((Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)?, author: String::new() }, r.get::<_, String>(5)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -409,7 +441,7 @@ impl Store {
     pub fn delete_messages_from(&self, agent_id: &str, message_id: &str) -> anyhow::Result<Option<Message>> {
         let c = self.0.lock().unwrap();
         let m = c.query_row("SELECT id,agent_id,role,text,ts FROM messages WHERE id=?1 AND agent_id=?2", params![message_id, agent_id],
-            |r| Ok(Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)? })).ok();
+            |r| Ok(Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)?, author: String::new() })).ok();
         let Some(m) = m else { return Ok(None) };
         if m.role != "user" { anyhow::bail!("only your own messages can be edited"); } // nothing is deleted
         c.execute("DELETE FROM messages WHERE agent_id=?1 AND ts>=?2", params![agent_id, m.ts])?;
@@ -417,17 +449,85 @@ impl Store {
         Ok(Some(m))
     }
 
+    /// The newest message worth previewing in a chat list: not the small event lines ("remembered: …", "asked @X").
+    pub fn last_preview(&self, agent_id: &str) -> Option<Message> {
+        self.0.lock().unwrap().query_row(
+            "SELECT id,agent_id,role,text,ts,author FROM messages WHERE agent_id=?1 AND role<>'event' ORDER BY ts DESC, rowid DESC LIMIT 1", params![agent_id],
+            |r| Ok(Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)?, author: r.get(5)? })).ok()
+    }
+
     /// Last `limit` messages, oldest first.
     pub fn messages(&self, agent_id: &str, limit: usize) -> anyhow::Result<Vec<Message>> {
         let c = self.0.lock().unwrap();
         let mut s = c.prepare(
-            "SELECT id,agent_id,role,text,ts FROM (
+            "SELECT id,agent_id,role,text,ts,author FROM (
                SELECT *, rowid AS rid FROM messages WHERE agent_id=?1 ORDER BY ts DESC, rowid DESC LIMIT ?2
              ) ORDER BY ts ASC, rid ASC",
         )?;
         let rows = s.query_map(params![agent_id, limit as i64], |r| {
-            Ok(Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)? })
+            Ok(Message { id: r.get(0)?, agent_id: r.get(1)?, role: r.get(2)?, text: r.get(3)?, ts: r.get(4)?, author: r.get(5)? })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    // ---- memory ----
+    /// An agent's memories, oldest first.
+    pub fn memories(&self, agent_id: &str) -> Vec<Memory> {
+        let c = self.0.lock().unwrap();
+        let Ok(mut s) = c.prepare("SELECT id,agent_id,text,by_agent,created,updated FROM memories WHERE agent_id=?1 ORDER BY created, rowid") else { return vec![] };
+        s.query_map(params![agent_id], memory_row).map(|i| i.flatten().collect()).unwrap_or_default()
+    }
+    pub fn memory(&self, id: &str) -> Option<Memory> {
+        self.0.lock().unwrap().query_row("SELECT id,agent_id,text,by_agent,created,updated FROM memories WHERE id=?1", params![id], memory_row).ok()
+    }
+    pub fn save_memory(&self, m: &Memory) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO memories(id,agent_id,text,by_agent,created,updated) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET text=?3, updated=?6",
+            params![m.id, m.agent_id, m.text, m.by_agent as i64, m.created, m.updated])?;
+        Ok(())
+    }
+    pub fn delete_memory(&self, id: &str) -> anyhow::Result<()> { self.0.lock().unwrap().execute("DELETE FROM memories WHERE id=?1", params![id])?; Ok(()) }
+    pub fn clear_memories(&self, agent_id: &str) -> anyhow::Result<()> { self.0.lock().unwrap().execute("DELETE FROM memories WHERE agent_id=?1", params![agent_id])?; Ok(()) }
+
+    // ---- group chats ----
+    pub fn teams(&self) -> Vec<Team> {
+        let c = self.0.lock().unwrap();
+        let Ok(mut s) = c.prepare("SELECT id,name,members,lead,created FROM teams ORDER BY name") else { return vec![] };
+        s.query_map([], |r| Ok(Team { id: r.get(0)?, name: r.get(1)?, members: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(), lead: r.get(3)?, created: r.get(4)? }))
+            .map(|i| i.flatten().collect()).unwrap_or_default()
+    }
+    pub fn team(&self, id: &str) -> Option<Team> {
+        self.0.lock().unwrap().query_row("SELECT id,name,members,lead,created FROM teams WHERE id=?1", params![id],
+            |r| Ok(Team { id: r.get(0)?, name: r.get(1)?, members: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(), lead: r.get(3)?, created: r.get(4)? })).ok()
+    }
+    pub fn save_team(&self, t: &Team) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO teams(id,name,members,lead,created) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET name=?2, members=?3, lead=?4",
+            params![t.id, t.name, serde_json::to_string(&t.members)?, t.lead, t.created])?;
+        Ok(())
+    }
+    pub fn delete_team(&self, id: &str) -> anyhow::Result<()> {
+        let c = self.0.lock().unwrap();
+        c.execute("DELETE FROM teams WHERE id=?1", params![id])?;
+        c.execute("DELETE FROM messages WHERE agent_id=?1", params![id])?;
+        Ok(())
+    }
+
+    // ---- pages ----
+    pub fn pages(&self, agent_id: Option<&str>) -> Vec<Page> {
+        let c = self.0.lock().unwrap();
+        let Ok(mut s) = c.prepare("SELECT id,agent_id,title,kind,'',created,updated FROM pages WHERE ?1 IS NULL OR agent_id=?1 ORDER BY updated DESC") else { return vec![] };
+        s.query_map(params![agent_id], page_row).map(|i| i.flatten().collect()).unwrap_or_default()
+    }
+    pub fn page(&self, id: &str) -> Option<Page> {
+        self.0.lock().unwrap().query_row("SELECT id,agent_id,title,kind,content,created,updated FROM pages WHERE id=?1", params![id], page_row).ok()
+    }
+    pub fn save_page(&self, p: &Page) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO pages(id,agent_id,title,kind,content,created,updated) VALUES(?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(id) DO UPDATE SET title=?3, kind=?4, content=?5, updated=?7",
+            params![p.id, p.agent_id, p.title, p.kind, p.content, p.created, p.updated])?;
+        Ok(())
+    }
+    pub fn delete_page(&self, id: &str) -> anyhow::Result<()> { self.0.lock().unwrap().execute("DELETE FROM pages WHERE id=?1", params![id])?; Ok(()) }
 }

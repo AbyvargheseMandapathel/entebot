@@ -23,6 +23,10 @@ const ALLOWED: &[(&str, &str)] = &[
     ("POST", "/api/tasks/*/run"),
     ("GET", "/api/backends"),
     ("GET", "/api/audit"),
+    // Group chats (their messages use the agent routes above, by the group's id) and pages: read only.
+    ("GET", "/api/teams"),
+    ("GET", "/api/pages"),
+    ("GET", "/api/pages/*"),
 ];
 
 /// Splits `path?query`; the path may only hold plain id characters, so no traversal or encoding tricks.
@@ -51,6 +55,10 @@ mod tests {
     fn allows_the_listed_and_nothing_else() {
         assert!(allowed("GET", "/api/agents"));
         assert!(allowed("POST", "/api/agents/abc-1/messages"));
+        assert!(allowed("GET", "/api/teams") && allowed("GET", "/api/pages") && allowed("GET", "/api/pages/abc123"));
+        for (m, p) in [("POST", "/api/teams"), ("PATCH", "/api/teams/t"), ("DELETE", "/api/teams/t"), ("DELETE", "/api/pages/p"), ("POST", "/api/connectors/k/allow"), ("POST", "/api/browser/control")] {
+            assert!(!allowed(m, p), "{m} {p}");
+        }
         assert!(allowed("GET", "/api/search?q=hello"));
         assert!(allowed("POST", "/api/permissions/p1"));
         for (m, p) in [("POST", "/api/agents"), ("PATCH", "/api/agents/a"), ("DELETE", "/api/agents/a"), ("PUT", "/api/vault/x"), ("GET", "/api/vault"),

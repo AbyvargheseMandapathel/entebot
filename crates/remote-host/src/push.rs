@@ -76,7 +76,7 @@ mod tests {
     use super::*;
     use ente_core::Message;
 
-    fn reply(agent: &str) -> Event { Event::Message(Message { id: "m".into(), agent_id: agent.into(), role: "assistant".into(), text: "secret".into(), ts: 0 }) }
+    fn reply(agent: &str) -> Event { Event::Message(Message { id: "m".into(), agent_id: agent.into(), role: "assistant".into(), text: "secret".into(), ts: 0, author: String::new() }) }
 
     #[test]
     fn replies_are_pushed_only_for_conversations_the_phone_drives() {
@@ -88,7 +88,7 @@ mod tests {
         assert_eq!(kind_for(&reply("push-test-b")), None, "other agents are unaffected");
         note_phone_request("POST", "/api/agents/push-test-b/messages/m1/resend");
         assert_eq!(kind_for(&reply("push-test-b")), Some("reply"));
-        let user = Event::Message(Message { id: "m".into(), agent_id: "push-test-a".into(), role: "user".into(), text: "x".into(), ts: 0 });
+        let user = Event::Message(Message { id: "m".into(), agent_id: "push-test-a".into(), role: "user".into(), text: "x".into(), ts: 0, author: String::new() });
         assert_eq!(kind_for(&user), None, "the user's own message");
         note_phone_request("POST", "/api/agents/push-test-c/cancel");
         assert_eq!(kind_for(&reply("push-test-c")), None);

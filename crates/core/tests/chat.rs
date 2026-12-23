@@ -34,7 +34,7 @@ async fn mock(reply: &'static str) -> (String, tokio::sync::mpsc::UnboundedRecei
     (base, rx)
 }
 
-fn msg(role: &str, text: &str) -> Message { Message { id: "x".into(), agent_id: "a".into(), role: role.into(), text: text.into(), ts: 0 } }
+fn msg(role: &str, text: &str) -> Message { Message { id: "x".into(), agent_id: "a".into(), role: role.into(), text: text.into(), ts: 0, author: String::new() } }
 
 #[tokio::test]
 async fn replies_and_remembers_the_conversation() {

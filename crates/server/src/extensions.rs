@@ -16,6 +16,7 @@ pub fn routes(rt: App) -> Router {
         .route("/api/connectors", get(list_connectors).post(create_connector))
         .route("/api/connectors/{id}", put(update_connector).delete(delete_connector))
         .route("/api/connectors/{id}/test", post(test_connector))
+        .route("/api/connectors/{id}/allow", post(allow_connector))
         .route("/api/connectors/{id}/signin", post(signin))
         .route("/api/connectors/{id}/signout", post(signout))
         .route("/api/connectors/oauth/callback", get(oauth_callback))
@@ -35,6 +36,8 @@ fn view(rt: &App, k: &Connector) -> Value {
     v["secrets"] = k.secrets.iter().map(|n| json!({"name": n, "set": rt.store.has_secret(&mcp::secret_id(&k.id, n))})).collect();
     v["agents"] = rt.store.agents().unwrap_or_default().iter().filter(|a| a.connectors.contains(&k.id)).map(|a| a.id.clone()).collect();
     v["signed_in"] = rt.oauth_tokens(&k.id).is_some().into();
+    // A local connector runs only once the user allowed its exact command.
+    v["allowed"] = (k.kind != "stdio" || rt.stdio_allowed(&k.command)).into();
     v
 }
 
@@ -118,6 +121,18 @@ async fn delete_connector(State(rt): State<App>, Path(id): Path<String>) -> Res<
     rt.setup_changed().await;
     rt.broker.audit_note("connector_removed", json!({"id": id, "name": k.name}));
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct AllowIn { on: bool }
+/// Allow (or stop allowing) a local connector's command to run on this computer. Desktop UI only: phones cannot reach it.
+async fn allow_connector(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<AllowIn>) -> Res<Json<Value>> {
+    let k = rt.store.connector(&id).ok_or((StatusCode::NOT_FOUND, "connector not found".to_string()))?;
+    if k.kind != "stdio" { return bad("Only local connectors need allowing."); }
+    rt.set_stdio_allowed(&k.command, b.on).map_err(ierr)?;
+    if !b.on { rt.drop_connector(&id).await; }
+    rt.broker.audit_note(if b.on { "connector_allowed" } else { "connector_disallowed" }, json!({"id": k.id, "name": k.name, "command": k.command}));
+    Ok(Json(view(&rt, &k)))
 }
 
 /// Connect and list the tools, so the user sees it works before giving it to an agent.

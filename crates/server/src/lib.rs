@@ -1,6 +1,7 @@
 pub use axum::Router as AxumRouter;
 pub mod remote;
 pub mod extensions;
+mod workspace;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -15,8 +16,8 @@ use std::{convert::Infallible, sync::Arc};
 use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 
 pub type App = Arc<Runtime>;
-type Res<T> = Result<T, (StatusCode, String)>;
-fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
+pub(crate) type Res<T> = Result<T, (StatusCode, String)>;
+pub(crate) fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
 }
 
@@ -64,7 +65,7 @@ struct NewMessage { text: String }
 async fn list_agents(State(rt): State<App>) -> Res<impl IntoResponse> {
     let mut out = vec![];
     for a in rt.store.agents().map_err(err)? {
-        let last = rt.store.messages(&a.id, 1).map_err(err)?.pop();
+        let last = rt.store.last_preview(&a.id);
         let mut v = serde_json::to_value(&a).map_err(err)?;
         v["last_text"] = serde_json::json!(last.as_ref().map(|m| m.text.chars().take(120).collect::<String>()));
         v["last_ts"] = serde_json::json!(last.map(|m| m.ts));
@@ -312,35 +313,6 @@ async fn stop_all(State(rt): State<App>) -> StatusCode {
 async fn emergency_state(State(rt): State<App>) -> impl IntoResponse { Json(serde_json::json!({"stopped": rt.broker.is_stopped()})) }
 async fn resume(State(rt): State<App>) -> StatusCode { rt.broker.resume(); StatusCode::NO_CONTENT }
 async fn revoke_grants(State(rt): State<App>) -> StatusCode { rt.broker.revoke_grants(); StatusCode::NO_CONTENT }
-#[derive(Deserialize)]
-struct UsageQuery { days: Option<i64>, tz: Option<i64>, agent: Option<String> }
-/// Usage over the last `days` (default 30), in the caller's `tz` (minutes east of UTC).
-async fn usage(State(rt): State<App>, axum::extract::Query(q): axum::extract::Query<UsageQuery>) -> impl IntoResponse {
-    Json(ente_core::usage::summary(&rt.store, q.days.unwrap_or(30), q.tz.unwrap_or(0), q.agent.as_deref().filter(|a| !a.is_empty())))
-}
-/// This computer's CPU, memory and disk (the disk that holds Ente's data), for the Usage screen's meter.
-async fn machine(State(rt): State<App>) -> impl IntoResponse {
-    let dir = rt.workspaces.clone();
-    let v = tokio::task::spawn_blocking(move || {
-        use sysinfo::{Disks, System};
-        let Ok(mut sys) = System::new() else { return serde_json::json!({"error": "machine metrics are not available here"}) };
-        sys.refresh_memory();
-        sys.refresh_cpu_usage();
-        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
-        sys.refresh_cpu_usage();
-        let disks = Disks::new_with_refreshed_list().ok();
-        let here = std::path::absolute(&dir).unwrap_or(dir);
-        // The disk whose mount point is the longest prefix of the data folder.
-        let disk = disks.as_ref().into_iter().flat_map(|d| d.iter()).filter(|d| here.starts_with(d.mount_point())).max_by_key(|d| d.mount_point().as_os_str().len());
-        serde_json::json!({
-            "cpu_percent": sys.global_cpu_usage(),
-            "memory_total": sys.total_memory(), "memory_available": sys.available_memory(),
-            "disk_total": disk.map(|d| d.total_space()), "disk_free": disk.map(|d| d.available_space()),
-            "checked_ms": ente_core::store::now_ms(),
-        })
-    }).await.unwrap_or_default();
-    Json(v)
-}
 async fn audit(State(rt): State<App>) -> impl IntoResponse {
     let (entries, intact) = rt.broker.audit_log();
     Json(serde_json::json!({"intact": intact, "entries": entries}))
@@ -357,7 +329,8 @@ async fn event_log(State(rt): State<App>, Path(id): Path<String>, axum::extract:
     Ok(Json(rt.store.events(&id, q.limit.unwrap_or(100).min(1000)).map_err(err)?))
 }
 async fn cancel(State(rt): State<App>, Path(id): Path<String>) -> impl IntoResponse {
-    if rt.cancel(&id).await { StatusCode::ACCEPTED } else { StatusCode::CONFLICT }
+    let stopped = if ente_core::teams::is_team(&id) { ente_core::teams::cancel(&rt, &id).await } else { rt.cancel(&id).await };
+    if stopped { StatusCode::ACCEPTED } else { StatusCode::CONFLICT }
 }
 #[derive(Deserialize)]
 struct HistoryQuery { limit: Option<usize> }
@@ -382,6 +355,10 @@ async fn search(State(rt): State<App>, axum::extract::Query(q): axum::extract::Q
     }).collect::<Vec<_>>()))
 }
 async fn send(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<NewMessage>) -> Res<StatusCode> {
+    if ente_core::teams::is_team(&id) {
+        ente_core::teams::send(&rt, &id, &b.text).await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+        return Ok(StatusCode::ACCEPTED);
+    }
     if rt.store.agent(&id).map_err(err)?.is_none() {
         return Err((StatusCode::NOT_FOUND, "agent not found".into()));
     }
@@ -393,6 +370,7 @@ async fn send(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<NewMe
 struct Resend { text: Option<String> }
 /// Edit a message of yours (or send it again): it and everything after it are replaced by the new turn.
 async fn resend(State(rt): State<App>, Path((id, mid)): Path<(String, String)>, Json(b): Json<Resend>) -> Res<StatusCode> {
+    if ente_core::teams::is_team(&id) { return Err((StatusCode::CONFLICT, "messages in a group chat cannot be edited".into())); }
     let old = rt.rewind(&id, &mid).await.map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
     let text = b.text.filter(|t| !t.trim().is_empty()).unwrap_or(old.text);
     rt.send(&id, &text).await.map_err(err)?;
@@ -429,8 +407,6 @@ pub fn router_and_remote(rt: App, web_dir: Option<std::path::PathBuf>) -> (Route
         .route("/api/emergency/resume", axum::routing::post(resume))
         .route("/api/emergency/revoke-grants", axum::routing::post(revoke_grants))
         .route("/api/audit", get(audit))
-        .route("/api/usage", get(usage))
-        .route("/api/machine", get(machine))
         .route("/api/browser", get(browser_status))
         .route("/api/browser/layout", axum::routing::post(browser_layout))
         .route("/api/browser/state", get(browser_state))
@@ -453,8 +429,14 @@ pub fn router_and_remote(rt: App, web_dir: Option<std::path::PathBuf>) -> (Route
         .route("/api/backends/{id}/install", axum::routing::post(install))
         .route("/api/agents/{id}/cancel", axum::routing::post(cancel))
         .route("/api/events", get(events))
+        .merge(workspace::routes())
         .with_state(rt.clone());
     if let Some(d) = web_dir.filter(|d| d.join("index.html").exists()) {
+        // A page's own link opens the app's full-screen page view.
+        let index = d.join("index.html");
+        app = app.route("/pages/{id}", get(move || { let index = index.clone(); async move {
+            match tokio::fs::read_to_string(&index).await { Ok(h) => axum::response::Html(h).into_response(), Err(_) => StatusCode::NOT_FOUND.into_response() }
+        } }));
         app = app.fallback_service(tower_http::services::ServeDir::new(d));
     }
     // Phones are served from `app` as it is now; the phone-access routes are added after, so they are
@@ -508,6 +490,7 @@ async fn delete_agent(State(rt): State<App>, Path(id): Path<String>) -> Res<impl
     rt.store.agent(&id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "agent not found".to_string()))?;
     rt.reset(&id).await;
     rt.store.delete_agent(&id).map_err(err)?;
+    ente_core::teams::forget_agent(&rt, &id);
     Ok(StatusCode::NO_CONTENT)
 }
 

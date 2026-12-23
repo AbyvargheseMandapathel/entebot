@@ -119,6 +119,8 @@ pub fn tool_list() -> Value {
     for t in tools.as_array_mut().unwrap().iter_mut() {
         t["inputSchema"]["properties"]["browser"] = name.clone();
     }
+    tools.as_array_mut().unwrap().push(json!({"name":"browser_ask_user","description":"Ask the user to take over your browser, for a step only they should do: signing in, a captcha, a payment or two-factor code. Never type passwords yourself. The browser panel opens with your request; this call waits until the user hands the browser back (or declines), then you carry on from the page as they left it.",
+        "inputSchema":{"type":"object","properties":{"reason":{"type":"string","description":"What you need them to do, e.g. \"Sign in to GitHub\""}},"required":["reason"]}}));
     tools.as_array_mut().unwrap().push(json!({"name":"browser_list","description":"List the browsers you have open (name, URL, title).",
         "inputSchema":{"type":"object","properties":{}}}));
     tools.as_array_mut().unwrap().push(json!({"name":"browser_close","description":"Close one of your browsers by name.",
@@ -277,6 +279,9 @@ fn browser_allowed(rt: &Arc<Runtime>, agent_id: &str) -> bool {
     match rt.store.agent(agent_id).ok().flatten() { Some(a) => rt.browser_on(&a), None => rt.browser().is_some() }
 }
 
+/// How long an agent waits for the user to finish in its browser.
+const TAKEOVER_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option<Value> {
     let id = req.get("id").cloned()?; // no id: notification
     let reply = |result: Value| json!({"jsonrpc":"2.0","id":id,"result":result});
@@ -295,6 +300,9 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
             list.extend(crate::tasks::tools());
             list.extend(crate::handoff::tools());
             list.extend(crate::app_tools::tools());
+            list.extend(crate::pages::tools());
+            list.extend(crate::manage::tools());
+            list.extend(crate::memory::tools());
             list.extend(rt.connector_tools(agent_id).await);
             reply(json!({"tools": t}))
         }
@@ -302,6 +310,9 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
             let name = req["params"]["name"].as_str().unwrap_or("");
             let args = &req["params"]["arguments"];
             if crate::tasks::NAMES.contains(&name) { return Some(reply(crate::tasks::call(rt, agent_id, name, args))); }
+            if crate::memory::NAMES.contains(&name) { return Some(reply(crate::memory::call(rt, agent_id, name, args))); }
+            if crate::manage::NAMES.contains(&name) { return Some(reply(crate::manage::call(rt, agent_id, name, args).await)); }
+            if crate::pages::NAMES.contains(&name) { return Some(reply(crate::pages::call(rt, agent_id, name, args))); }
             if crate::app_tools::NAMES.contains(&name) { return Some(reply(crate::app_tools::call(rt, agent_id, name, args).await)); }
             if crate::handoff::NAMES.contains(&name) { return Some(reply(crate::handoff::call(rt, agent_id, name, args).await)); }
             if let Some(r) = rt.call_connector_tool(agent_id, name, args).await { return Some(reply(r)); }
@@ -317,6 +328,19 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
                 if open.len() >= MAX_BROWSERS_PER_AGENT && !open.iter().any(|i| i.name == bname) {
                     return Some(reply(fail(format!("You already have {MAX_BROWSERS_PER_AGENT} browsers open. Close one with browser_close first."))));
                 }
+            }
+            if name == "browser_ask_user" {
+                let reason = args["reason"].as_str().unwrap_or("").trim();
+                if reason.is_empty() { return Some(reply(fail("Say what you need the user to do."))); }
+                let _ = rt.events.send(crate::Event::Browser { agent_id: agent_id.to_string(), name: bname.clone(), open: true });
+                rt.broker.audit_note("browser_ask_user", json!({"agent": agent_id, "reason": reason}));
+                let handed_back = rt.ask_browser_takeover(agent_id, reason, TAKEOVER_LIMIT).await;
+                return Some(reply(if handed_back { text("The user handed the browser back. Take a snapshot to see where they left it before you carry on.") }
+                    else { fail("The user declined or did not take over in time. Ask them in your reply instead.") }));
+            }
+            // While the user drives this agent's browser (to sign in), the agent waits its turn.
+            if !rt.wait_browser_free(agent_id, TAKEOVER_LIMIT).await {
+                return Some(reply(fail("The user is still using your browser. Try again later or ask them in your reply.")));
             }
             let b = host.for_agent(agent_id, &bname);
             // Every browser action is authorized by the policy engine before it runs.

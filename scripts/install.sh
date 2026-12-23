@@ -1,0 +1,176 @@
+#!/bin/sh
+# Install Ente on macOS or Linux, for the current user (no root needed):
+#
+#   curl -fsSL https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.sh | sh
+#
+# It downloads the latest release for this system, checks its SHA-256, installs it under ~/.local,
+# runs it in the background (a systemd user service on Linux, a launchd agent on macOS) and prints
+# the address to open. Run it again to update.
+#
+# Options (after `sh -s --` when piped):
+#   --version vX.Y.Z   install that release instead of the latest
+#   --no-service       install only; start it yourself with `ente serve`
+#   --uninstall        stop it and remove the program (your data is kept)
+# Environment:
+#   ENTE_REPO          GitHub owner/repo to download from (default AbyvargheseMandapathel/entebot)
+#   ENTE_DOWNLOAD_URL  folder holding the release files, instead of GitHub (mirrors, testing)
+set -eu
+
+REPO="${ENTE_REPO:-AbyvargheseMandapathel/entebot}"
+VERSION=latest
+SERVICE=1
+UNINSTALL=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version) VERSION="$2"; shift 2 ;;
+    --no-service) SERVICE=0; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    -h|--help) sed -n '2,16p' "$0" 2>/dev/null || true; exit 0 ;;
+    *) echo "install.sh: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+
+say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
+die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
+
+BIN="$HOME/.local/bin"
+SHARE="$HOME/.local/share/ente"
+CONF="$HOME/.config/ente"
+UNIT="$HOME/.config/systemd/user/ente.service"
+PLIST="$HOME/Library/LaunchAgents/com.ente.agent.plist"
+URL_FILE="http://127.0.0.1:8787"
+
+case "$(uname -s)" in
+  Linux) OS=linux ;;
+  Darwin) OS=macos ;;
+  MINGW*|MSYS*|CYGWIN*) die "this is Windows: use the PowerShell installer (irm .../scripts/install.ps1 | iex)" ;;
+  *) die "unsupported system $(uname -s)" ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) ARCH=x64 ;;
+  arm64|aarch64) ARCH=arm64 ;;
+  *) die "unsupported processor $(uname -m)" ;;
+esac
+
+stop_service() {
+  if [ "$OS" = linux ] && command -v systemctl >/dev/null 2>&1 && [ -f "$UNIT" ]; then
+    systemctl --user disable --now ente >/dev/null 2>&1 || true
+  fi
+  if [ "$OS" = macos ] && [ -f "$PLIST" ]; then
+    launchctl bootout "gui/$(id -u)" "$PLIST" >/dev/null 2>&1 || launchctl unload "$PLIST" >/dev/null 2>&1 || true
+  fi
+}
+
+if [ "$UNINSTALL" = 1 ]; then
+  say "Removing Ente"
+  stop_service
+  rm -f "$BIN/ente" "$UNIT" "$PLIST"
+  rm -rf "$SHARE/web"
+  say "Done. Your agents and chats are still in $SHARE (delete that folder to remove them too)."
+  exit 0
+fi
+
+need() { command -v "$1" >/dev/null 2>&1 || die "$1 is needed"; }
+need tar
+if command -v curl >/dev/null 2>&1; then fetch() { curl -fsSL "$1" -o "$2"; }
+elif command -v wget >/dev/null 2>&1; then fetch() { wget -qO "$2" "$1"; }
+else die "curl or wget is needed"; fi
+if command -v sha256sum >/dev/null 2>&1; then sha() { sha256sum "$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+else die "sha256sum or shasum is needed to check the download"; fi
+
+NAME="ente-$OS-$ARCH"
+if [ -n "${ENTE_DOWNLOAD_URL:-}" ]; then BASE="${ENTE_DOWNLOAD_URL%/}"
+elif [ "$VERSION" = latest ]; then BASE="https://github.com/$REPO/releases/latest/download"
+else BASE="https://github.com/$REPO/releases/download/$VERSION"; fi
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+say "Downloading $NAME ($VERSION)"
+fetch "$BASE/$NAME.tar.gz" "$TMP/$NAME.tar.gz" || die "could not download $BASE/$NAME.tar.gz (is there a release for this system?)"
+fetch "$BASE/$NAME.tar.gz.sha256" "$TMP/sum" || die "could not download the checksum"
+want="$(cut -d' ' -f1 < "$TMP/sum")"
+got="$(sha "$TMP/$NAME.tar.gz")"
+[ "$want" = "$got" ] || die "checksum mismatch: the download is damaged or was changed (expected $want, got $got)"
+say "Checksum OK"
+tar -xzf "$TMP/$NAME.tar.gz" -C "$TMP"
+
+stop_service
+mkdir -p "$BIN" "$SHARE" "$CONF"
+install -m 0755 "$TMP/$NAME/ente" "$BIN/ente"
+rm -rf "$SHARE/web"
+cp -R "$TMP/$NAME/web" "$SHARE/web" # ente looks for ../share/ente/web next to ~/.local/bin
+if [ "$OS" = macos ]; then xattr -d com.apple.quarantine "$BIN/ente" 2>/dev/null || true; fi
+say "Installed $BIN/ente"
+
+if [ ! -f "$CONF/env" ]; then
+  cat > "$CONF/env" <<'ENV'
+# Settings for the Ente service (one NAME=value per line). See `ente help`.
+#ENTE_BIND=127.0.0.1:8787
+#ENTE_ACCOUNT_URL=https://account.example.com
+#ENTE_SIGNAL_URL=wss://signal.example.com
+ENV
+  chmod 600 "$CONF/env"
+fi
+
+started=0
+if [ "$SERVICE" = 1 ] && [ "$OS" = linux ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  mkdir -p "$(dirname "$UNIT")"
+  cat > "$UNIT" <<UNITFILE
+[Unit]
+Description=Ente agent workspace
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/ente serve
+EnvironmentFile=-%h/.config/ente/env
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
+UNITFILE
+  systemctl --user daemon-reload
+  systemctl --user enable --now ente >/dev/null
+  started=1
+  say "Running as a user service (systemctl --user status ente)"
+elif [ "$SERVICE" = 1 ] && [ "$OS" = macos ]; then
+  mkdir -p "$(dirname "$PLIST")" "$SHARE"
+  cat > "$PLIST" <<PLISTFILE
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.ente.agent</string>
+  <key>ProgramArguments</key><array><string>$BIN/ente</string><string>serve</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$SHARE/ente.log</string>
+  <key>StandardErrorPath</key><string>$SHARE/ente.log</string>
+</dict></plist>
+PLISTFILE
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
+  started=1
+  say "Running as a launchd agent (log: $SHARE/ente.log)"
+elif [ "$SERVICE" = 1 ]; then
+  say "No systemd user session here: start Ente yourself with: ente serve"
+fi
+
+if [ "$started" = 1 ]; then
+  i=0
+  until fetch "$URL_FILE/api/agents" "$TMP/ping" 2>/dev/null; do
+    i=$((i + 1)); [ "$i" -ge 20 ] && { say "Ente is starting; if $URL_FILE does not open, check the log"; break; }
+    sleep 0.5
+  done
+fi
+
+case ":$PATH:" in *":$BIN:"*) ;; *) say "Add $BIN to your PATH to use the ente command: export PATH=\"$BIN:\$PATH\"" ;; esac
+cat <<MSG
+
+  Ente is installed. Open $URL_FILE in your browser.
+
+  Next: add a model key (menu → Providers and keys), or pick "Ollama (local models)"
+  when you create an agent. Pair your phone from the menu → Pair phone.
+  Update: run this installer again.   Remove: … | sh -s -- --uninstall
+MSG

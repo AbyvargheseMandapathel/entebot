@@ -215,3 +215,28 @@ class _TypingDotsState extends State<TypingDots> with SingleTickerProviderStateM
         ]),
       );
 }
+
+/// A group chat: up to three of its agents' mascots, overlapped.
+class GroupAvatar extends StatelessWidget {
+  final List<String> names;
+  final double size;
+  const GroupAvatar({super.key, required this.names, this.size = 48});
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = names.take(3).toList();
+    final small = size * 0.62;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(children: [
+        for (var i = 0; i < shown.length; i++)
+          Positioned(
+            left: shown.length == 1 ? (size - small) / 2 : i * ((size - small) / (shown.length - 1)),
+            top: i.isOdd ? size - small : 0,
+            child: MascotAvatar(name: shown[i], size: small),
+          ),
+      ]),
+    );
+  }
+}

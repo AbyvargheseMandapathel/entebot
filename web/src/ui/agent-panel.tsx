@@ -17,6 +17,7 @@ import type { Connector } from "./connectors-dialog";
 import { openConnectors, openSkills } from "./mount";
 import type { Skill } from "./skills-dialog";
 import { avatarOf } from "./util";
+import { MemoryEditor } from "./memory";
 
 async function sendJson<T>(path: string, method: "POST" | "PATCH", body: unknown): Promise<T> {
   const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -244,6 +245,12 @@ function Form({ agent }: { agent: Agent | null }) {
             value={skills} onChange={setSkills} />
           <Hint>Know-how for specific tasks. The agent reads a skill when a task calls for it.</Hint>
         </Group>
+        {agent && (
+          <Group title="Memory">
+            <MemoryEditor agentId={agent.id} />
+            <Hint>Facts this agent keeps across conversations, even after a new model or a fresh session. Changes here apply from its next message. Never put passwords or keys here.</Hint>
+          </Group>
+        )}
         <Group title="Backup models">
           <p className="mt-1.5 text-[12.5px] leading-5 text-ink2">When this agent's model reaches a limit or fails with a provider error, Ente switches to the first backup below, in order. Up to {MAX_FALLBACKS}.</p>
           <div className="mt-3 divide-y divide-hair overflow-hidden rounded-xl border border-hair bg-card">

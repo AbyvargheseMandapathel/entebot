@@ -7,7 +7,11 @@ import 'theme.dart';
 class ChatScreen extends StatefulWidget {
   final RemoteConnection conn;
   final String agentId, name;
-  const ChatScreen({super.key, required this.conn, required this.agentId, required this.name});
+  /// Agent names by id: in a group chat, who wrote each message.
+  final Map<String, String> names;
+  /// Set for a group chat: the agents in it.
+  final List<String>? members;
+  const ChatScreen({super.key, required this.conn, required this.agentId, required this.name, this.names = const {}, this.members});
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -121,6 +125,40 @@ class _ChatScreenState extends State<ChatScreen> {
     final me = role == 'user';
     final sys = role == 'system';
     final cs = t.colorScheme;
+    // In a group chat, each reply is from one of its agents.
+    final author = widget.names[m['author']] ?? widget.name;
+    if (role == 'event') {
+      final text = (m['text'] as String?) ?? '';
+      // Memory changes stand out a little, so you notice what the agent keeps.
+      if (text.startsWith('remembered: ') || text.startsWith('forgot: ')) {
+        return Center(
+          child: Container(
+            margin: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(color: Brand.lavender.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(99)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.psychology_rounded, size: 16, color: Brand.lavender),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text.rich(
+                  TextSpan(children: [TextSpan(text: '$author ', style: const TextStyle(fontWeight: FontWeight.w700)), TextSpan(text: text)]),
+                  maxLines: 2, overflow: TextOverflow.ellipsis,
+                  style: t.textTheme.bodySmall?.copyWith(color: cs.onSurface),
+                ),
+              ),
+            ]),
+          ),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 24),
+        child: Text.rich(
+          TextSpan(children: [TextSpan(text: '$author ', style: const TextStyle(fontWeight: FontWeight.w700)), TextSpan(text: (m['text'] as String?) ?? '')]),
+          textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: t.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+        ),
+      );
+    }
     final bubble = Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -140,9 +178,16 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     if (me || sys) return Align(alignment: me ? Alignment.centerRight : Alignment.center, child: bubble);
     return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-      MascotAvatar(name: widget.name, size: 30),
+      MascotAvatar(name: author, size: 30),
       const SizedBox(width: 8),
-      Flexible(child: bubble),
+      Flexible(
+        child: widget.members == null
+            ? bubble
+            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(padding: const EdgeInsets.only(left: 6, top: 4), child: Text(author, style: t.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w800, color: Brand.forName(author)))),
+                bubble,
+              ]),
+      ),
     ]);
   }
 
@@ -155,7 +200,9 @@ class _ChatScreenState extends State<ChatScreen> {
       appBar: AppBar(
         titleSpacing: 0,
         title: Row(children: [
-          MascotAvatar(name: widget.name, size: 38, mood: _thinking ? Mood.thinking : Mood.happy),
+          widget.members == null
+              ? MascotAvatar(name: widget.name, size: 38, mood: _thinking ? Mood.thinking : Mood.happy)
+              : GroupAvatar(names: widget.members!.map((id) => widget.names[id] ?? '?').toList(), size: 38),
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -167,7 +214,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ]),
           ),
         ]),
-        actions: [if (_thinking) IconButton(tooltip: 'Stop this agent', icon: Icon(Icons.stop_circle_rounded, color: cs.error), onPressed: _cancel)],
+        actions: [if (_thinking) IconButton(tooltip: widget.members == null ? 'Stop this agent' : 'Stop the group', icon: Icon(Icons.stop_circle_rounded, color: cs.error), onPressed: _cancel)],
       ),
       body: Column(children: [
         if (!online) const LinearProgressIndicator(minHeight: 2),
@@ -177,7 +224,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     Mascot(size: 110, color: Brand.forName(widget.name)),
                     const SizedBox(height: 14),
-                    Text('Say hello to ${widget.name}!', style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                    Text(widget.members == null ? 'Say hello to ${widget.name}!' : 'Ask the group for something', style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                    if (widget.members != null)
+                      Padding(padding: const EdgeInsets.only(top: 6), child: Text('The lead splits the work. @mention an agent to ask it directly.', style: t.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant))),
                   ]),
                 )
               : ListView.builder(

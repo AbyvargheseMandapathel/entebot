@@ -3,7 +3,9 @@ import { cn } from "./cn";
 import { Button } from "./components/button";
 import { Face } from "./components/face";
 import { actions, openPanel, useUi } from "./store";
-import { avatarOf } from "./util";
+import { avatarOf, teamMembers } from "./util";
+import { openTeam } from "./mount";
+import { TeamFace } from "./team";
 
 export function Header() {
   const agents = useUi((s) => s.agents);
@@ -13,6 +15,17 @@ export function Header() {
   const browserOpen = useUi((s) => s.browserOpen);
   const a = agents.find((x) => x.id === currentId);
   if (!a) return null;
+  if (a.team) {
+    const names = teamMembers(a, agents).map((x) => x.name).join(", ");
+    return (
+      <div className="flex h-full items-center gap-3">
+        <button type="button" title="Group chat settings" onClick={() => openTeam(a)} className="flex min-w-0 items-center gap-3 rounded-xl py-1 pr-2 transition-colors hover:bg-ink/5">
+          <TeamFace team={a} size={38} working={working.includes(a.id)} />
+          <span className="min-w-0 text-left"><span className="block truncate text-[16px] font-semibold">{a.name}</span><span className="block truncate text-[12px] text-ink3">{names}</span></span>
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="flex h-full items-center gap-3">
       <button type="button" title="Agent settings" onClick={() => openPanel(a)} className="flex min-w-0 items-center gap-3 rounded-xl py-1 pr-2 transition-colors hover:bg-ink/5">

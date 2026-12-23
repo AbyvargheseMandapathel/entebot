@@ -3,46 +3,23 @@ use crate::{acp::AcpClient, backends, broker::Broker, driver::{Driver, TurnCtx, 
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{broadcast, mpsc, Mutex};
 
-/// Usage of the model call in progress for one agent.
+/// Per agent, the group chat it is answering for; per group, how many members are working and how many
+/// handoffs happened since the user's last message there.
 #[derive(Default)]
-struct UsageAcc {
-    backend: String, model: String,
-    input: u64, cached: u64, cache_write: u64, output: u64,
-    cost: Option<f64>, requests: u32, unpriced: u32,
-    skills: std::collections::BTreeSet<String>,
-}
-impl UsageAcc {
-    fn add(&mut self, input: u64, cached: u64, cache_write: u64, output: u64, cost: Option<f64>, model: Option<String>) {
-        if let Some(m) = model.filter(|m| !m.is_empty()) { self.model = m; }
-        self.input += input; self.cached += cached; self.cache_write += cache_write; self.output += output; self.requests += 1;
-        // The backend's own figure wins; otherwise the list price.
-        let c = cost.or_else(|| crate::pricing::cost(&self.backend, &self.model, input, cached, cache_write, output, &crate::pricing::day_of(crate::store::now_ms())));
-        match c { Some(c) => self.cost = Some(self.cost.unwrap_or(0.0) + c), None => self.unpriced += 1 }
-    }
-    /// A tool call or a message that names a skill: ".agents/skills/<id>/..." or "/<id> ..." at the start.
-    fn saw(&mut self, text: &str) {
-        let mut rest = text;
-        while let Some(i) = rest.find("skills/") {
-            rest = &rest[i + 7..];
-            let id: String = rest.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').collect();
-            if crate::skills::valid_slug(&id) { self.skills.insert(id); }
-        }
-        if let Some(cmd) = text.strip_prefix('/') {
-            let id: String = cmd.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').collect();
-            if crate::skills::valid_slug(&id) { self.skills.insert(id); }
-        }
-    }
-}
+pub(crate) struct TeamState { serving: HashMap<String, String>, busy: HashMap<String, usize>, pub(crate) rounds: HashMap<String, usize> }
+
 
 /// What every agent is told about drawing in its replies (the web app renders these fences).
-const RICH_REPLIES: &str = "Your replies are shown as Markdown. When numbers are easier to read as a chart, add a fenced block with the language `chart` holding JSON: {\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"donut\",\"title\":\"…\",\"unit\":\"%\",\"stacked\":false,\"labels\":[\"Jan\",\"Feb\"],\"series\":[{\"name\":\"Sales\",\"data\":[12,19]}]}. Use real data only, one value scale per chart, at most 8 series. For a flowchart, sequence diagram, timeline or other diagram, use a fenced `mermaid` block. Keep the table or numbers in the text too when they matter.\n\nWhen the user asks you to change your model, name, skills, connectors or browser (\"switch to Opus\"), use get_my_settings and update_my_settings instead of telling them where the setting is.";
+const RICH_REPLIES: &str = "Your replies are shown as Markdown. When numbers are easier to read as a chart, add a fenced block with the language `chart` holding JSON: {\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"donut\",\"title\":\"…\",\"unit\":\"%\",\"stacked\":false,\"labels\":[\"Jan\",\"Feb\"],\"series\":[{\"name\":\"Sales\",\"data\":[12,19]}]}. Use real data only, one value scale per chart, at most 8 series. For a flowchart, sequence diagram, timeline or other diagram, use a fenced `mermaid` block. Keep the table or numbers in the text too when they matter.\n\nWhen the user asks you to change your model, name, skills, connectors or browser (\"switch to Opus\"), use get_my_settings and update_my_settings instead of telling them where the setting is.\n\nFor a dashboard, report or document the user will come back to or share, make a page with save_page (Markdown with chart and mermaid blocks, or a whole HTML page) and link it in your reply as [Title](/pages/<id>). Update the same page (same id) when the data changes.";
 
 /// A task one agent handed to another: the answer goes back to `from`.
 #[derive(Clone, Debug)]
 pub struct Handoff { pub from: String, /// Every agent upstream, `from` included.
     pub chain: Vec<String>,
     /// Started by the user's @mention: the answer is shown in the chat without waking `from` for a turn.
-    pub quiet: bool }
+    pub quiet: bool,
+    /// Part of a group chat: the answer is also posted in that group's thread.
+    pub team: Option<String> }
 
 pub struct Runtime {
     pub store: Arc<Store>,
@@ -72,10 +49,18 @@ pub struct Runtime {
     rehydrate: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Agents with a turn in progress.
     busy: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The group chat each agent is answering for right now, and how many of each group's members are working.
+    /// Group-chat bookkeeping (see `TeamState`).
+    pub(crate) teams: std::sync::Mutex<TeamState>,
+    /// Browser take-over state, per agent.
+    pub(crate) browser_ctl: std::sync::Mutex<crate::takeover::BrowserCtl>,
+    /// Woken on every take-over change, so waiting agents do not poll.
+    pub(crate) browser_changed: tokio::sync::Notify,
+    /// Handoffs inside each group since the user's last message there (a cap stops agents passing work around forever).
     /// Agents that changed their own settings during a turn: when it ends, Some(true) also starts a new session.
     after_turn: std::sync::Mutex<HashMap<String, bool>>,
     /// What the model call running for each agent has used so far.
-    usage_acc: std::sync::Mutex<HashMap<String, UsageAcc>>,
+    usage_acc: std::sync::Mutex<HashMap<String, crate::usage::UsageAcc>>,
     /// Live connections to connectors (MCP servers), by connector id. Shared by every agent that uses one.
     mcp_conns: Mutex<HashMap<String, Arc<crate::mcp::McpConn>>>,
     /// Browser sign-ins in progress, by OAuth `state`.
@@ -104,6 +89,9 @@ impl Runtime {
             serving: Default::default(),
             rehydrate: Default::default(),
             busy: Default::default(),
+            teams: Default::default(),
+            browser_ctl: Default::default(),
+            browser_changed: tokio::sync::Notify::new(),
             after_turn: Default::default(),
             usage_acc: Default::default(),
             mcp_conns: Default::default(),
@@ -127,8 +115,11 @@ impl Runtime {
     pub fn skills_dir(&self) -> std::path::PathBuf { crate::skills::library(&self.workspaces) }
 
     /// Global instructions, the agent's own, what it is told about its skills, then how replies can show charts.
-    pub fn instructions_for(&self, agent: &crate::Agent) -> String {
-        [self.global_instructions(), agent.instructions.clone(), crate::skills::prompt_block(&self.skills_dir(), &agent.skills), RICH_REPLIES.to_string()]
+    pub fn instructions_for(&self, agent: &crate::Agent) -> String { self.instructions_parts(agent, true) }
+    fn instructions_without_memory(&self, agent: &crate::Agent) -> String { self.instructions_parts(agent, false) }
+    fn instructions_parts(&self, agent: &crate::Agent, memory: bool) -> String {
+        let mem = if memory { crate::memory::prompt_block(&self.store, &agent.id) } else { String::new() };
+        [self.global_instructions(), agent.instructions.clone(), mem, crate::skills::prompt_block(&self.skills_dir(), &agent.skills), RICH_REPLIES.to_string()]
             .into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
@@ -152,6 +143,10 @@ impl Runtime {
     /// A live connection to a connector, started on first use.
     pub async fn connector_conn(&self, k: &crate::mcp::Connector) -> anyhow::Result<Arc<crate::mcp::McpConn>> {
         if let Some(c) = self.mcp_conns.lock().await.get(&k.id).filter(|c| c.alive()) { return Ok(c.clone()); }
+        // A local (stdio) connector runs a program on this computer: only commands the user allowed.
+        if k.kind == "stdio" && !self.stdio_allowed(&k.command) {
+            anyhow::bail!("{} runs a program on this computer and its command is not allowed yet. Open Connectors and press Allow.", k.name);
+        }
         let mut secrets: Vec<(String, String)> = k.secrets.iter()
             .filter_map(|n| self.store.secret(&crate::mcp::secret_id(&k.id, n)).map(|v| (n.clone(), v))).collect();
         if k.oauth { secrets.push(("Authorization".into(), format!("Bearer {}", self.oauth_token(k).await?))); }
@@ -311,6 +306,17 @@ impl Runtime {
             }
         });
     }
+    /// The group chat `agent_id` is answering for right now, if any.
+    pub(crate) fn serving_team(&self, agent_id: &str) -> Option<String> { self.teams.lock().unwrap().serving.get(agent_id).cloned() }
+    /// `agent_id` started (Some) or finished (None) a turn for a group: the group shows "working" while any member is.
+    fn team_turn(&self, agent_id: &str, team: &str, on: bool) {
+        let mut s = self.teams.lock().unwrap();
+        if on { s.serving.insert(agent_id.to_string(), team.to_string()); } else { s.serving.remove(agent_id); }
+        let n = s.busy.entry(team.to_string()).or_insert(0);
+        let before = *n;
+        *n = if on { *n + 1 } else { n.saturating_sub(1) };
+        if (before == 0) != (*n == 0) { let _ = self.events.send(Event::Thinking { agent_id: team.to_string(), on: *n > 0 }); }
+    }
     /// The handoff chain `agent_id` is serving right now.
     pub(crate) fn serving_chain(&self, agent_id: &str) -> Vec<String> { self.serving.lock().unwrap().get(agent_id).cloned().unwrap_or_default() }
     pub async fn run_due_tasks(self: &Arc<Self>) {
@@ -368,9 +374,12 @@ impl Runtime {
                 rt.busy.lock().unwrap().insert(agent_id.clone());
                 let mark = rt.marks.lock().unwrap().get_mut(&agent_id).and_then(|q| q.pop_front()).flatten();
                 match &mark { Some(h) => { rt.serving.lock().unwrap().insert(agent_id.clone(), h.chain.clone()); } None => { rt.serving.lock().unwrap().remove(&agent_id); } }
+                let team = mark.as_ref().and_then(|h| h.team.clone());
+                if let Some(t) = &team { rt.team_turn(&agent_id, t, true); }
                 let res = rt.turn(&agent_id).await;
                 rt.busy.lock().unwrap().remove(&agent_id);
                 rt.serving.lock().unwrap().remove(&agent_id);
+                if let Some(t) = &team { rt.team_turn(&agent_id, t, false); }
                 let pending = rt.after_turn.lock().unwrap().remove(&agent_id);
                 if let Some(new_session) = pending { rt.apply_settings(&agent_id, new_session).await; }
                 if let Some(h) = mark { crate::handoff::reply(&rt, &agent_id, &h, res.as_ref().err().map(|e| e.to_string())).await; }
@@ -656,7 +665,7 @@ impl Runtime {
         let model = if !agent.model.is_empty() { agent.model.clone() } else {
             crate::chat::resolve(&agent.backend, &agent.command).map(|d| d.default_model.to_string()).filter(|m| !m.is_empty()).unwrap_or_default()
         };
-        let mut acc = UsageAcc { backend: self.label(&agent.backend, &agent.command), model, ..Default::default() };
+        let mut acc = crate::usage::UsageAcc { backend: self.label(&agent.backend, &agent.command), model, ..Default::default() };
         acc.saw(text); // "/pdf ..." asks for a skill
         self.usage_acc.lock().unwrap().insert(agent.id.clone(), acc);
         let start = std::time::Instant::now();
@@ -688,7 +697,11 @@ impl Runtime {
         // global instructions change later, the next turn carries them again.
         let setup = self.instructions_for(agent);
         let sig_key = format!("setup.sent.{}", agent.id);
-        let sig = format!("{:x}", { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); setup.hash(&mut h); h.finish() });
+        // What counts as a change worth re-sending: everything except memories the agent saved itself (it already
+        // knows those); a memory the user added or edited does count.
+        let sig_src = format!("{}\n{}", self.instructions_without_memory(agent),
+            self.store.memories(&agent.id).iter().filter(|m| !m.by_agent).map(|m| format!("{}:{}", m.id, m.text)).collect::<Vec<_>>().join("\n"));
+        let sig = format!("{:x}", { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); sig_src.hash(&mut h); h.finish() });
         let changed = primary && !agent.session_id.is_empty() && self.store.setting(&sig_key).is_some_and(|s| s != sig);
         if primary { let _ = self.store.set_setting(&sig_key, &sig); }
         let mut prefix = if changed { format!("[Ente: your instructions or skills changed. From now on:]\n{setup}") } else { setup };

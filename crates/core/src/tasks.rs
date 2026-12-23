@@ -2,6 +2,7 @@
 //! (instead of a timer inside the agent's own tool that Ente cannot see).
 use crate::{runtime::Runtime, store::Task};
 use serde_json::{json, Value};
+use crate::tool::{ok, fail};
 use std::sync::Arc;
 
 pub const NAMES: [&str; 3] = ["schedule_task", "list_tasks", "cancel_task"];
@@ -22,8 +23,6 @@ pub fn tools() -> Vec<Value> {
     ]
 }
 
-fn ok(text: impl Into<String>) -> Value { json!({"content":[{"type":"text","text":text.into()}]}) }
-fn fail(text: impl Into<String>) -> Value { json!({"isError":true,"content":[{"type":"text","text":text.into()}]}) }
 
 /// Handle one tool call. Returns the MCP `tools/call` result.
 pub fn call(rt: &Arc<Runtime>, agent_id: &str, name: &str, args: &Value) -> Value {

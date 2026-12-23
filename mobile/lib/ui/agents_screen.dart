@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../net/connection.dart';
 import 'chat_screen.dart';
 import 'mascot.dart';
+import 'pages_screen.dart';
 import 'theme.dart';
 
 class AgentsScreen extends StatefulWidget {
@@ -15,6 +16,7 @@ class AgentsScreen extends StatefulWidget {
 
 class _AgentsScreenState extends State<AgentsScreen> {
   List<dynamic> _agents = [];
+  List<dynamic> _groups = const [];
   bool _stopped = false;
   String? _error;
   StreamSubscription<Map<String, dynamic>>? _sub;
@@ -42,9 +44,12 @@ class _AgentsScreenState extends State<AgentsScreen> {
     try {
       final r = await widget.conn.rpc('GET', '/api/agents');
       final e = await widget.conn.rpc('GET', '/api/emergency');
+      // A desktop without group chats answers 404 or 403: then there are none.
+      final g = await widget.conn.rpc('GET', '/api/teams');
       if (!mounted) return;
       setState(() {
         _agents = r.ok ? (r.body as List) : _agents;
+        _groups = g.ok ? (g.body as List) : const [];
         _stopped = e.ok && e.body['stopped'] == true;
         _error = r.ok ? null : 'Could not load agents (${r.status}).';
       });
@@ -106,10 +111,16 @@ class _AgentsScreenState extends State<AgentsScreen> {
     }
   }
 
+  /// Agent names by id, so a group chat can show who wrote each message.
+  Map<String, String> get _names => {for (final a in _agents.cast<Map<String, dynamic>>()) a['id'] as String: (a['name'] as String?) ?? '?'};
+
   void _open(Map<String, dynamic> a) {
     final name = (a['name'] as String?) ?? '?';
-    Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(conn: widget.conn, agentId: a['id'] as String, name: name)));
+    final members = (a['members'] as List?)?.cast<String>();
+    Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(conn: widget.conn, agentId: a['id'] as String, name: name, names: _names, members: members)));
   }
+
+  void _openPages() => Navigator.push(context, MaterialPageRoute(builder: (_) => PagesScreen(conn: widget.conn)));
 
   @override
   void dispose() {
@@ -155,6 +166,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
         title: const Text('Ente'),
         actions: [
           Padding(padding: const EdgeInsets.only(right: 4), child: StatusPill(conn: widget.conn)),
+          IconButton(tooltip: 'Pages', icon: const Icon(Icons.article_rounded), onPressed: online ? _openPages : null),
           IconButton(tooltip: 'Stop all agents', icon: const Icon(Icons.stop_circle_rounded), color: t.colorScheme.error, onPressed: online ? _stopAll : null),
         ],
       ),
@@ -184,6 +196,13 @@ class _AgentsScreenState extends State<AgentsScreen> {
             else
               for (final a in _agents.cast<Map<String, dynamic>>())
                 Padding(padding: const EdgeInsets.only(bottom: 10), child: _AgentCard(agent: a, onTap: () => _open(a))),
+            if (_groups.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 10),
+                child: Text('Group chats', style: t.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700, color: t.colorScheme.onSurfaceVariant)),
+              ),
+            for (final g in _groups.cast<Map<String, dynamic>>())
+              Padding(padding: const EdgeInsets.only(bottom: 10), child: _AgentCard(agent: g, names: _names, onTap: () => _open(g))),
           ],
         ),
       ),
@@ -229,13 +248,17 @@ class _Hero extends StatelessWidget {
 class _AgentCard extends StatelessWidget {
   final Map<String, dynamic> agent;
   final VoidCallback onTap;
-  const _AgentCard({required this.agent, required this.onTap});
+  /// Set for a group chat: names of the agents in it.
+  final Map<String, String>? names;
+  const _AgentCard({required this.agent, required this.onTap, this.names});
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final name = (agent['name'] as String?) ?? '?';
     final last = (agent['last_text'] as String?) ?? '';
+    final members = (agent['members'] as List?)?.cast<String>();
+    final who = members?.map((id) => names?[id] ?? '?').join(', ');
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -243,13 +266,14 @@ class _AgentCard extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(children: [
-            MascotAvatar(name: name, size: 52),
+            members == null ? MascotAvatar(name: name, size: 52) : GroupAvatar(names: members.map((id) => names?[id] ?? '?').toList(), size: 52),
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(name, style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 3),
-                Text(last.isEmpty ? 'Say hi 👋' : last, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+                if (who != null) Text(who, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.labelSmall?.copyWith(color: Brand.lavender, fontWeight: FontWeight.w700)),
+                Text(last.isEmpty ? (who != null ? 'Ask the group for something' : 'Say hi 👋') : last, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant)),
               ]),
             ),
             Icon(Icons.chevron_right_rounded, color: t.colorScheme.outline),

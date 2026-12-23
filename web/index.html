@@ -81,6 +81,14 @@
  .bcard .x{position:absolute;right:8px;top:8px;width:28px;height:28px;border:0;border-radius:50%;background:rgba(20,20,24,.7);color:#fff;font-size:13px;opacity:0;transition:opacity .15s}
  .bcard:hover .x{opacity:1}
  #bview{flex:1;position:relative;background:var(--app)}
+ #btake{flex:none;height:30px;padding:0 12px;border-radius:15px;border:1px solid var(--hair);background:var(--inset);color:inherit;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+ #btake.on{background:var(--accent);border-color:var(--accent);color:var(--app)}
+ #bpanel.taken #bview{outline:3px solid var(--accent);outline-offset:-3px}
+ #bask{display:flex;align-items:center;gap:8px;padding:8px 12px;background:color-mix(in srgb,var(--accent) 14%,transparent);border-bottom:1px solid var(--hair);font-size:13px}
+ #bask[hidden]{display:none}
+ #basktext{flex:1;min-width:0}
+ #bask button{flex:none;height:28px;padding:0 12px;border-radius:14px;border:1px solid var(--hair);background:var(--card);color:inherit;font:inherit;font-size:12.5px;cursor:pointer}
+ #bask #bask-take{background:var(--accent);border-color:var(--accent);color:var(--app);font-weight:600}
  .bhint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:30px;color:var(--ink3);font-size:13px}
  @media(max-width:1000px){#bpanel{position:fixed;right:0;top:0;bottom:0;z-index:5}}
  #panel{width:0;flex:none;overflow:hidden;background:var(--panel);transition:width .18s ease}
@@ -124,7 +132,8 @@
  <div id="chat-root" style="flex:1;min-height:0"></div>
 </main>
 <aside id="bpanel" aria-label="Browser"><div id="bgrip" title="Drag to resize"></div><div id="bin">
- <form id="bbar"><button type="button" class="icon" id="ball" title="All browsers" aria-label="All browsers" hidden>▦</button><button type="button" class="icon" id="bback" title="Back" aria-label="Back">‹</button><button type="button" class="icon" id="bfwd" title="Forward" aria-label="Forward">›</button><button type="button" class="icon" id="breload" title="Reload" aria-label="Reload">⟳</button><input id="burl" placeholder="Search or enter address" aria-label="Address" autocomplete="off" spellcheck="false"><button type="button" class="icon" id="bclose" title="Close" aria-label="Close">✕</button></form>
+ <form id="bbar"><button type="button" class="icon" id="ball" title="All browsers" aria-label="All browsers" hidden>▦</button><button type="button" class="icon" id="bback" title="Back" aria-label="Back">‹</button><button type="button" class="icon" id="bfwd" title="Forward" aria-label="Forward">›</button><button type="button" class="icon" id="breload" title="Reload" aria-label="Reload">⟳</button><input id="burl" placeholder="Search or enter address" aria-label="Address" autocomplete="off" spellcheck="false"><button type="button" id="btake" title="Take over the browser (to sign in); the agent waits until you hand it back">Take over</button><button type="button" class="icon" id="bclose" title="Close" aria-label="Close">✕</button></form>
+ <div id="bask" hidden><span id="basktext"></span><button type="button" id="bask-take">Take over</button><button type="button" id="bask-no">Not now</button></div>
  <div id="bgallery" hidden></div>
  <div id="bview"><div class="bhint">The page appears here. Agents with Browser control switched on can use it too.</div></div>
 </div></aside>

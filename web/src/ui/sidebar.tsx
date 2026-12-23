@@ -1,17 +1,17 @@
 import * as CM from "@radix-ui/react-context-menu";
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Activity, BarChart3, CalendarClock, ChevronDown, Copy, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Search, Settings2, ShieldCheck, Smartphone, Sparkles, Square, Trash2, X } from "lucide-react";
+import { Activity, BarChart3, CalendarClock, ChevronDown, Copy, FileText, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Search, Settings2, ShieldCheck, Smartphone, Sparkles, Square, Trash2, Users, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Agent } from "../types";
 import { cn } from "./cn";
 import { Button } from "./components/button";
-import { Face } from "./components/face";
 import { ConfirmDialog, NameDialog } from "./components/prompts";
-import { openAudit, openConnectors, openKeys, openRemote, openSkills, openTasks, openUpdate, openUsage } from "./mount";
+import { openAudit, openConnectors, openKeys, openRemote, openPages, openSettings, openSkills, openTasks, openTeam, openUpdate, openUsage } from "./mount";
+import { AgentFace } from "./team";
 import { markSeen, getPrefs, setGroup, setPrefs, toggleCollapsed, togglePin, usePrefs } from "./prefs";
 import { actions, openPanel, useUi } from "./store";
-import { avatarOf, backendLabel, modelLine, shortTime } from "./util";
+import { backendLabel, chatApi, modelLine, shortTime } from "./util";
 
 const portal = () => document.getElementById("react-root") ?? document.body;
 const menuBox = "z-[60] min-w-[200px] overflow-hidden rounded-xl border border-hair bg-card p-1 text-[14px] shadow-pop data-[state=open]:animate-pop-in";
@@ -120,7 +120,7 @@ export function Sidebar() {
     if (!r.ok) throw new Error(await r.text());
   });
   const remove = (a: Agent) => run(async () => {
-    await call(`/api/agents/${a.id}`, "DELETE");
+    await call(chatApi(a), "DELETE");
     const p = getPrefs();
     setPrefs({ pins: p.pins.filter((x) => x !== a.id), groups: Object.fromEntries(Object.entries(p.groups).filter(([k]) => k !== a.id)) });
     actions.removed(a.id);
@@ -142,8 +142,8 @@ export function Sidebar() {
             </CM.SubContent>
           </CM.Portal>
         </CM.Sub>
-        <CM.Item className={item} onSelect={() => void duplicate(a)}><Copy size={15} />Duplicate</CM.Item>
-        <CM.Item className={item} onSelect={() => openPanel(a)}><Settings2 size={15} />Settings</CM.Item>
+        {!a.team && <CM.Item className={item} onSelect={() => void duplicate(a)}><Copy size={15} />Duplicate</CM.Item>}
+        <CM.Item className={item} onSelect={() => openSettings(a)}><Settings2 size={15} />{a.team ? "Members" : "Settings"}</CM.Item>
         <CM.Separator className={sep} />
         <CM.Item className={cn(item, "text-danger")} onSelect={() => setDlg({ kind: "delete", agent: a })}><Trash2 size={15} />Delete</CM.Item>
       </CM.Content>
@@ -153,7 +153,7 @@ export function Sidebar() {
   const Row = ({ a }: { a: Agent }) => {
     const on = a.id === currentId, busy = working.includes(a.id), unread = isUnread(a);
     const preview = busy ? "Working…" : (a.last_text ?? "").replace(/\s+/g, " ") || modelLine(backends, a);
-    const tag = backendLabel(backends, a.backend).replace(/\s*\(.*$/, "");
+    const tag = a.team ? "Group" : backendLabel(backends, a.backend).replace(/\s*\(.*$/, "");
     return (
       <CM.Root>
         <CM.Trigger asChild>
@@ -162,7 +162,7 @@ export function Sidebar() {
             className={cn("relative flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors", on ? "bg-raised" : "hover:bg-ink/5")}>
             {on && <motion.span layoutId="side-bar" transition={{ type: "spring", stiffness: 500, damping: 38 }} className="absolute -left-1.5 bottom-3.5 top-3.5 w-[3px] rounded-full bg-accent" />}
             <span className="relative flex-none">
-              <Face avatar={avatarOf(a)} size={42} working={busy} />
+              <AgentFace a={a} size={42} working={busy} />
             </span>
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5">
@@ -191,7 +191,7 @@ export function Sidebar() {
         <CM.Trigger asChild>
           <button type="button" title={a.name} onClick={() => actions.select(a)}
             className={cn("relative flex w-[76px] flex-col items-center gap-1 rounded-2xl px-1 py-1.5 transition-colors", on ? "bg-raised" : "hover:bg-ink/5")}>
-            <span className="relative"><Face avatar={avatarOf(a)} size={50} working={busy} />
+            <span className="relative"><AgentFace a={a} size={50} working={busy} />
               {unread && !busy && <i className="absolute -right-0.5 -top-0.5 size-3.5 rounded-full border-2 border-panel bg-accent" />}</span>
             <span className="w-full truncate text-center text-[12.5px] font-medium">{a.name}</span>
           </button>
@@ -204,10 +204,10 @@ export function Sidebar() {
   const dialogs = (
     <>
       <NameDialog open={dlg?.kind === "rename"} title="Rename agent" label="Name" initial={dlg?.agent.name ?? ""} action="Rename" onClose={() => setDlg(null)}
-        onSubmit={(v) => dlg && void run(() => call(`/api/agents/${dlg.agent.id}`, "PATCH", { name: v }))} />
+        onSubmit={(v) => dlg && void run(() => call(chatApi(dlg.agent), "PATCH", { name: v }))} />
       <NameDialog open={dlg?.kind === "group"} title="New group" label="Group name" initial="" action="Create" onClose={() => setDlg(null)} onSubmit={(v) => dlg && setGroup(dlg.agent.id, v)} />
       <ConfirmDialog open={dlg?.kind === "delete"} title={`Delete ${dlg?.agent.name ?? "agent"}?`} action="Delete" onClose={() => setDlg(null)} onConfirm={() => dlg && void remove(dlg.agent)}
-        body="This removes the agent and its conversation from this device. Its workspace folder and the audit log are kept." />
+        body={dlg?.agent.team ? "This removes the group chat and its thread. The agents in it, and their own chats, stay." : "This removes the agent and its conversation from this device. Its workspace folder and the audit log are kept."} />
     </>
   );
 
@@ -222,6 +222,8 @@ export function Sidebar() {
         <DM.Content align="start" sideOffset={6} collisionPadding={8} className={cn(menuBox, "w-[300px] overflow-y-auto p-1.5")} style={{ maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}>
           <Heading>Agents</Heading>
           <Entry icon={<KeyRound size={16} />} tint="bg-amber-400/15 text-amber-400" title="Providers and keys" sub="API keys and Claude sign-in" onSelect={openKeys} />
+          <Entry icon={<Users size={16} />} tint="bg-orange-400/15 text-orange-400" title="New group chat" sub="Several agents in one thread" onSelect={() => openTeam(null)} />
+          <Entry icon={<FileText size={16} />} tint="bg-cyan-400/15 text-cyan-400" title="Pages" sub="Dashboards and documents agents made" onSelect={openPages} />
           <Entry icon={<Plug size={16} />} tint="bg-sky-400/15 text-sky-400" title="Connectors" sub="MCP servers that add tools" onSelect={openConnectors} />
           <Entry icon={<Sparkles size={16} />} tint="bg-violet-400/15 text-violet-400" title="Skills and instructions" sub="Know-how and rules for every agent" onSelect={openSkills} />
           <Entry icon={<CalendarClock size={16} />} tint="bg-emerald-400/15 text-emerald-400" title="Scheduled tasks" sub="Prompts that run on a schedule" onSelect={openTasks} />
@@ -253,7 +255,7 @@ export function Sidebar() {
             <CM.Root key={a.id}>
               <CM.Trigger asChild>
                 <button type="button" title={a.name} onClick={() => actions.select(a)} className={cn("relative rounded-full p-0.5 transition-colors", a.id === currentId ? "bg-raised ring-2 ring-accent" : "hover:bg-ink/5")}>
-                  <Face avatar={avatarOf(a)} size={44} working={working.includes(a.id)} />
+                  <AgentFace a={a} size={44} working={working.includes(a.id)} />
                   {isUnread(a) && <i className="absolute right-0 top-0 size-3 rounded-full border-2 border-panel bg-accent" />}
                 </button>
               </CM.Trigger>

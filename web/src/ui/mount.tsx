@@ -5,6 +5,9 @@ import { AuditDialog } from "./audit-dialog";
 import { ConnectorsDialog } from "./connectors-dialog";
 import { SkillsDialog } from "./skills-dialog";
 import { UsageDialog } from "./usage-dialog";
+import { PageView, PagesDialog } from "./pages";
+import { TeamDialog } from "./team";
+import type { Agent } from "../types";
 import { AgentPanel } from "./agent-panel";
 import { Chat } from "./chat";
 import { Header } from "./header";
@@ -12,13 +15,13 @@ import { KeysDialog } from "./keys-dialog";
 import { RemoteDialog } from "./remote-dialog";
 import { TasksDialog } from "./tasks-dialog";
 import { UpdateDialog } from "./update-dialog";
-import { useUi } from "./store";
+import { openPanel, useUi } from "./store";
 import { Sidebar } from "./sidebar";
 
 /** React islands: the rest of the app is plain TypeScript, so screens move over one at a time.
  *  They open through these functions and share nothing else with it. */
-type Open = { keys: boolean; tasks: boolean; audit: boolean; update: boolean; remote: boolean; connectors: boolean; skills: boolean; usage: boolean };
-let state: Open = { keys: false, tasks: false, audit: false, update: false, remote: false, connectors: false, skills: false, usage: false };
+type Open = { keys: boolean; tasks: boolean; audit: boolean; update: boolean; remote: boolean; connectors: boolean; skills: boolean; usage: boolean; pages: boolean; page: string; team: Agent | null | undefined };
+let state: Open = { keys: false, tasks: false, audit: false, update: false, remote: false, connectors: false, skills: false, usage: false, pages: false, page: "", team: undefined };
 const subs = new Set<() => void>();
 const set = (p: Partial<Open>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
 export const openKeys = () => set({ keys: true });
@@ -29,6 +32,11 @@ export const openRemote = () => set({ remote: true });
 export const openConnectors = () => set({ connectors: true });
 export const openSkills = () => set({ skills: true });
 export const openUsage = () => set({ usage: true });
+export const openPages = () => set({ pages: true });
+/** Show a page full screen inside the app. */
+export const openPage = (id: string) => set({ page: id });
+/** Edit a group chat, or (null) make a new one. */
+export const openTeam = (team: Agent | null) => set({ team });
 
 function App() {
   const panelOpen = useUi((s) => s.panel.open);
@@ -44,9 +52,22 @@ function App() {
       <ConnectorsDialog open={s.connectors} onOpenChange={(connectors) => set({ connectors })} />
       <SkillsDialog open={s.skills} onOpenChange={(skills) => set({ skills })} />
       <UsageDialog open={s.usage} onOpenChange={(usage) => set({ usage })} />
+      <PagesDialog open={s.pages} onOpenChange={(pages) => set({ pages })} onOpenPage={openPage} />
+      <TeamDialog open={s.team !== undefined} team={s.team ?? null} onOpenChange={(o) => !o && set({ team: undefined })} />
+      {s.page && <PageView id={s.page} onClose={() => set({ page: "" })} />}
     </>
   );
 }
+
+/** A page's own link (/pages/<id>): just that page, full screen. */
+export function mountPage(id: string): void {
+  document.getElementById("splash")?.remove();
+  const el = document.getElementById("react-root");
+  if (el) createRoot(el).render(<StrictMode><PageView id={id} standalone /></StrictMode>);
+}
+
+/** An agent's settings panel, or a group chat's members. */
+export const openSettings = (a: Agent) => (a.team ? openTeam(a) : openPanel(a));
 
 export function mountUi(): void {
   const el = document.getElementById("react-root");

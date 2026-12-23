@@ -48,7 +48,7 @@ Usage:
   ente signout
 
 Environment:
-  ENTE_DATA_DIR    data folder (default: $XDG_DATA_HOME/ente or ~/.local/share/ente)
+  ENTE_DATA_DIR    data folder (default: $XDG_DATA_HOME/ente or ~/.local/share/ente; on Windows %LOCALAPPDATA%\\Ente\\data)
   ENTE_BIND        listen address for `serve` (default 127.0.0.1:8787)
   ENTE_URL         where the other commands find the service (default http://127.0.0.1:8787)
   ENTE_MASTER_KEY  vault secret; without it one is kept in DATA/master.key (mode 0600)
@@ -76,6 +76,8 @@ impl Opts {
 fn data_dir(o: &Opts) -> anyhow::Result<PathBuf> {
     if let Some(d) = o.get("data").or_else(|| std::env::var("ENTE_DATA_DIR").ok()) { return Ok(PathBuf::from(d)); }
     if let Some(x) = std::env::var_os("XDG_DATA_HOME").filter(|x| !x.is_empty()) { return Ok(PathBuf::from(x).join("ente")); }
+    // Windows has no HOME as a rule: keep data under %LOCALAPPDATA%\Ente, beside where the installer puts Ente.
+    if cfg!(windows) { if let Some(x) = std::env::var_os("LOCALAPPDATA").filter(|x| !x.is_empty()) { return Ok(PathBuf::from(x).join("Ente").join("data")); } }
     let home = std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME is not set; pass --data DIR"))?;
     Ok(PathBuf::from(home).join(".local/share/ente"))
 }

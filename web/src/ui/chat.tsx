@@ -1,27 +1,31 @@
-import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, FileText, Paperclip, Pencil, RotateCcw, Slash, Sparkles, Square, Wrench, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronRight, Copy, FileText, Paperclip, Pencil, RotateCcw, Brain, Slash, Sparkles, Square, Wrench, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Agent, Message, Perm } from "../types";
 import { getJson, send } from "./api";
-import { openConnectors, openSkills, openTasks, openUsage } from "./mount";
+import { openPage, openSettings } from "./mount";
+import { BUILTIN, type Cmd, switchModel } from "./commands";
 import type { Skill } from "./skills-dialog";
 import { cn } from "./cn";
 import { Face } from "./components/face";
 import { Button } from "./components/button";
 import { ChartBlock, Mermaid } from "./chart";
 import { actions, getState, openPanel, setState, useUi } from "./store";
-import { avatarOf, modelLine } from "./util";
+import { avatarOf, modelLine, pageIdFrom, teamMembers } from "./util";
 
 const toDate = (ts: number) => new Date(ts < 1e12 ? ts * 1000 : ts);
 const SUGGESTIONS = [["👋", "Introduce yourself"], ["💡", "What can you help me with?"], ["📂", "Look around your workspace and tell me what you see"]] as const;
 
 /** Reply text: fenced code becomes a code block with a copy button; everything else stays plain text. */
-const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"'`)\]]+)/g;
+const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\((?:https?:\/\/[^\s)]+|\/pages\/[A-Za-z0-9-]+)\)|https?:\/\/[^\s<>"'`)\]]+)/g;
 const linkCls = "text-accent underline underline-offset-2 hover:opacity-80";
 const Link = ({ href, children }: { href: string; children: React.ReactNode }) =>
   <a href={href} target="_blank" rel="noopener noreferrer" className={linkCls}
     onClick={(e) => {
       e.preventDefault();
+      // A page an agent made opens full screen in the app.
+      const page = pageIdFrom(href);
+      if (page && (href.startsWith("/") || href.startsWith(location.origin))) { openPage(page); return; }
       // Shift-click opens the system browser; a plain click shows the page in Ente's browser panel.
       if (e.shiftKey) void fetch("/api/open-url", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: href }) });
       else actions.openLink(href);
@@ -88,7 +92,7 @@ function Blocks({ text }: { text: string }) {
   }
   return <>{out}</>;
 }
-function Rich({ text }: { text: string }) {
+export function Rich({ text }: { text: string }) {
   const parts = text.split("```");
   return (
     <>
@@ -193,6 +197,17 @@ function Bubble({ m, first, agent, name, retry }: { m: Message; first: boolean; 
   const d = toDate(m.ts);
   const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   const anim = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.22, ease: "easeOut" as const } };
+  if (m.role === "event") {
+    // Memory changes stand out a little, so the user notices what the agent keeps.
+    const memo = /^(remembered|forgot): /.test(m.text);
+    return (
+      <motion.div {...anim} data-mid={m.id} title={m.text}
+        className={cn("mx-auto my-1.5 flex max-w-[86%] items-center justify-center gap-1.5 truncate text-center text-[12.5px] text-ink3", memo && "rounded-full bg-accent/10 px-3 py-1 text-ink2")}>
+        {memo && <Brain size={13} className="flex-none text-accent" />}
+        <span className="truncate"><b className="font-medium text-ink2">{name}</b> {m.text}</span>
+      </motion.div>
+    );
+  }
   if (m.role === "system") {
     return <motion.div {...anim} className="mx-auto my-2 max-w-[90%] whitespace-pre-wrap rounded-xl border border-danger/30 bg-danger/5 px-3.5 py-2 text-[13px] text-danger [overflow-wrap:anywhere]">{m.text}</motion.div>;
   }
@@ -266,7 +281,20 @@ function PermCard({ p }: { p: Perm }) {
 function Empty() {
   const a = useUi((s) => s.agents.find((x) => x.id === s.currentId));
   const backends = useUi((s) => s.backends);
+  const agents = useUi((s) => s.agents);
   if (!a) return null;
+  if (a.team) {
+    const members = teamMembers(a, agents);
+    const lead = members.find((x) => x.id === a.team!.lead) ?? members[0];
+    return (
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }} className="m-auto flex w-full max-w-[560px] flex-col items-center gap-2 p-5 text-center">
+        <div className="mb-2 flex -space-x-3">{members.slice(0, 5).map((x) => <span key={x.id} className="rounded-full ring-4 ring-app"><Face avatar={avatarOf(x)} size={64} /></span>)}</div>
+        <h2 className="text-[26px] font-semibold tracking-tight">{a.name}</h2>
+        <p className="text-[14.5px] text-ink3">{members.map((x) => x.name).join(", ")}</p>
+        <p className="mt-2 max-w-[440px] text-[13.5px] leading-5 text-ink2">Ask for something and {lead?.name ?? "the lead"} splits the work, hands parts to the others and has them check each other. @mention someone to ask them directly.</p>
+      </motion.div>
+    );
+  }
   return (
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }} className="m-auto flex w-full max-w-[560px] flex-col items-center gap-2 p-5 text-center">
       <div style={{ animation: "float 3.2s ease-in-out infinite" }} className="mb-2"><Face avatar={avatarOf(a)} size={104} /></div>
@@ -294,6 +322,7 @@ function Log() {
   const live = useUi((s) => s.live);
   const agent = useUi((s) => s.agents.find((x) => x.id === s.currentId));
   const currentId = useUi((s) => s.currentId);
+  const allAgents = useUi((s) => s.agents);
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const seen = useRef<string | null>(null);
@@ -325,7 +354,8 @@ function Log() {
     if (!prev || toDate(prev.ts).toDateString() !== toDate(m.ts).toDateString())
       items.push(<div key={`d${m.id}`} className="my-5 flex items-center gap-3 self-stretch text-[12px] text-ink3 before:h-px before:flex-1 before:bg-hair after:h-px after:flex-1 after:bg-hair">{toDate(m.ts).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</div>);
     if (m.role === "assistant" && steps[m.id]) items.push(<Steps key={`s${m.id}`} items={steps[m.id].items} secs={steps[m.id].secs} />);
-    items.push(<Bubble key={m.id} m={m} first={prev?.role !== m.role} agent={av!} name={agent?.name ?? ""} retry={m.role === "assistant" && i === messages.length - 1 && !typing ? () => { const u = [...messages].reverse().find((x) => x.role === "user"); if (u) void actions.resend(u.id); } : undefined} />);
+    const au = m.author ? allAgents.find((x) => x.id === m.author) : undefined;
+    items.push(<Bubble key={m.id} m={m} first={prev?.role !== m.role || (prev?.author ?? "") !== (m.author ?? "")} agent={au ? avatarOf(au) : av!} name={au?.name ?? agent?.name ?? ""} retry={m.role === "assistant" && i === messages.length - 1 && !typing ? () => { const u = [...messages].reverse().find((x) => x.role === "user"); if (u) void actions.resend(u.id); } : undefined} />);
   });
 
   return (
@@ -363,42 +393,13 @@ function Log() {
   );
 }
 
-/** A "/" command: one of the app's own (run) or a skill from the library (inserted, then sent with the message). */
-type Cmd = { name: string; hint: string; arg?: boolean; run?: (a: Agent) => void; when?: (typing: boolean) => boolean; skill?: Skill; on?: boolean };
-const BUILTIN: Cmd[] = [
-  { name: "stop", hint: "Stop the reply that is running", run: () => void actions.cancel(), when: (t) => t },
-  { name: "settings", hint: "This agent's settings: model, workspace, skills", run: (a) => openPanel(a) },
-  { name: "skills", hint: "Manage skills and instructions for every agent", run: () => openSkills() },
-  { name: "connectors", hint: "Manage connectors (MCP servers)", run: () => openConnectors() },
-  { name: "tasks", hint: "Scheduled tasks", run: () => openTasks() },
-  { name: "usage", hint: "Usage: tokens and calls by agent and model", run: () => openUsage() },
-  { name: "new", hint: "Create a new agent", run: () => openPanel(null) },
-  { name: "model", hint: "Switch model: /model opus", arg: true },
-];
-
-/** "/model opus": the model whose id or name has every word asked for (the first, when several do). */
-async function switchModel(a: Agent, want: string) {
-  const say = (text: string, err = false) => setState({ status: { text, err } });
-  if (!want.trim()) { openPanel(a); return; }
-  try {
-    const r = await getJson<{ models: { id: string; name: string }[]; error?: string }>(`/api/backends/${encodeURIComponent(a.backend)}/models?command=${encodeURIComponent(a.command)}`);
-    const w = want.trim().toLowerCase(), words = w.split(/[\s-]+/).filter(Boolean);
-    const exact = r.models.find((m) => m.id.toLowerCase() === w || m.name.toLowerCase() === w);
-    const hit = exact ?? r.models.find((m) => words.every((x) => `${m.id} ${m.name}`.toLowerCase().includes(x)));
-    if (!hit && r.models.length) { say(`No model matches "${want}". Try one of: ${r.models.slice(0, 6).map((m) => m.id).join(", ")}`, true); return; }
-    const id = hit?.id ?? want.trim();
-    await send(`/api/agents/${a.id}`, "PATCH", { model: id });
-    await actions.refresh();
-    say(`${a.name} now uses ${hit?.name || id}.`);
-  } catch (e) { say(`could not switch model: ${(e as Error).message}`, true); }
-}
-
 type Att = { key: string; name: string; path?: string; image: boolean; url: string; busy: boolean; err?: string };
 /** The composer registers itself here so the drop zone around the chat can hand it files. */
 let addFilesTo: ((f: File[]) => void) | null = null;
 
 function Composer() {
   const agent = useUi((s) => s.agents.find((x) => x.id === s.currentId));
+  const isTeam = !!agent?.team;
   const typing = useUi((s) => s.typing);
   const panelOpen = useUi((s) => s.panel.open);
   const backends = useUi((s) => s.backends);
@@ -411,7 +412,7 @@ function Composer() {
   const [dismissed, setDismissed] = useState("");
   // "@" followed by letters just before the cursor opens the list of other agents.
   const tok = /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret));
-  const mentionList = tok && agent && dismissed !== value ? agents.filter((a) => a.id !== agent.id && a.name.toLowerCase().includes(tok[2].toLowerCase())).slice(0, 8) : [];
+  const mentionList = tok && agent && dismissed !== value ? agents.filter((a) => !a.team && a.id !== agent.id && (!agent.team || agent.team.members.includes(a.id)) && a.name.toLowerCase().includes(tok[2].toLowerCase())).slice(0, 8) : [];
   const chooseMention = (name: string) => {
     if (!tok) return;
     const start = caret - tok[2].length - 1;
@@ -427,8 +428,8 @@ function Composer() {
   useEffect(() => { if (slashOpen) getJson<Skill[]>("/api/skills").then(setSkills).catch(() => {}); }, [slashOpen]);
   const q = slash?.[1].toLowerCase() ?? "";
   const cmds: Cmd[] = !slashOpen ? [] : [
-    ...BUILTIN.filter((c) => !c.when || c.when(typing)),
-    ...skills.map((s): Cmd => ({ name: s.slug, hint: s.description, skill: s, on: agent!.skills?.includes(s.slug) })),
+    ...BUILTIN.filter((c) => (!c.when || c.when(typing)) && !(isTeam && c.agentOnly)),
+    ...(isTeam ? [] : skills.map((s): Cmd => ({ name: s.slug, hint: s.description, skill: s, on: agent!.skills?.includes(s.slug) }))),
   ].filter((c) => c.name.includes(q) || (c.skill?.name.toLowerCase().includes(q) ?? false)).slice(0, 12);
   /** A skill used from "/" is switched on for this agent first, so it is in the agent's workspace. */
   const enableSkill = async (slug: string) => {
@@ -469,6 +470,7 @@ function Composer() {
     }
   };
   useEffect(() => { addFilesTo = (f) => void addFiles(f); return () => { addFilesTo = null; }; }); // eslint-disable-line
+  useEffect(() => { actions.prefill = (t) => { setValue(t); setCaret(t.length); requestAnimationFrame(() => { ta.current?.focus(); ta.current?.setSelectionRange(t.length, t.length); }); }; }, []);
 
   const submit = async () => {
     if (stop) { await actions.cancel(); return; }
@@ -480,7 +482,7 @@ function Composer() {
       const rest = value.trim().slice(typed[0].length).trim();
       if (b?.run && !rest) { setValue(""); b.run(agent); return; }
       if (b?.name === "model") { setValue(""); await switchModel(agent, rest); return; }
-      const lib = skills.length ? skills : await getJson<Skill[]>("/api/skills").catch(() => [] as Skill[]);
+      const lib = isTeam ? [] : skills.length ? skills : await getJson<Skill[]>("/api/skills").catch(() => [] as Skill[]);
       if (lib.some((s) => s.slug === typed[1].toLowerCase())) {
         try { await enableSkill(typed[1].toLowerCase()); } catch (e) { setState({ status: { text: `could not switch on ${typed[1]}: ${(e as Error).message}`, err: true } }); return; }
       }
@@ -564,9 +566,9 @@ function Composer() {
         <button type="button" title="Attach files (or paste or drop them)" aria-label="Attach files" onClick={() => pick.current?.click()}
           className="grid size-8 flex-none place-items-center rounded-full text-ink3 transition-colors hover:bg-raised hover:text-ink"><Paperclip size={17} /></button>
         {agent && (
-          <button type="button" onClick={() => openPanel(agent)} title="Agent settings"
+          <button type="button" onClick={() => openSettings(agent)} title={isTeam ? "Group chat settings" : "Agent settings"}
             className="flex h-7 max-w-[55%] items-center gap-1.5 rounded-full bg-inset px-2.5 text-[12.5px] text-ink2 transition-colors hover:bg-raised hover:text-ink">
-            <i className="size-1.5 flex-none rounded-full bg-ok" /><span className="truncate">{modelLine(backends, agent)}</span>
+            <i className="size-1.5 flex-none rounded-full bg-ok" /><span className="truncate">{agent.team ? `Group · ${agent.team.members.length} agents` : modelLine(backends, agent)}</span>
           </button>
         )}
         <span className="flex-1" />

@@ -2,6 +2,7 @@
 //! first one as a new message, so a manager agent can delegate and then carry on with the results.
 use crate::runtime::{Handoff, Runtime};
 use serde_json::{json, Value};
+use crate::tool::{ok, fail};
 use std::sync::Arc;
 
 pub const NAMES: [&str; 2] = ["list_agents", "delegate_to_agent"];
@@ -16,8 +17,6 @@ pub fn tools() -> Vec<Value> {
     ]
 }
 
-fn ok(text: impl Into<String>) -> Value { json!({"content":[{"type":"text","text":text.into()}]}) }
-fn fail(text: impl Into<String>) -> Value { json!({"isError":true,"content":[{"type":"text","text":text.into()}]}) }
 
 pub async fn call(rt: &Arc<Runtime>, from_id: &str, name: &str, args: &Value) -> Value {
     let agents = rt.store.agents().unwrap_or_default();
@@ -34,6 +33,14 @@ pub async fn call(rt: &Arc<Runtime>, from_id: &str, name: &str, args: &Value) ->
     chain.push(from_id.to_string());
     if to.id == from_id || chain.contains(&to.id) { return fail("That would hand the task back up the chain. Pick a different agent."); }
     if chain.len() >= MAX_CHAIN { return fail("Handoffs are already nested too deep. Do this one yourself."); }
+    // In a group chat, the handoff happens in the open: the group sees who asked whom, and gets the answer.
+    let team = rt.serving_team(from_id);
+    if let Some(t) = &team {
+        let mut s = rt.teams.lock().unwrap();
+        let n = s.rounds.entry(t.clone()).or_insert(0);
+        if *n >= crate::teams::MAX_ROUNDS { return fail("This group has passed work around enough for one message. Answer with what you have."); }
+        *n += 1;
+    }
     // Same gate as any other tool: "Ask first" agents need the user's approval, and it is audited.
     let access = from.access.as_str();
     let action = ente_policy::Action {
@@ -45,9 +52,10 @@ pub async fn call(rt: &Arc<Runtime>, from_id: &str, name: &str, args: &Value) ->
         return fail("This handoff was not approved (declined by the user or blocked by policy).");
     }
     rt.broker.audit_note("handoff", json!({"from": from.name, "to": to.name}));
+    if let Some(t) = &team { crate::teams::post(rt, t, "event", &format!("asked @{}: {}", to.name, crate::teams::clip(task, 240)), from_id); }
     let shown = format!("[Task from {}] {task}", from.name);
     let actual = format!("{shown}\n\n(Another agent handed you this task. Answer it; your reply goes back to {} automatically.)", from.name);
-    match rt.send_marked(&to.id, &shown, &actual, Some(Handoff { from: from_id.into(), chain, quiet: false })).await {
+    match rt.send_marked(&to.id, &shown, &actual, Some(Handoff { from: from_id.into(), chain, quiet: false, team })).await {
         Ok(()) => ok(format!("Handed to {}. Its answer will arrive here as a new message.", to.name)),
         Err(e) => fail(e.to_string()),
     }
@@ -60,6 +68,15 @@ pub async fn reply(rt: &Arc<Runtime>, agent_id: &str, h: &Handoff, error: Option
         Some(e) => format!("failed: {e}"),
         None => rt.store.messages(agent_id, 5).unwrap_or_default().into_iter().rev().find(|m| m.role == "assistant").map(|m| m.text).unwrap_or_else(|| "(no answer)".into()),
     };
+    if let Some(team) = &h.team {
+        // Everything a member says for a group lands in the group's thread, under its name.
+        if text.starts_with("failed: ") { crate::teams::post(rt, team, "event", &text, agent_id); } else { crate::teams::post(rt, team, "assistant", &text, agent_id); }
+        if h.from == *team { return; } // answered the user directly: nothing goes back up
+        // A member answered another member: the asker's next turn is for the group too.
+        let msg = format!("[Reply from {name}] {text}");
+        let _ = rt.send_marked(&h.from, &msg, &msg, Some(Handoff { from: team.clone(), chain: vec![], quiet: true, team: Some(team.clone()) })).await;
+        return;
+    }
     if h.quiet {
         // The user pinged this agent: show its answer in their chat, and leave the agent they were talking to alone.
         if let Ok(m) = rt.store.add_message(&h.from, "assistant", &format!("**@{name}:** {text}")) { let _ = rt.events.send(crate::Event::Message(m)); }
@@ -70,7 +87,7 @@ pub async fn reply(rt: &Arc<Runtime>, agent_id: &str, h: &Handoff, error: Option
 }
 
 /// Does `text` mention `name` as `@name` (case-insensitive, whole word)?
-fn mentions(text: &str, name: &str) -> bool {
+pub(crate) fn mentions(text: &str, name: &str) -> bool {
     let (t, tag) = (text.to_lowercase(), format!("@{}", name.to_lowercase()));
     let name_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
     t.match_indices(&tag).any(|(i, _)| {
@@ -91,7 +108,7 @@ pub async fn ping(rt: &Arc<Runtime>, from_id: &str, text: &str) -> anyhow::Resul
         rt.broker.audit_note("handoff", json!({"from": from.name, "to": to.name, "by": "user"}));
         let shown = format!("[Task from {}] {text}", from.name);
         let actual = format!("{shown}\n\n(The user pinged you from {}'s chat. Answer it; your reply is shown there automatically.)", from.name);
-        rt.send_marked(&to.id, &shown, &actual, Some(Handoff { from: from_id.into(), chain: vec![from_id.into()], quiet: true })).await?;
+        rt.send_marked(&to.id, &shown, &actual, Some(Handoff { from: from_id.into(), chain: vec![from_id.into()], quiet: true, team: None })).await?;
     }
     Ok(true)
 }

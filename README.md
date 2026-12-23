@@ -92,6 +92,29 @@ You can also point any agent at a custom ACP command. Some command-line presets 
 please open an issue if one does not start. Each CLI must be signed in on your machine.
 
 ## Getting started
+### Install (one line)
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.sh | sh
+```
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.ps1 | iex
+```
+The installer downloads the latest release for your system, checks its SHA-256, installs it for your user (no admin), runs it in the background and starts it again at sign-in. Then open http://127.0.0.1:8787. Run it again to update; pass `--uninstall` (`-Uninstall` on Windows) to remove it. Your agents and chats are kept.
+
+**Read it first if you prefer** (wise with any `curl | sh`): download the script, look it over, then run it.
+```bash
+curl -fsSLO https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.sh && less install.sh && sh install.sh
+```
+```powershell
+irm https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.ps1 -OutFile install.ps1; notepad install.ps1; .\install.ps1
+```
+Each release also lists a `.sha256` for every download, and the installers check it.
+
+**Let an agent do it:** paste [SETUP_PROMPT.md](SETUP_PROMPT.md) into Claude Code, Codex or Cursor. It installs Ente, checks it works, sets up a model and makes your first agent.
+
+### From source
 **Requirements:** Rust (stable), Node.js 20+, and at least one agent CLI signed in.
 
 ```bash

@@ -10,6 +10,8 @@ import { useUi } from "./store";
 
 export type Connector = {
   id: string; name: string; kind: "http" | "stdio"; url: string; command: string; enabled: boolean; oauth: boolean; signed_in: boolean;
+  /** A local connector runs only once its exact command is allowed. */
+  allowed: boolean;
   secrets: { name: string; set: boolean }[]; agents: string[];
 };
 type Tool = { name: string; description?: string };
@@ -92,7 +94,7 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
     try {
       const saved = draft.id ? await sendJson(`/api/connectors/${draft.id}`, "PUT", body) : await sendJson("/api/connectors", "POST", body);
       setView("list"); await load();
-      if (saved.oauth && !saved.signed_in) void signIn(saved.id); else void test(saved.id);
+      if (saved.oauth && !saved.signed_in) void signIn(saved.id); else if (saved.allowed) void test(saved.id);
     } catch (e) { setErr((e as Error).message); } finally { setBusy(""); }
   };
 
@@ -108,13 +110,14 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
     try {
       const saved = await sendJson("/api/connectors", "POST", { name: d.name, kind: d.kind, url: d.url, command: d.command, oauth: d.oauth, secrets: [] });
       setView("list"); await load();
-      if (saved.oauth) void signIn(saved.id); else void test(saved.id);
+      if (saved.oauth) void signIn(saved.id); else if (saved.allowed) void test(saved.id);
     } catch (er) { setErr((er as Error).message); } finally { setBusy(""); }
   };
 
   const edit = (c: Connector) => { setDraft({ id: c.id, name: c.name, kind: c.kind, url: c.url, command: c.command, oauth: c.oauth, secrets: c.secrets.map((s) => ({ name: s.name, value: "", set: s.set })) }); setView("edit"); };
   const toggle = async (c: Connector, enabled: boolean) => { try { await sendJson(`/api/connectors/${c.id}`, "PUT", { enabled }); await load(); } catch (e) { setErr((e as Error).message); } };
   const remove = async (c: Connector) => { try { await send(`/api/connectors/${c.id}`, "DELETE"); await load(); } catch (e) { setErr((e as Error).message); } };
+  const allow = async (c: Connector, on: boolean) => { try { await send(`/api/connectors/${c.id}/allow`, "POST", { on }); await load(); if (on) void test(c.id); } catch (e) { setErr((e as Error).message); } };
   const signOut = async (c: Connector) => { try { await send(`/api/connectors/${c.id}/signout`, "POST"); await load(); } catch (e) { setErr((e as Error).message); } };
   const users = (c: Connector) => c.agents.map((id) => agents.find((a) => a.id === id)?.name).filter(Boolean).join(", ");
 
@@ -143,6 +146,7 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
                     <Badge name={c.name} />
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium">{c.name}
+                        {!c.allowed && <span className="ml-2 rounded-full bg-amber-400/15 px-1.5 py-px text-[11px] font-medium text-amber-400">Not allowed to run</span>}
                         {c.oauth && <span className={cn("ml-2 rounded-full px-1.5 py-px text-[11px] font-medium", c.signed_in ? "bg-ok/15 text-ok" : "bg-amber-400/15 text-amber-400")}>{c.signed_in ? "Signed in" : "Not signed in"}</span>}
                       </div>
                       <div className="truncate text-[12px] text-ink3">{c.kind === "http" ? c.url : c.command}{users(c) ? ` · used by ${users(c)}` : " · no agent uses it yet"}</div>
@@ -150,10 +154,17 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
                     {c.oauth && (needsSignIn
                       ? <Button size="sm" variant="primary" disabled={busy === `signin:${c.id}`} onClick={() => void signIn(c.id)}>{busy === `signin:${c.id}` ? <Loader2 size={13} className="animate-spin" /> : <LogIn size={13} />}Sign in</Button>
                       : <Button size="icon" variant="ghost" className="size-8" title="Sign out" aria-label={`Sign out of ${c.name}`} onClick={() => void signOut(c)}><LogOut size={14} /></Button>)}
-                    {!needsSignIn && <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => void test(c.id)}>{busy === c.id && <Loader2 size={13} className="animate-spin" />}Test</Button>}
+                    {c.kind === "stdio" && c.allowed && <Button size="sm" variant="ghost" title="Stop allowing this command to run" onClick={() => void allow(c, false)}>Disallow</Button>}
+                    {!needsSignIn && c.allowed && <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => void test(c.id)}>{busy === c.id && <Loader2 size={13} className="animate-spin" />}Test</Button>}
                     <Button size="icon" variant="ghost" className="size-8" aria-label={`Edit ${c.name}`} onClick={() => edit(c)}><Pencil size={14} /></Button>
                     <Button size="icon" variant="danger" className="size-8" aria-label={`Delete ${c.name}`} onClick={() => void remove(c)}><Trash2 size={14} /></Button>
                   </div>
+                  {!c.allowed && (
+                    <div className="mt-2 flex items-start gap-3 rounded-lg bg-amber-400/10 px-3 py-2 text-[12.5px] leading-5 text-ink2">
+                      <span className="flex-1">This connector runs a program on this computer: <code className="rounded bg-inset px-1 font-mono text-[12px] [overflow-wrap:anywhere]">{c.command}</code>. Local connectors stay off until you allow their exact command. Only allow commands you trust.</span>
+                      <Button size="sm" variant="primary" onClick={() => void allow(c, true)}>Allow</Button>
+                    </div>
+                  )}
                   {busy === `signin:${c.id}` && <p className="mt-2 text-[12px] text-ink2">Finish signing in in your browser. This updates by itself.</p>}
                   {typeof t === "string" && <p className="mt-2 whitespace-pre-wrap text-[12px] text-danger">{t}</p>}
                   {Array.isArray(t) && t.length > 0 && <p className="mt-2 text-[12px] leading-5 text-ink2"><span className="text-ok">Works.</span> {t.length} tool{t.length === 1 ? "" : "s"}: {t.map((x) => x.name).join(", ")}</p>}

@@ -6,7 +6,13 @@ pub mod broker;
 pub mod chat;
 pub mod driver;
 pub mod app_tools;
+pub mod manage;
+pub mod memory;
+pub mod pages;
 pub mod pricing;
+pub mod takeover;
+pub mod teams;
+pub mod tool;
 pub mod usage;
 pub mod handoff;
 pub mod mcp;
@@ -76,6 +82,9 @@ pub struct Message {
     pub role: String,
     pub text: String,
     pub ts: i64,
+    /// In a group chat: the agent that wrote an assistant message (empty elsewhere).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub author: String,
 }
 
 /// Events pushed to every connected client (UI, mobile, MCP...).

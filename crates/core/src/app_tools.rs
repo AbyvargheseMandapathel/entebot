@@ -3,6 +3,7 @@
 //! its access level or workspace: those widen what it may do, so they stay in the settings panel.
 use crate::runtime::Runtime;
 use serde_json::{json, Value};
+use crate::tool::{ok, fail, strings};
 use std::sync::Arc;
 
 pub const NAMES: [&str; 3] = ["get_my_settings", "update_my_settings", "get_usage"];
@@ -25,9 +26,6 @@ pub fn tools() -> Vec<Value> {
     ]
 }
 
-fn ok(text: impl Into<String>) -> Value { json!({"content":[{"type":"text","text":text.into()}]}) }
-fn fail(text: impl Into<String>) -> Value { json!({"isError":true,"content":[{"type":"text","text":text.into()}]}) }
-fn strings(v: &Value) -> Vec<String> { v.as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(|s| s.trim().to_string()).collect()).unwrap_or_default() }
 
 /// The model a request means: an exact id, else the one whose id or name contains every word asked for.
 /// Several matches with a clear newest (the list's order puts it first) pick that one.

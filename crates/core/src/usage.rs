@@ -104,6 +104,38 @@ pub fn summary(store: &Store, days: i64, tz: i64, agent: Option<&str>) -> Value 
     })
 }
 
+/// Usage of the model call in progress for one agent.
+#[derive(Default)]
+pub(crate) struct UsageAcc {
+    pub(crate) backend: String, pub(crate) model: String,
+    pub(crate) input: u64, pub(crate) cached: u64, pub(crate) cache_write: u64, pub(crate) output: u64,
+    pub(crate) cost: Option<f64>, pub(crate) requests: u32, pub(crate) unpriced: u32,
+    pub(crate) skills: std::collections::BTreeSet<String>,
+}
+impl UsageAcc {
+    pub(crate) fn add(&mut self, input: u64, cached: u64, cache_write: u64, output: u64, cost: Option<f64>, model: Option<String>) {
+        if let Some(m) = model.filter(|m| !m.is_empty()) { self.model = m; }
+        self.input += input; self.cached += cached; self.cache_write += cache_write; self.output += output; self.requests += 1;
+        // The backend's own figure wins; otherwise the list price.
+        let c = cost.or_else(|| crate::pricing::cost(&self.backend, &self.model, input, cached, cache_write, output, &crate::pricing::day_of(crate::store::now_ms())));
+        match c { Some(c) => self.cost = Some(self.cost.unwrap_or(0.0) + c), None => self.unpriced += 1 }
+    }
+    /// A tool call or a message that names a skill: ".agents/skills/<id>/..." or "/<id> ..." at the start.
+    pub(crate) fn saw(&mut self, text: &str) {
+        let mut rest = text;
+        while let Some(i) = rest.find("skills/") {
+            rest = &rest[i + 7..];
+            let id: String = rest.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').collect();
+            if crate::skills::valid_slug(&id) { self.skills.insert(id); }
+        }
+        if let Some(cmd) = text.strip_prefix('/') {
+            let id: String = cmd.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').collect();
+            if crate::skills::valid_slug(&id) { self.skills.insert(id); }
+        }
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use crate::store::{now_ms, Store, UsageRow};

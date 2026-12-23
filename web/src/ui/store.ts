@@ -40,7 +40,7 @@ export function useUi<T>(pick: (s: UiState) => T): T {
 
 /** Things the screens ask the app to do. main.ts fills these in. */
 export const actions = {
-  select: (_a: Agent) => {},
+  select: async (_a: Agent) => {},
   toggleBrowser: () => {},
   toggleEstop: () => {},
   saved: (_a: Agent) => {},
@@ -58,6 +58,8 @@ export const actions = {
   /** An agent was deleted. */
   removed: (_id: string) => {},
   status: (_t: string, _err?: boolean) => {},
+  /** Put text in the message box (the composer fills this in). */
+  prefill: (_t: string) => {},
 };
 
 export function openPanel(agent: Agent | null): void {

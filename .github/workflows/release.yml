@@ -1,0 +1,70 @@
+name: release
+# Push a tag like v0.2.0 to publish Ente for every system. The installers (scripts/install.sh,
+# scripts/install.ps1) download from the latest release, so a tag is what ships a new version.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write # create the release and upload the files
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: linux-x64, exe: ente }
+          - { os: ubuntu-24.04-arm, target: linux-arm64, exe: ente }
+          - { os: macos-latest, target: macos-arm64, exe: ente }
+          - { os: macos-13, target: macos-x64, exe: ente }
+          - { os: windows-latest, target: windows-x64, exe: ente.exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cd web && npm ci && npm run build
+      - run: cargo build --release -p ente-headless
+      # One package per system: the ente binary with the web UI beside it (ente finds ./web next to itself).
+      - name: Package
+        run: |
+          name="ente-${{ matrix.target }}"
+          mkdir -p "pkg/$name"
+          cp "target/release/${{ matrix.exe }}" "pkg/$name/"
+          cp -r web/dist "pkg/$name/web"
+          cp LICENSE "pkg/$name/"
+          cd pkg
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a -tzip "$name.zip" "$name" >/dev/null
+            sha256sum "$name.zip" > "$name.zip.sha256"
+          else
+            tar -czf "$name.tar.gz" "$name"
+            shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+          fi
+      - run: ./pkg/ente-${{ matrix.target }}/${{ matrix.exe }} help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ente-${{ matrix.target }}
+          path: |
+            pkg/*.tar.gz
+            pkg/*.zip
+            pkg/*.sha256
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      # The installers are attached too, so a release is self-contained.
+      - run: cp scripts/install.sh scripts/install.ps1 dist/
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
