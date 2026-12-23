@@ -24,7 +24,7 @@ Everything is stored in a SQLite file on your machine, with no telemetry. Ente i
 > **Status:** early alpha. Expect rough edges and breaking changes.
 
 ## Table of contents
-[Features](#features) · [Screenshots](#screenshots) · [Supported agents](#supported-agents) · [Getting started](#getting-started) · [Architecture](#architecture) · [Configuration](#configuration) · [Roadmap](#roadmap) · [Contributing](#contributing) · [License](#license)
+[Features](#features) · [Screenshots](#screenshots) · [Supported agents](#supported-agents) · [Getting started](#getting-started) · [Architecture](#architecture) · [Configuration](#configuration) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Author](#author) · [License](#license)
 
 ## Features
 - **Many agents, one app.** Separate session, history and workspace folder per agent.
