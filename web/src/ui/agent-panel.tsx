@@ -12,6 +12,8 @@ import { Button } from "./components/button";
 import { Face } from "./components/face";
 import { Input } from "./components/input";
 import { actions, closePanel, setState, useUi } from "./store";
+import type { SharedAgent } from "./agent-link";
+import { aboutConnector } from "./connector-catalog";
 import { ModelPicker } from "./model-picker";
 import type { Connector } from "./connectors-dialog";
 import { openConnectors, openSkills } from "./mount";
@@ -145,24 +147,24 @@ function FallbackRow({ index, total, value, backends, presets, onChange, onMove,
   );
 }
 
-function Form({ agent }: { agent: Agent | null }) {
+function Form({ agent, from }: { agent: Agent | null; from?: SharedAgent }) {
   const browserAvailable = useUi((s) => s.browserAvailable);
   const backends = useUi((s) => s.backends);
-  const [name, setName] = useState(agent?.name ?? "");
-  const [instructions, setInstructions] = useState(agent?.instructions ?? "");
+  const [name, setName] = useState(agent?.name ?? from?.name ?? "");
+  const [instructions, setInstructions] = useState(agent?.instructions ?? from?.instructions ?? "");
   const [backend, setBackendRaw] = useState(agent?.backend ?? "default");
   const setBackend = (b: string) => { setBackendRaw(b); setModel(""); setCommand((c) => (b === "openai-compat" && c.trim() !== OLLAMA ? c : "")); }; // a model id from one backend means nothing to another
   const [model, setModel] = useState(agent?.model ?? "");
   const [command, setCommand] = useState(agent?.command ?? "");
   const [workspace, setWorkspace] = useState(agent?.workspace ?? "");
   const [fallbacks, setFallbacks] = useState<Fallback[]>(() => (agent?.fallbacks ?? []).map((f) => ({ ...f, key: crypto.randomUUID() })));
-  const [access, setAccess] = useState(agent?.access ?? "full");
-  const [browser, setBrowser] = useState(agent?.browser ?? browserAvailable);
+  const [access, setAccess] = useState(agent?.access ?? (from ? "ask" : "full"));
+  const [browser, setBrowser] = useState(agent?.browser ?? (!from && browserAvailable));
   const [fallbackAsk, setFallbackAsk] = useState(agent?.fallback_ask ?? false);
   const [connectors, setConnectors] = useState<string[]>(agent?.connectors ?? []);
   const [skills, setSkills] = useState<string[]>(agent?.skills ?? []);
   const [library, setLibrary] = useState<{ connectors: Connector[]; skills: Skill[] }>({ connectors: [], skills: [] });
-  const [avatar, setAvatar] = useState<Avatar>(() => (agent ? avatarOf(agent) : randomAvatar()));
+  const [avatar, setAvatar] = useState<Avatar>(() => (agent ? avatarOf(agent) : from?.avatar ?? randomAvatar()));
   const [presets, setPresets] = useState<string[]>([]);
   const [install, setInstall] = useState<{ busy: boolean; error: string }>({ busy: false, error: "" });
   const [saving, setSaving] = useState(false);
@@ -258,7 +260,7 @@ function Form({ agent }: { agent: Agent | null }) {
         </Group>
         <Group title="Connectors and skills">
           <Picks label="Connectors" empty="No connectors yet." manage={openConnectors}
-            items={library.connectors.map((c) => ({ id: c.id, title: c.name, sub: c.enabled ? (c.kind === "http" ? c.url : c.command) : "Switched off for all agents" }))}
+            items={library.connectors.map((c) => ({ id: c.id, title: c.name, sub: c.enabled ? aboutConnector(c.name) ?? (c.kind === "http" ? c.url : c.command) : "Switched off for all agents" }))}
             value={connectors} onChange={setConnectors} />
           <Hint>MCP servers this agent may use. Each call goes through KochuKunj's permission rules; tools the server marks as destructive always ask first.</Hint>
           <Picks label="Skills" empty="No skills yet." manage={openSkills}
@@ -354,7 +356,7 @@ function Picks({ label, items, value, onChange, empty, manage }: {
 
 /** The settings / new-agent panel. It takes layout width, so the chat makes room; the form restarts on every open. */
 export function AgentPanel() {
-  const { open, agent, nonce } = useUi((s) => s.panel);
+  const { open, agent, from, nonce } = useUi((s) => s.panel);
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("[role=dialog],[role=listbox]")) closePanel(); };
@@ -367,7 +369,7 @@ export function AgentPanel() {
         <h2 className="flex-1 truncate text-[17px] font-semibold tracking-tight">{agent ? agent.name : "New agent"}</h2>
         <Button variant="ghost" size="icon" aria-label="Close" onClick={closePanel}><X size={18} /></Button>
       </div>
-      {open && <Form key={nonce} agent={agent} />}
+      {open && <Form key={nonce} agent={agent} from={from} />}
     </div>
   );
 }

@@ -16,6 +16,7 @@ import { Chat } from "./chat";
 import { Header } from "./header";
 import { KeysDialog } from "./keys-dialog";
 import { RemoteDialog } from "./remote-dialog";
+import { AgentLinkDialog } from "./agent-link-dialog";
 import { TasksDialog } from "./tasks-dialog";
 import { UpdateDialog } from "./update-dialog";
 import { openPanel, useUi } from "./store";
@@ -23,10 +24,11 @@ import { Sidebar } from "./sidebar";
 
 /** React islands: the rest of the app is plain TypeScript, so screens move over one at a time.
  *  They open through these functions and share nothing else with it. */
-type Open = { keys: boolean; tasks: boolean; audit: boolean; rules: boolean; runs: boolean; budgets: boolean; update: boolean; remote: boolean; connectors: boolean; skills: boolean; usage: boolean; pages: boolean; page: string; team: Agent | null | undefined };
-let state: Open = { keys: false, tasks: false, audit: false, rules: false, runs: false, budgets: false, update: false, remote: false, connectors: false, skills: false, usage: false, pages: false, page: "", team: undefined };
+type Open = { link: boolean; keys: boolean; tasks: boolean; audit: boolean; rules: boolean; runs: boolean; budgets: boolean; update: boolean; remote: boolean; connectors: boolean; skills: boolean; usage: boolean; pages: boolean; page: string; team: Agent | null | undefined };
+let state: Open = { link: false, keys: false, tasks: false, audit: false, rules: false, runs: false, budgets: false, update: false, remote: false, connectors: false, skills: false, usage: false, pages: false, page: "", team: undefined };
 const subs = new Set<() => void>();
 const set = (p: Partial<Open>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
+export const openAgentLink = () => set({ link: true });
 export const openKeys = () => set({ keys: true });
 export const openTasks = () => set({ tasks: true });
 export const openAudit = () => set({ audit: true });
@@ -50,6 +52,7 @@ function App() {
   const s = useSyncExternalStore((f) => (subs.add(f), () => subs.delete(f)), () => state);
   return (
     <>
+      <AgentLinkDialog open={s.link} onOpenChange={(link) => set({ link })} />
       <KeysDialog open={s.keys} onOpenChange={(keys) => set({ keys })} />
       <TasksDialog open={s.tasks} onOpenChange={(tasks) => set({ tasks })} />
       <AuditDialog open={s.audit} onOpenChange={(audit) => set({ audit })} />

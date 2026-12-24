@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Agent, Backend, Message, Perm } from "../types";
+import type { SharedAgent } from "./agent-link";
 
 /** State shared between the plain-TypeScript app and the React screens. main.ts writes it; React reads it. */
 export interface UiState {
@@ -23,7 +24,7 @@ export interface UiState {
   focus: { id: string; n: number } | null;
   status: { text: string; err: boolean };
   /** The settings panel: `agent` null means "new agent". `nonce` restarts the form each time it opens. */
-  panel: { open: boolean; agent: Agent | null; nonce: number };
+  panel: { open: boolean; agent: Agent | null; nonce: number; /** A shared agent to start a new one from. */ from?: SharedAgent };
 }
 
 let state: UiState = {
@@ -62,7 +63,7 @@ export const actions = {
   prefill: (_t: string) => {},
 };
 
-export function openPanel(agent: Agent | null): void {
-  setState({ panel: { open: true, agent, nonce: state.panel.nonce + 1 } });
+export function openPanel(agent: Agent | null, from?: SharedAgent): void {
+  setState({ panel: { open: true, agent, from, nonce: state.panel.nonce + 1 } });
 }
 export function closePanel(): void { setState({ panel: { ...state.panel, open: false } }); }

@@ -2,7 +2,7 @@ import * as CM from "@radix-ui/react-context-menu";
 import * as DM from "@radix-ui/react-dropdown-menu";
 import {
   ArrowsClockwise, CalendarCheck, CaretDown, ChartDonut, ClockCounterClockwise, Copy, DeviceMobile, Files, FolderSimple, FolderSimplePlus, GearSix, GraduationCap,
-  HandPalm, Key, MagnifyingGlass, PencilSimple, Play, PlugsConnected, Plus, PushPin, PushPinSlash, SealCheck, ShieldCheck, SidebarSimple, SquaresFour, Trash, UsersThree, Wallet, X,
+  HandPalm, Key, LinkSimple, MagnifyingGlass, PencilSimple, Play, PlugsConnected, Plus, PushPin, PushPinSlash, SealCheck, ShieldCheck, SidebarSimple, SquaresFour, Trash, UsersThree, Wallet, X,
   type Icon,
 } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
@@ -13,7 +13,8 @@ import { cn } from "./cn";
 import { Button } from "./components/button";
 import { Face } from "./components/face";
 import { ConfirmDialog, NameDialog } from "./components/prompts";
-import { openAudit, openRules, openRuns, openBudgets, openConnectors, openKeys, openRemote, openPages, openSettings, openSkills, openTasks, openTeam, openUpdate, openUsage } from "./mount";
+import { shareLink } from "./agent-link";
+import { openAgentLink, openAudit, openRules, openRuns, openBudgets, openConnectors, openKeys, openRemote, openPages, openSettings, openSkills, openTasks, openTeam, openUpdate, openUsage } from "./mount";
 import { AgentFace } from "./team";
 import { markSeen, getPrefs, setGroup, setPrefs, toggleCollapsed, togglePin, usePrefs } from "./prefs";
 import { actions, getState, openPanel, useUi } from "./store";
@@ -98,6 +99,7 @@ export function Sidebar() {
   const [dlg, setDlg] = useState<Dlg>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [error, setError] = useState("");
+  const [shared, setShared] = useState("");
   const [hits, setHits] = useState<Hit[]>([]);
 
   // The rail is a width change on the old shell's #side element.
@@ -143,6 +145,10 @@ export function Sidebar() {
       name: `${a.name} copy`, instructions: a.instructions, backend: a.backend, command: a.command, model: a.model, access: a.access, avatar: a.avatar, browser: a.browser, fallbacks: a.fallbacks }) });
     if (!r.ok) throw new Error(await r.text());
   });
+  const share = async (a: Agent) => {
+    try { await navigator.clipboard.writeText(shareLink(a)); setShared(a.name); setTimeout(() => setShared(""), 5000); }
+    catch { setError("Could not copy the link. Allow clipboard access and try again."); }
+  };
   const remove = (a: Agent) => run(async () => {
     await call(chatApi(a), "DELETE");
     const p = getPrefs();
@@ -176,6 +182,7 @@ export function Sidebar() {
           </CM.Portal>
         </CM.Sub>
         {!a.team && <CM.Item className={item} onSelect={() => void duplicate(a)}><Copy size={16} />Duplicate</CM.Item>}
+        {!a.team && <CM.Item className={item} disabled={!a.instructions.trim()} title={a.instructions.trim() ? "Its name, face and instructions" : "Give it instructions first"} onSelect={() => void share(a)}><LinkSimple size={16} />Copy share link</CM.Item>}
         <CM.Item className={item} onSelect={() => openSettings(a)}><GearSix size={16} />{a.team ? "Members" : "Settings"}</CM.Item>
         <CM.Separator className={sep} />
         <CM.Item className={cn(item, "text-danger")} onSelect={() => setDlg({ kind: "delete", agent: a })}><Trash size={16} />Delete</CM.Item>
@@ -259,6 +266,7 @@ export function Sidebar() {
           <div className="flex flex-wrap gap-x-2 gap-y-3">
             <Column title="Set up your agents">
               <Entry icon={UsersThree} title="New group chat" sub="Several agents in one thread" onSelect={() => openTeam(null)} />
+              <Entry icon={LinkSimple} title="Add agent from a link" sub="Use one someone shared" onSelect={openAgentLink} />
               <Entry icon={Key} title="Providers and keys" sub="API keys and Claude sign-in" onSelect={openKeys} />
               <Entry icon={GraduationCap} title="Skills and instructions" sub="Know-how for every agent" onSelect={openSkills} />
               <Entry icon={PlugsConnected} title="Connectors" sub="Add tools from other services" onSelect={openConnectors} />
@@ -330,10 +338,13 @@ export function Sidebar() {
       </div>
 
       {/* Woven like a mundu: cream cloth with the gold border along one edge. */}
-      <button type="button" onClick={() => openPanel(null)} className="relative mb-3 flex h-11 flex-none items-center gap-2.5 overflow-hidden rounded-xl bg-mundu px-3.5 text-[14.5px] font-semibold text-[#2a2118] shadow-mundu transition-[filter] hover:brightness-95">
+      <div className="mb-3 flex flex-none gap-2">
+      <button type="button" onClick={() => openPanel(null)} className="relative flex h-11 min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-xl bg-mundu px-3.5 text-[14.5px] font-semibold text-[#2a2118] shadow-mundu transition-[filter] hover:brightness-95">
         <Plus size={17} weight="bold" />New agent
         <span aria-hidden className="absolute inset-y-0 right-4 flex gap-[3px]"><i className="w-2 bg-kasavu" /><i className="w-[2px] bg-kasavu" /></span>
       </button>
+      <button type="button" onClick={openAgentLink} title="Add agent from a link" aria-label="Add agent from a link" className="grid size-11 flex-none place-items-center rounded-xl border border-hair text-ink2 transition-colors hover:border-gold/60 hover:text-gold"><LinkSimple size={20} weight="bold" /></button>
+      </div>
 
       <label className="mb-2.5 flex h-10 items-center gap-2.5 rounded-xl border border-hair bg-inset px-3 text-ink3 transition-[border-color,box-shadow] focus-within:border-gold focus-within:ring-2 focus-within:ring-gold/25">
         <MagnifyingGlass size={17} />
@@ -349,6 +360,7 @@ export function Sidebar() {
         ))}
       </div>}
 
+      {shared && <p role="status" className="m-0 mb-2 rounded-lg bg-gold/10 px-3 py-2 text-[13px] leading-[18px]">Link to {shared} copied. It includes the full instructions, so check them before you share.</p>}
       {error && <p className="mb-2 rounded-lg border border-danger/40 px-2.5 py-1.5 text-[12.5px] text-danger [overflow-wrap:anywhere]">{error}</p>}
       <div className="-mx-1.5 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1.5 pb-2">
         {!agents.length && (

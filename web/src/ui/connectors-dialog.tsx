@@ -6,7 +6,7 @@ import { cn } from "./cn";
 import { Button } from "./components/button";
 import { Dialog } from "./components/dialog";
 import { Input } from "./components/input";
-import { CATALOG, CATEGORIES, type CatalogEntry } from "./connector-catalog";
+import { aboutConnector, CATALOG, CATEGORIES, type CatalogEntry } from "./connector-catalog";
 import { useUi } from "./store";
 
 export type Connector = {
@@ -63,7 +63,7 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
   const load = useCallback(() => getJson<Connector[]>("/api/connectors").then((l) => { setList(l); return l; }).catch((e) => { setErr((e as Error).message); return [] as Connector[]; }), []);
-  useEffect(() => { if (open) { void load(); setView(list.length ? "list" : "browse"); setErr(""); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setErr(""); setView(list.length ? "list" : "browse"); void load().then((l) => l.length && !list.length && setView("list")); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const test = async (id: string) => {
     setBusy(id); setTools((t) => ({ ...t, [id]: [] }));
@@ -125,12 +125,12 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
   const added = useMemo(() => new Set(list.map((c) => c.name.toLowerCase())), [list]);
   const shown = useMemo(() => {
     const ql = q.trim().toLowerCase();
-    return CATALOG.filter((e) => (!cat || e.category === cat) && (!ql || e.name.toLowerCase().includes(ql) || (e.url ?? e.command ?? "").toLowerCase().includes(ql)));
+    return CATALOG.filter((e) => (!cat || e.category === cat) && (!ql || e.name.toLowerCase().includes(ql) || `${e.about} ${e.url ?? e.command ?? ""}`.toLowerCase().includes(ql)));
   }, [q, cat]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} className="w-[min(760px,94vw)]" icon={TitleIcon} title="Connectors"
-      description="MCP servers that give agents more tools. Add one here, then switch it on for an agent in its settings.">
+      description="Give agents tools from other services. Add one here, then switch it on in an agent's settings.">
       <div className="px-5 py-4">
         {err && <p className="mb-3 whitespace-pre-wrap text-[13px] text-danger">{err}</p>}
 
@@ -150,10 +150,11 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
                         {!c.allowed && <span className="ml-2 rounded-full bg-amber-400/15 px-1.5 py-px text-[11px] font-medium text-amber-400">Not allowed to run</span>}
                         {c.oauth && <span className={cn("ml-2 rounded-full px-1.5 py-px text-[11px] font-medium", c.signed_in ? "bg-ok/15 text-ok" : "bg-amber-400/15 text-amber-400")}>{c.signed_in ? "Signed in" : "Not signed in"}</span>}
                       </div>
-                      <div className="truncate text-[12px] text-ink3">{c.kind === "http" ? c.url : c.command}{users(c) ? ` · used by ${users(c)}` : " · no agent uses it yet"}</div>
+                      <div className="text-[13px] leading-[18px] text-ink2" title={c.kind === "http" ? c.url : c.command}>{aboutConnector(c.name) ?? <span className="[overflow-wrap:anywhere]">{c.kind === "http" ? c.url : c.command}</span>}</div>
+                      <div className="truncate text-[12.5px] leading-[18px] text-ink3">{users(c) ? `Used by ${users(c)}` : "No agent uses it yet"}</div>
                     </div>
                     {c.oauth && (needsSignIn
-                      ? <Button size="sm" variant="primary" disabled={busy === `signin:${c.id}`} onClick={() => void signIn(c.id)}>{busy === `signin:${c.id}` ? <Loader2 size={13} className="animate-spin" /> : <LogIn size={13} />}Sign in</Button>
+                      ? <Button size="sm" variant="mundu" disabled={busy === `signin:${c.id}`} onClick={() => void signIn(c.id)}>{busy === `signin:${c.id}` ? <Loader2 size={13} className="animate-spin" /> : <LogIn size={13} />}Sign in</Button>
                       : <Button size="icon" variant="ghost" className="size-8" title="Sign out" aria-label={`Sign out of ${c.name}`} onClick={() => void signOut(c)}><LogOut size={14} /></Button>)}
                     {c.kind === "stdio" && c.allowed && <Button size="sm" variant="ghost" title="Stop allowing this command to run" onClick={() => void allow(c, false)}>Disallow</Button>}
                     {!needsSignIn && c.allowed && <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => void test(c.id)}>{busy === c.id && <Loader2 size={13} className="animate-spin" />}Test</Button>}
@@ -163,7 +164,7 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
                   {!c.allowed && (
                     <div className="mt-2 flex items-start gap-3 rounded-lg bg-amber-400/10 px-3 py-2 text-[12.5px] leading-5 text-ink2">
                       <span className="flex-1">This connector runs a program on this computer: <code className="rounded bg-inset px-1 font-mono text-[12px] [overflow-wrap:anywhere]">{c.command}</code>. Local connectors stay off until you allow their exact command. Only allow commands you trust.</span>
-                      <Button size="sm" variant="primary" onClick={() => void allow(c, true)}>Allow</Button>
+                      <Button size="sm" variant="mundu" onClick={() => void allow(c, true)}>Allow</Button>
                     </div>
                   )}
                   {busy === `signin:${c.id}` && <p className="mt-2 text-[12px] text-ink2">Finish signing in in your browser. This updates by itself.</p>}
@@ -173,7 +174,7 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
               );
             })}
             <div className="flex flex-wrap items-center gap-2 pt-2">
-              <Button variant="primary" onClick={() => { setQ(""); setCat(""); setView("browse"); }}><Search size={14} />Browse {CATALOG.length} connectors</Button>
+              <Button variant="mundu" onClick={() => { setQ(""); setCat(""); setView("browse"); }}><Search size={14} />Browse {CATALOG.length} connectors</Button>
               <Button variant="ghost" onClick={() => { setDraft(blank()); setView("edit"); }}><Plus size={14} />Add your own</Button>
             </div>
           </section>
@@ -184,26 +185,26 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
             <div className="flex items-center gap-2">
               <label className="flex h-9 flex-1 items-center gap-2 rounded-lg border border-hair bg-inset px-2.5 text-ink3 focus-within:border-accent">
                 <Search size={14} />
-                <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search connectors" aria-label="Search connectors" className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink3" />
+                <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or what it does" aria-label="Search connectors" className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink3" />
               </label>
               {list.length > 0 && <Button variant="ghost" onClick={() => setView("list")}>Done</Button>}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {[["", "All"], ...Object.entries(CATEGORIES)].map(([id, label]) => (
                 <button key={id} type="button" onClick={() => setCat(id)}
-                  className={cn("rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors", cat === id ? "bg-accent text-white" : "bg-raised text-ink2 hover:text-ink")}>{label}</button>
+                  className={cn("rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors", cat === id ? "bg-mundu text-[#2a2118]" : "bg-raised text-ink2 hover:text-ink")}>{label}</button>
               ))}
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-2 gap-2 max-[640px]:grid-cols-1">
               {shown.map((e) => {
                 const has = added.has(e.name.toLowerCase());
                 return (
                   <button key={`${e.name}|${e.url ?? e.command}`} type="button" disabled={has || busy === "save"} onClick={() => void pick(e)}
-                    className="flex items-center gap-3 rounded-xl border border-hair bg-card px-3 py-2 text-left transition-colors hover:border-accent/50 hover:bg-raised/60 disabled:opacity-50">
+                    className="flex items-start gap-3 rounded-xl border border-hair bg-card px-3 py-2.5 text-left transition-colors hover:border-gold/50 hover:bg-raised/60 disabled:opacity-50">
                     <Badge name={e.name} logo={e.logo} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13.5px] font-medium">{e.name}</span>
-                      <span className="block truncate text-[11.5px] text-ink3">{CATEGORIES[e.category] ?? e.category} · {e.kind === "stdio" ? "runs locally" : (e.url ?? "").replace(/^https?:\/\//, "").split("/")[0]}</span>
+                      <span className="block truncate text-[14px] font-semibold">{e.name}</span>
+                      <span className="block text-[12.5px] leading-[17px] text-ink2">{e.about}</span>
                     </span>
                     <span className={cn("flex-none rounded-full px-2 py-0.5 text-[11px] font-medium",
                       has ? "bg-ok/15 text-ok" : e.auth === "oauth" ? "bg-sky-400/15 text-sky-400" : e.auth === "key" ? "bg-amber-400/15 text-amber-400" : "bg-ink/10 text-ink2")}>
@@ -252,7 +253,7 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
             </div>
             <div className="flex justify-end gap-2 border-t border-hair pt-3">
               <Button onClick={() => { setView(list.length ? "list" : "browse"); setErr(""); }}>Cancel</Button>
-              <Button variant="primary" disabled={busy === "save" || !draft.name.trim() || !(draft.kind === "http" ? draft.url.trim() : draft.command.trim())} onClick={() => void save()}>
+              <Button variant="mundu" disabled={busy === "save" || !draft.name.trim() || !(draft.kind === "http" ? draft.url.trim() : draft.command.trim())} onClick={() => void save()}>
                 {busy === "save" && <Loader2 size={14} className="animate-spin" />}{draft.id ? "Save" : draft.oauth ? "Add and sign in" : "Add"}
               </Button>
             </div>
