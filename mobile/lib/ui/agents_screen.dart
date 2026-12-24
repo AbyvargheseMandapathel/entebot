@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../net/connection.dart';
 import 'chat_screen.dart';
+import 'lock.dart';
 import 'mascot.dart';
 import 'pages_screen.dart';
 import 'theme.dart';
@@ -424,6 +425,10 @@ class _Sidebar extends StatelessWidget {
                   title: const Text('Stop all agents'),
                   onTap: onStopAll,
                 ),
+              ListTile(leading: const Icon(Icons.lock_rounded), title: const Text('App lock'), onTap: () {
+                Navigator.pop(context);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const LockSettingsScreen()));
+              }),
               ListTile(leading: const Icon(Icons.link_off_rounded), title: const Text('Unpair this phone'), onTap: onUnpair),
             ]),
           ),

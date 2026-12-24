@@ -24,6 +24,7 @@ export const CATALOG: CatalogEntry[] = [
   {"name":"Git","category":"local","kind":"stdio","command":"uvx mcp-server-git","auth":"none","logo":"/logos/git-scm-com.png"},
   {"name":"Time","category":"local","kind":"stdio","command":"uvx mcp-server-time","auth":"none","logo":"/logos/modelcontextprotocol-io.png"},
   {"name":"Playwright","category":"local","kind":"stdio","command":"npx -y @playwright/mcp@latest","auth":"none","logo":"/logos/playwright-dev.png"},
+  {"name":"Obscura","category":"local","kind":"stdio","command":"obscura mcp","auth":"none","docs":"https://github.com/h4ckf0r0day/obscura"},
   {"name":"GitHub","category":"coding","kind":"http","url":"https://api.githubcopilot.com/mcp/","auth":"key","keys":[{"name":"Authorization","label":"Personal access token","prefix":"Bearer "}],"docs":"https://github.com/settings/personal-access-tokens","logo":"/logos/github-com.png"},
   {"name":"1inch","category":"coding","kind":"http","url":"https://api.1inch.com/mcp/protocol","auth":"none","logo":"/logos/1inch-com.png"},
   {"name":"21st","category":"coding","kind":"http","url":"https://21st.dev/api/mcp","auth":"oauth","logo":"/logos/21st-dev.png"},

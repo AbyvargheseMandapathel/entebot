@@ -393,6 +393,8 @@ pub fn router_and_remote(rt: App, web_dir: Option<std::path::PathBuf>) -> (Route
     let mut app = Router::new()
         .route("/api/agents", get(list_agents).post(create_agent))
         .route("/api/agents/{id}", axum::routing::patch(edit_agent).delete(delete_agent))
+        .route("/api/reset", axum::routing::post(reset_all))
+        .route("/api/approval-rules", get(get_rules).put(put_rules))
         .route("/api/update-check", get(update_check))
         .route("/api/agents/{id}/messages", get(history).post(send))
         .route("/api/agents/{id}/messages/{mid}/resend", axum::routing::post(resend))
@@ -491,6 +493,25 @@ async fn delete_agent(State(rt): State<App>, Path(id): Path<String>) -> Res<impl
     rt.reset(&id).await;
     rt.store.delete_agent(&id).map_err(err)?;
     ente_core::teams::forget_agent(&rt, &id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_rules(State(rt): State<App>) -> impl IntoResponse { Json(rt.broker.rules()) }
+async fn put_rules(State(rt): State<App>, Json(rules): Json<Vec<ente_core::broker::ApprovalRule>>) -> Res<impl IntoResponse> {
+    rt.broker.set_rules(&rules).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(rules))
+}
+
+/// Delete every agent (with its chats, memory and tasks), every group chat and every page.
+/// Keys, connectors, skills and the audit log are kept.
+async fn reset_all(State(rt): State<App>) -> Res<impl IntoResponse> {
+    for a in rt.store.agents().map_err(err)? {
+        rt.reset(&a.id).await;
+        rt.store.delete_agent(&a.id).map_err(err)?;
+        ente_core::teams::forget_agent(&rt, &a.id);
+    }
+    for t in rt.store.teams() { rt.store.delete_team(&t.id).map_err(err)?; }
+    for p in rt.store.pages(None) { rt.store.delete_page(&p.id).map_err(err)?; }
     Ok(StatusCode::NO_CONTENT)
 }
 

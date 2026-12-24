@@ -41,6 +41,19 @@ pub struct Broker {
     tainted: Mutex<std::collections::HashSet<String>>,
 }
 
+/// A saved approval preset: for one agent (or every agent when `agent` is None), always allow or
+/// never allow one kind of action. Kept in the settings table, so it survives restarts.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct ApprovalRule {
+    #[serde(default)]
+    pub agent: Option<String>,
+    pub kind: String,
+    /// "allow" or "deny".
+    pub decision: String,
+}
+
+const RULES_KEY: &str = "approval_rules";
+
 impl Broker {
     pub fn new(events: broadcast::Sender<Event>, store: Arc<Store>) -> Arc<Self> {
         // Resume the persisted chain so history survives restarts.
@@ -61,6 +74,30 @@ impl Broker {
     pub fn resume(&self) { self.engine.lock().unwrap().resume(); }
     /// Forget every "approve for session" grant.
     pub fn revoke_grants(&self) { self.engine.lock().unwrap().revoke_all(); }
+
+    pub fn rules(&self) -> Vec<ApprovalRule> {
+        self.store.setting(RULES_KEY).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+    }
+    pub fn set_rules(&self, rules: &[ApprovalRule]) -> anyhow::Result<()> {
+        for r in rules { anyhow::ensure!(matches!(r.decision.as_str(), "allow" | "deny") && !r.kind.trim().is_empty(), "a rule needs a kind and allow or deny"); }
+        self.store.set_setting(RULES_KEY, &serde_json::to_string(rules)?)?;
+        self.record("approval_rules_changed", serde_json::json!({"rules": rules}));
+        Ok(())
+    }
+    /// The rule for this agent and kind: one for the agent itself wins over one for every agent.
+    fn rule_for(&self, agent: &str, kind: &str) -> Option<String> {
+        let rules = self.rules();
+        rules.iter().find(|r| r.agent.as_deref() == Some(agent) && r.kind == kind)
+            .or_else(|| rules.iter().find(|r| r.agent.is_none() && r.kind == kind))
+            .map(|r| r.decision.clone())
+    }
+
+    /// What an "Always allow" covers: the tool (browser.navigate), or for a generic request the tool
+    /// name its title starts with ("Bash: ls" -> "Bash").
+    fn always_key(action: &Action, title: &str) -> (String, String) {
+        let kind = if action.tool == "agent.permission" { title.split(':').next().unwrap_or(title).trim().to_string() } else { action.tool.clone() };
+        (action.agent_id.clone(), kind)
+    }
     /// Audit chain copy and whether it verifies.
     pub fn audit_log(&self) -> (Vec<ente_audit::Entry>, bool) {
         let e = self.audit.lock().unwrap().entries().to_vec();
@@ -143,6 +180,23 @@ impl Broker {
             }
             Verdict::RequireApproval { .. } => {}
         }
+        let key = Self::always_key(&action, title);
+        match self.rule_for(&key.0, &key.1).as_deref() {
+            Some("allow") => {
+                self.record("permission_resolved", serde_json::json!({"agent": agent_id, "digest": digest, "option": "rule_allow", "kind": key.1}));
+                return Self::least_permanent_allow(&options);
+            }
+            Some("deny") => {
+                self.record("permission_resolved", serde_json::json!({"agent": agent_id, "digest": digest, "option": "rule_deny", "kind": key.1}));
+                return options.iter().find(|o| o.kind.starts_with("reject")).map(|o| o.id.clone());
+            }
+            _ => {}
+        }
+        let mut options = options;
+        let once = Self::least_permanent_allow(&options);
+        if once.is_some() && !options.iter().any(|o| o.id == "always" || o.kind == "allow_always") {
+            options.insert(1, PermissionOption { id: "always".into(), name: "Always allow".into(), kind: "allow_always_kind".into() });
+        }
         let request_id = uuid::Uuid::new_v4().to_string();
         let kinds: HashMap<String, String> = options.iter().map(|o| (o.id.clone(), o.kind.clone())).collect();
         let info = PendingPermission { request_id: request_id.clone(), agent_id: agent_id.into(), title: title.into(), options };
@@ -156,6 +210,13 @@ impl Broker {
             self.engine.lock().unwrap().grant(&action, Grant::Session);
         }
         self.record("permission_resolved", serde_json::json!({"agent": agent_id, "digest": digest, "option": chosen}));
+        let chosen = if chosen.as_deref() == Some("always") {
+            let mut rules = self.rules();
+            rules.retain(|r| !(r.agent.as_deref() == Some(key.0.as_str()) && r.kind == key.1));
+            rules.push(ApprovalRule { agent: Some(key.0.clone()), kind: key.1.clone(), decision: "allow".into() });
+            if let Err(e) = self.set_rules(&rules) { eprintln!("saving approval rule failed: {e}"); }
+            once
+        } else { chosen };
         let _ = self.store.log_event(agent_id, "permission_resolved", &serde_json::json!({"request_id": request_id, "option": chosen}));
         let _ = self.events.send(Event::PermissionResolved { agent_id: agent_id.into(), request_id });
         chosen
@@ -216,6 +277,28 @@ mod tests {
         b.resume();
         assert_eq!(b.request("ag", "full", "run ls", opts()).await.as_deref(), Some("a"));
         assert!(b.audit_log().1);
+    }
+    #[tokio::test]
+    async fn always_allow_saves_a_rule_and_rules_decide() {
+        let b = broker();
+        let b2 = b.clone();
+        let t = tokio::spawn(async move { b2.request("ag", "ask", "Bash: ls", opts()).await });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let p = b.pending("ag");
+        assert!(p[0].options.iter().any(|o| o.id == "always"));
+        assert!(b.resolve(&p[0].request_id, Some("always".into())));
+        assert_eq!(t.await.unwrap().as_deref(), Some("a"));
+        // Saved: the next Bash call by this agent is allowed without asking; another agent still asks.
+        assert_eq!(b.rules(), vec![ApprovalRule { agent: Some("ag".into()), kind: "Bash".into(), decision: "allow".into() }]);
+        assert_eq!(b.request("ag", "ask", "Bash: rm x", opts()).await.as_deref(), Some("a"));
+        // A rule for every agent, and the agent's own rule winning over it.
+        b.set_rules(&[ApprovalRule { agent: None, kind: "Bash".into(), decision: "deny".into() },
+                      ApprovalRule { agent: Some("ag".into()), kind: "Bash".into(), decision: "allow".into() }]).unwrap();
+        assert_eq!(b.request("other", "ask", "Bash: ls", opts()).await.as_deref(), Some("r"));
+        assert_eq!(b.request("ag", "ask", "Bash: ls", opts()).await.as_deref(), Some("a"));
+        // The emergency stop still wins.
+        b.stop_all();
+        assert_eq!(b.request("ag", "ask", "Bash: ls", opts()).await.as_deref(), Some("r"));
     }
     #[tokio::test]
     async fn ask_access_parks_until_resolved() {

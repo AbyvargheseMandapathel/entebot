@@ -1,16 +1,16 @@
 import * as CM from "@radix-ui/react-context-menu";
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Activity, BarChart3, CalendarClock, ChevronDown, Copy, FileText, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Search, Settings2, ShieldCheck, Smartphone, Sparkles, Square, Trash2, Users, X } from "lucide-react";
+import { Activity, BadgeCheck, BarChart3, CalendarClock, ChevronDown, Copy, FileText, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Search, Settings2, ShieldCheck, Smartphone, Sparkles, Square, Trash2, Users, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Agent } from "../types";
 import { cn } from "./cn";
 import { Button } from "./components/button";
 import { ConfirmDialog, NameDialog } from "./components/prompts";
-import { openAudit, openConnectors, openKeys, openRemote, openPages, openSettings, openSkills, openTasks, openTeam, openUpdate, openUsage } from "./mount";
+import { openAudit, openRules, openConnectors, openKeys, openRemote, openPages, openSettings, openSkills, openTasks, openTeam, openUpdate, openUsage } from "./mount";
 import { AgentFace } from "./team";
 import { markSeen, getPrefs, setGroup, setPrefs, toggleCollapsed, togglePin, usePrefs } from "./prefs";
-import { actions, openPanel, useUi } from "./store";
+import { actions, getState, openPanel, useUi } from "./store";
 import { backendLabel, chatApi, modelLine, shortTime } from "./util";
 
 const portal = () => document.getElementById("react-root") ?? document.body;
@@ -73,6 +73,7 @@ export function Sidebar() {
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"all" | "unread">("all");
   const [dlg, setDlg] = useState<Dlg>(null);
+  const [resetOpen, setResetOpen] = useState(false);
   const [error, setError] = useState("");
   const [hits, setHits] = useState<Hit[]>([]);
 
@@ -124,6 +125,15 @@ export function Sidebar() {
     const p = getPrefs();
     setPrefs({ pins: p.pins.filter((x) => x !== a.id), groups: Object.fromEntries(Object.entries(p.groups).filter(([k]) => k !== a.id)) });
     actions.removed(a.id);
+  });
+
+  const resetAll = () => run(async () => {
+    const r = await fetch("/api/reset", { method: "POST" });
+    if (!r.ok) throw new Error(await r.text());
+    setPrefs({ pins: [], groups: {} });
+    await actions.refresh();
+    const cur = getState().currentId;
+    if (cur) actions.removed(cur);
   });
 
   const menuFor = (a: Agent): ReactNode => (
@@ -208,6 +218,8 @@ export function Sidebar() {
       <NameDialog open={dlg?.kind === "group"} title="New group" label="Group name" initial="" action="Create" onClose={() => setDlg(null)} onSubmit={(v) => dlg && setGroup(dlg.agent.id, v)} />
       <ConfirmDialog open={dlg?.kind === "delete"} title={`Delete ${dlg?.agent.name ?? "agent"}?`} action="Delete" onClose={() => setDlg(null)} onConfirm={() => dlg && void remove(dlg.agent)}
         body={dlg?.agent.team ? "This removes the group chat and its thread. The agents in it, and their own chats, stay." : "This removes the agent and its conversation from this device. Its workspace folder and the audit log are kept."} />
+      <ConfirmDialog open={resetOpen} title="Reset everything?" action="Delete everything" onClose={() => setResetOpen(false)} onConfirm={() => void resetAll()}
+        body="This deletes every agent and group chat, with all their conversations, memory, scheduled tasks and pages. It cannot be undone. Your keys, connectors and skills are kept." />
     </>
   );
 
@@ -231,8 +243,10 @@ export function Sidebar() {
           <DM.Separator className={sep} />
           <Heading>Devices and safety</Heading>
           <Entry icon={<Smartphone size={16} />} tint="bg-pink-400/15 text-pink-400" title="Pair phone" sub="Use your agents from Android" onSelect={openRemote} />
+          <Entry icon={<BadgeCheck size={16} />} tint="bg-lime-400/15 text-lime-400" title="Approval rules" sub="Always or never allow an action" onSelect={openRules} />
           <Entry icon={<ShieldCheck size={16} />} tint="bg-teal-400/15 text-teal-400" title="Audit log" sub="Every decision, tamper-evident" onSelect={openAudit} />
           <Entry icon={<RefreshCw size={16} />} tint="bg-ink/10 text-ink2" title="Check for updates" sub="Look for a newer release" onSelect={openUpdate} />
+          <Entry icon={<Trash2 size={16} />} tint="bg-danger/12 text-danger" title="Reset all agents" sub="Delete every agent and chat" onSelect={() => setResetOpen(true)} />
           <DM.Separator className={sep} />
           <DM.Item onSelect={actions.toggleEstop}
             className={cn("mt-0.5 flex cursor-default select-none items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-[13.5px] font-semibold outline-none transition-colors",

@@ -5,6 +5,7 @@ import '../net/credentials.dart';
 import '../net/push.dart';
 import 'agents_screen.dart';
 import 'pair_screen.dart';
+import 'lock.dart';
 import 'splash.dart';
 import 'theme.dart';
 
@@ -18,7 +19,7 @@ class EnteApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
-      home: const Root(),
+      home: const AppLock(child: Root()),
     );
   }
 }
