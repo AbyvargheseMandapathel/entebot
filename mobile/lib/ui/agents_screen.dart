@@ -5,6 +5,7 @@ import 'chat_screen.dart';
 import 'lock.dart';
 import 'mascot.dart';
 import 'pages_screen.dart';
+import 'rules_screen.dart';
 import 'theme.dart';
 
 class AgentsScreen extends StatefulWidget {
@@ -425,6 +426,11 @@ class _Sidebar extends StatelessWidget {
                   title: const Text('Stop all agents'),
                   onTap: onStopAll,
                 ),
+              ListTile(leading: const Icon(Icons.verified_user_rounded), title: const Text('Approval rules'), onTap: () {
+                final names = {for (final a in agents) a['id'] as String: (a['name'] as String?) ?? '?'};
+                Navigator.pop(context);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => RulesScreen(conn: conn, agents: names)));
+              }),
               ListTile(leading: const Icon(Icons.lock_rounded), title: const Text('App lock'), onTap: () {
                 Navigator.pop(context);
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const LockSettingsScreen()));

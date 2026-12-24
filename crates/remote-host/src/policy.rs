@@ -23,6 +23,10 @@ const ALLOWED: &[(&str, &str)] = &[
     ("POST", "/api/tasks/*/run"),
     ("GET", "/api/backends"),
     ("GET", "/api/audit"),
+    // Approval rules: the phone already answers requests (including "Always allow"); the app asks for the
+    // owner's fingerprint, face or PIN before it saves a change.
+    ("GET", "/api/approval-rules"),
+    ("PUT", "/api/approval-rules"),
     // Group chats (their messages use the agent routes above, by the group's id) and pages: read only.
     ("GET", "/api/teams"),
     ("GET", "/api/pages"),
@@ -61,6 +65,8 @@ mod tests {
         }
         assert!(allowed("GET", "/api/search?q=hello"));
         assert!(allowed("POST", "/api/permissions/p1"));
+        assert!(allowed("GET", "/api/approval-rules") && allowed("PUT", "/api/approval-rules") && !allowed("DELETE", "/api/approval-rules"));
+        assert!(!allowed("PUT", "/api/budgets") && !allowed("POST", "/api/reset"));
         for (m, p) in [("POST", "/api/agents"), ("PATCH", "/api/agents/a"), ("DELETE", "/api/agents/a"), ("PUT", "/api/vault/x"), ("GET", "/api/vault"),
             ("GET", "/api/credentials"), ("POST", "/api/open-url"), ("GET", "/api/browser/shot"), ("POST", "/api/backends/x/install"),
             ("POST", "/api/tasks"), ("DELETE", "/api/tasks/t"), ("PUT", "/api/claude-auth"), ("POST", "/mcp/tok"), ("GET", "/api/events"),
