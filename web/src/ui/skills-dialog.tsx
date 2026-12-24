@@ -99,7 +99,7 @@ export function SkillsDialog({ open, onOpenChange }: { open: boolean; onOpenChan
             {found.some((f) => !f.in_library) && (
               <div className="space-y-1 pt-3">
                 <h4 className="text-[11px] font-semibold uppercase tracking-[.08em] text-ink3">Found on this computer</h4>
-                <p className="text-[12px] leading-4 text-ink3">Skills your agent apps installed for themselves. Import one to use it with any Ente agent.</p>
+                <p className="text-[12px] leading-4 text-ink3">Skills your agent apps installed for themselves. Import one to use it with any KochuKunj agent.</p>
                 {found.filter((f) => !f.in_library).map((f) => (
                   <div key={f.slug} className="flex items-center gap-3 rounded-xl px-3 py-1.5 hover:bg-raised/60">
                     <div className="min-w-0 flex-1">
@@ -114,7 +114,7 @@ export function SkillsDialog({ open, onOpenChange }: { open: boolean; onOpenChan
                 ))}
               </div>
             )}
-            <p className="text-[12px] leading-4 text-ink3">Switch a skill on for an agent in that agent's settings. Ente copies it into the agent's workspace (.agents/skills) and tells the agent when to read it.</p>
+            <p className="text-[12px] leading-4 text-ink3">Switch a skill on for an agent in that agent's settings. KochuKunj copies it into the agent's workspace (.agents/skills) and tells the agent when to read it.</p>
           </section>
         </>)}
 

@@ -288,8 +288,8 @@ export function Sidebar() {
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-1 pb-3 pl-1 pr-1">
         {appMenu}
-        <img src="/logo.svg" alt="" width={26} height={26} className="ml-1 mr-1.5" />
-        <span className="flex-1 text-[19px] font-bold tracking-tight">Ente</span>
+        <img src="/favicon.svg" alt="" width={26} height={26} className="ml-1 mr-1.5" />
+        <span className="flex-1 text-[19px] font-bold tracking-tight">KochuKunj</span>
         {/* The stop itself lives in the menu; the header only shows it while everything is stopped. */}
         {estop && (
           <Button size="sm" onClick={actions.toggleEstop} title="All agents are stopped. Click to resume."

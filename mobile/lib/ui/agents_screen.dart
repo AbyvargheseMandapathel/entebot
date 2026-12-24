@@ -165,7 +165,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
         },
       ),
       appBar: AppBar(
-        title: const Text('Ente'),
+        title: const Text('KochuKunj'),
         actions: [
           Padding(padding: const EdgeInsets.only(right: 4), child: StatusPill(conn: widget.conn)),
           IconButton(tooltip: 'Pages', icon: const Icon(Icons.article_rounded), onPressed: online ? _openPages : null),
@@ -389,7 +389,7 @@ class _Sidebar extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Ente', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                  const Text('KochuKunj', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 4),
                   StatusPill(conn: conn),
                 ]),

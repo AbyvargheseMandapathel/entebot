@@ -1,4 +1,4 @@
-// Ente mascots: small SVG characters (a coloured shape with a face). Drawn from scratch.
+// KochuKunj mascots: small SVG characters (a coloured shape with a face). Drawn from scratch.
 // Every value that reaches the DOM comes from the fixed lists below, never from saved text.
 
 export const SHAPES = ["bunny", "star", "robot", "octopus", "circle", "squircle", "cloud", "ghost", "arrow", "capsule", "hexagon", "diamond"] as const;

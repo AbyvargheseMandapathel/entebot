@@ -1,4 +1,4 @@
-//! The Ente account service. Configuration comes from the environment; it listens on plain HTTP and
+//! The KochuKunj account service. Configuration comes from the environment; it listens on plain HTTP and
 //! expects a TLS-terminating proxy (Caddy, nginx) in front of it. See deploy/README.md.
 use ente_account::{Account, Mailer, Options, mail::{ConsoleMailer, ResendMailer}};
 use std::{net::SocketAddr, sync::Arc};
@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(u) = &signal_url { ente_remote::transport::check_secure(u, "http").map_err(|e| format!("ENTE_SIGNAL_INTERNAL_URL: {e}"))?; }
     let mailer: Arc<dyn Mailer> = match (env("RESEND_API_KEY"), env("ENTE_MAIL_FROM")) {
         (Some(k), Some(from)) => Arc::new(ResendMailer::new(&k, &from)),
-        (Some(_), None) => return Err("ENTE_MAIL_FROM is required with RESEND_API_KEY, e.g. \"Ente <login@yourdomain.com>\"".into()),
+        (Some(_), None) => return Err("ENTE_MAIL_FROM is required with RESEND_API_KEY, e.g. \"KochuKunj <login@yourdomain.com>\"".into()),
         _ if dev => { eprintln!("account: DEV MODE, sign-in codes are printed to the console"); Arc::new(ConsoleMailer) }
         _ => return Err("no mail provider: set RESEND_API_KEY and ENTE_MAIL_FROM (or ENTE_ACCOUNT_DEV=1 for local testing only)".into()),
     };

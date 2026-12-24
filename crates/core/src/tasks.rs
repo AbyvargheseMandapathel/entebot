@@ -1,5 +1,5 @@
-//! The scheduling tools an agent sees over MCP, so its reminders run inside Ente and land in its chat
-//! (instead of a timer inside the agent's own tool that Ente cannot see).
+//! The scheduling tools an agent sees over MCP, so its reminders run inside KochuKunj and land in its chat
+//! (instead of a timer inside the agent's own tool that KochuKunj cannot see).
 use crate::{runtime::Runtime, store::Task};
 use serde_json::{json, Value};
 use crate::tool::{ok, fail};
@@ -10,7 +10,7 @@ const MAX_PER_AGENT: usize = 20;
 
 pub fn tools() -> Vec<Value> {
     vec![
-        json!({"name":"schedule_task","description":"Schedule a reminder or recurring job for yourself in Ente. Use this instead of any built-in timer or automation: only tasks made here run inside Ente and appear in this chat. When it is due, `prompt` arrives as a new message from the user, and you answer it. Give either `in_seconds` (one time) or `schedule`.",
+        json!({"name":"schedule_task","description":"Schedule a reminder or recurring job for yourself in KochuKunj. Use this instead of any built-in timer or automation: only tasks made here run inside KochuKunj and appear in this chat. When it is due, `prompt` arrives as a new message from the user, and you answer it. Give either `in_seconds` (one time) or `schedule`.",
             "inputSchema":{"type":"object","properties":{
                 "name":{"type":"string","description":"Short title"},
                 "prompt":{"type":"string","description":"The message you will receive when it is due, e.g. \"Reminder: say HI\""},

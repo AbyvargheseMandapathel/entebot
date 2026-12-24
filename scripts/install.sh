@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Ente on macOS or Linux, for the current user (no root needed):
+# Install KochuKunj on macOS or Linux, for the current user (no root needed):
 #
 #   curl -fsSL https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.sh | sh
 #
@@ -62,7 +62,7 @@ stop_service() {
 }
 
 if [ "$UNINSTALL" = 1 ]; then
-  say "Removing Ente"
+  say "Removing KochuKunj"
   stop_service
   rm -f "$BIN/ente" "$UNIT" "$PLIST"
   rm -rf "$SHARE/web"
@@ -105,7 +105,7 @@ say "Installed $BIN/ente"
 
 if [ ! -f "$CONF/env" ]; then
   cat > "$CONF/env" <<'ENV'
-# Settings for the Ente service (one NAME=value per line). See `ente help`.
+# Settings for the KochuKunj service (one NAME=value per line). See `ente help`.
 #ENTE_BIND=127.0.0.1:8787
 #ENTE_ACCOUNT_URL=https://account.example.com
 #ENTE_SIGNAL_URL=wss://signal.example.com
@@ -118,7 +118,7 @@ if [ "$SERVICE" = 1 ] && [ "$OS" = linux ] && command -v systemctl >/dev/null 2>
   mkdir -p "$(dirname "$UNIT")"
   cat > "$UNIT" <<UNITFILE
 [Unit]
-Description=Ente agent workspace
+Description=KochuKunj agent workspace
 After=network-online.target
 
 [Service]
@@ -154,13 +154,13 @@ PLISTFILE
   started=1
   say "Running as a launchd agent (log: $SHARE/ente.log)"
 elif [ "$SERVICE" = 1 ]; then
-  say "No systemd user session here: start Ente yourself with: ente serve"
+  say "No systemd user session here: start KochuKunj yourself with: ente serve"
 fi
 
 if [ "$started" = 1 ]; then
   i=0
   until fetch "$URL_FILE/api/agents" "$TMP/ping" 2>/dev/null; do
-    i=$((i + 1)); [ "$i" -ge 20 ] && { say "Ente is starting; if $URL_FILE does not open, check the log"; break; }
+    i=$((i + 1)); [ "$i" -ge 20 ] && { say "KochuKunj is starting; if $URL_FILE does not open, check the log"; break; }
     sleep 0.5
   done
 fi
@@ -168,7 +168,7 @@ fi
 case ":$PATH:" in *":$BIN:"*) ;; *) say "Add $BIN to your PATH to use the ente command: export PATH=\"$BIN:\$PATH\"" ;; esac
 cat <<MSG
 
-  Ente is installed. Open $URL_FILE in your browser.
+  KochuKunj is installed. Open $URL_FILE in your browser.
 
   Next: add a model key (menu → Providers and keys), or pick "Ollama (local models)"
   when you create an agent. Pair your phone from the menu → Pair phone.

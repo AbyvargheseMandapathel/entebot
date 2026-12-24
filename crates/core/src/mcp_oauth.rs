@@ -2,7 +2,7 @@
 //!
 //! 1. Find the authorization server: the MCP server's protected-resource metadata (RFC 9728), or, for
 //!    servers on the older spec, the server's own origin.
-//! 2. Read its metadata (RFC 8414) and register Ente as a client (RFC 7591), with a loopback redirect.
+//! 2. Read its metadata (RFC 8414) and register KochuKunj as a client (RFC 7591), with a loopback redirect.
 //! 3. The user signs in in their browser; the redirect comes back to this computer with a code.
 //! 4. Swap the code (and the PKCE verifier) for tokens. They are kept in the vault and refreshed when old.
 use base64::Engine as _;
@@ -109,7 +109,7 @@ pub async fn start(connector: &str, mcp_url: &str, redirect_uri: &str) -> anyhow
     let token_ep = meta["token_endpoint"].as_str().unwrap_or_default().to_string();
     let reg_ep = meta["registration_endpoint"].as_str().ok_or_else(|| anyhow::anyhow!("this server does not let new apps register for sign-in. It may need an API key instead."))?;
     let reg: Value = client().post(reg_ep).json(&serde_json::json!({
-        "client_name": "Ente", "redirect_uris": [redirect_uri], "grant_types": ["authorization_code", "refresh_token"],
+        "client_name": "KochuKunj", "redirect_uris": [redirect_uri], "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"], "token_endpoint_auth_method": "none",
     })).send().await?.error_for_status().map_err(|e| anyhow::anyhow!("could not register with the sign-in server: {e}"))?.json().await?;
     let client_id = reg["client_id"].as_str().ok_or_else(|| anyhow::anyhow!("the sign-in server gave no client id"))?.to_string();

@@ -1,4 +1,4 @@
-# Ente Remote services behind automatic HTTPS. See README.md in this folder.
+# KochuKunj Remote services behind automatic HTTPS. See README.md in this folder.
 #   cp .env.example .env   (fill it in)
 #   docker compose up -d --build
 name: ente-remote

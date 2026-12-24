@@ -1,11 +1,11 @@
-# Set up Ente with your coding agent
+# Set up KochuKunj with your coding agent
 
 Paste everything below the line into Claude Code, Codex, Cursor or any coding agent that can run commands
-on your computer. It installs Ente, checks it works and helps you make your first agent.
+on your computer. It installs KochuKunj, checks it works and helps you make your first agent.
 
 ---
 
-You are installing **Ente** (github.com/AbyvargheseMandapathel/entebot), an app that runs AI agents on this
+You are installing **KochuKunj** (github.com/AbyvargheseMandapathel/entebot), an app that runs AI agents on this
 computer, on this machine for me. Follow these steps in order. Ask me before anything that needs admin rights,
 and stop and show me the error if a step fails: do not work around a failed step.
 
@@ -21,7 +21,7 @@ and stop and show me the error if a step fails: do not work around a failed step
 3. **Choose a model.** Ask me which I want to use:
    - **Ollama (local, free):** check `ollama list`. If Ollama is missing, tell me to install it from ollama.com.
      If there are no models, run `ollama pull llama3.2`.
-   - **A provider with a key** (Anthropic, OpenAI, Gemini, Groq…): tell me to open Ente and paste the key
+   - **A provider with a key** (Anthropic, OpenAI, Gemini, Groq…): tell me to open KochuKunj and paste the key
      under menu → Providers and keys. **Never ask me for the key in this chat, and never write it to a file.**
 
 4. **Make a first agent.** `POST http://127.0.0.1:8787/api/agents` with JSON:

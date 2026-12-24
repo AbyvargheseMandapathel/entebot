@@ -82,7 +82,7 @@ class _AppLockState extends State<AppLock> with WidgetsBindingObserver {
   Future<void> _unlock() async {
     if (_busy) return;
     _busy = true;
-    final ok = await LockSettings.authenticate('Unlock Ente');
+    final ok = await LockSettings.authenticate('Unlock KochuKunj');
     // Let the lifecycle events from the prompt settle before watching again.
     await Future<void>.delayed(const Duration(milliseconds: 600));
     _busy = false;
@@ -101,7 +101,7 @@ class _AppLockState extends State<AppLock> with WidgetsBindingObserver {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Mascot(size: 96, mood: Mood.sleepy),
             const SizedBox(height: 20),
-            Text('Ente is locked', style: t.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+            Text('KochuKunj is locked', style: t.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Text('Use your fingerprint, face or phone PIN to open it.', textAlign: TextAlign.center, style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant)),
             const SizedBox(height: 24),
@@ -136,7 +136,7 @@ class LockSettingsScreen extends StatelessWidget {
         valueListenable: LockSettings.enabled,
         builder: (context, on, _) => ListView(children: [
           SwitchListTile(
-            title: const Text('Lock Ente'),
+            title: const Text('Lock KochuKunj'),
             subtitle: const Text('Ask for your fingerprint, face or phone PIN before the app opens'),
             value: on,
             onChanged: (v) => _toggle(context, v),

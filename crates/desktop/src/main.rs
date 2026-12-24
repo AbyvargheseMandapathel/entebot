@@ -46,13 +46,13 @@ fn main() {
             std::thread::spawn(move || {
                 tokio::runtime::Runtime::new().unwrap().block_on(async move {
                     rt2.start_scheduler();
-                    remote.start(); // reconnects phones if this computer is signed in to Ente Remote
+                    remote.start(); // reconnects phones if this computer is signed in to KochuKunj Remote
                     let l = tokio::net::TcpListener::from_std(listener).unwrap();
                     entebot_server::serve(l, router).await;
                 });
             });
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(format!("http://127.0.0.1:{port}").parse()?))
-                .title("Ente")
+                .title("KochuKunj")
                 // The page's own splash covers loading; this keeps the window from flashing white first.
                 .background_color(tauri::window::Color(10, 10, 11, 255))
                 .inner_size(1100.0, 760.0)
@@ -61,5 +61,5 @@ fn main() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running Ente");
+        .expect("error while running KochuKunj");
 }

@@ -26,7 +26,7 @@ const Link = ({ href, children }: { href: string; children: React.ReactNode }) =
       // A page an agent made opens full screen in the app.
       const page = pageIdFrom(href);
       if (page && (href.startsWith("/") || href.startsWith(location.origin))) { openPage(page); return; }
-      // Shift-click opens the system browser; a plain click shows the page in Ente's browser panel.
+      // Shift-click opens the system browser; a plain click shows the page in KochuKunj's browser panel.
       if (e.shiftKey) void fetch("/api/open-url", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: href }) });
       else actions.openLink(href);
     }}>{children}</a>;

@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 pub const DIR_IN_WORKSPACE: &str = ".agents/skills";
-const MARKER: &str = ".ente-skill"; // marks copies Ente manages, so it never deletes a folder the agent made
+const MARKER: &str = ".ente-skill"; // marks copies KochuKunj manages, so it never deletes a folder the agent made
 const MAX_FILES: usize = 300;
 const MAX_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_SKILL_MD: usize = 200_000;
@@ -122,7 +122,7 @@ pub fn import(lib: &Path, src: &Path) -> anyhow::Result<String> {
     Ok(slug)
 }
 
-/// Make the agent's workspace hold exactly its enabled skills (only folders Ente put there are removed).
+/// Make the agent's workspace hold exactly its enabled skills (only folders KochuKunj put there are removed).
 pub fn sync(lib: &Path, workspace: &Path, enabled: &[String]) -> anyhow::Result<()> {
     let target = workspace.join(DIR_IN_WORKSPACE);
     if let Ok(rd) = std::fs::read_dir(&target) {
@@ -138,7 +138,7 @@ pub fn sync(lib: &Path, workspace: &Path, enabled: &[String]) -> anyhow::Result<
         if dst.exists() && !dst.join(MARKER).exists() { continue; } // the agent's own folder of that name wins
         if dst.exists() { std::fs::remove_dir_all(&dst)?; }
         copy_tree(&src, &dst, &mut 0, &mut 0)?;
-        std::fs::write(dst.join(MARKER), "Managed by Ente: edit the skill in Ente, changes here are replaced.\n")?;
+        std::fs::write(dst.join(MARKER), "Managed by KochuKunj: edit the skill in KochuKunj, changes here are replaced.\n")?;
     }
     Ok(())
 }
@@ -164,7 +164,7 @@ const AGENT_DIRS: &[(&str, &str)] = &[
 #[derive(Clone, Debug, Serialize)]
 pub struct Found { pub slug: String, pub name: String, pub description: String, pub path: String, pub source: String, pub in_library: bool }
 
-/// Skills on this computer outside Ente's library (from agent CLIs' own folders), for one-click import.
+/// Skills on this computer outside KochuKunj's library (from agent CLIs' own folders), for one-click import.
 pub fn found(home: &Path, lib: &Path) -> Vec<Found> {
     let have: Vec<String> = list(lib).into_iter().map(|s| s.slug).collect();
     let mut out: Vec<Found> = Vec::new();

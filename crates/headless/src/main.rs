@@ -1,8 +1,8 @@
-//! `ente`: Ente without a window, for Linux servers and VMs. Agents run here; you drive them from the
-//! phone app (Ente Remote) or, through an SSH tunnel, from a browser.
+//! `ente`: KochuKunj without a window, for Linux servers and VMs. Agents run here; you drive them from the
+//! phone app (KochuKunj Remote) or, through an SSH tunnel, from a browser.
 //!
 //!   ente serve                 run the service (what systemd starts)
-//!   ente signin --email you@x  sign this machine in to Ente Remote (asks for the emailed code)
+//!   ente signin --email you@x  sign this machine in to KochuKunj Remote (asks for the emailed code)
 //!   ente pair                  show a QR code in the terminal for the phone to scan
 //!   ente status | devices | revoke <id> | signout
 //!
@@ -36,7 +36,7 @@ fn run(cmd: &str, o: Opts) -> anyhow::Result<()> {
 }
 
 const HELP: &str = "\
-ente: Ente without a window, controlled from your phone.
+ente: KochuKunj without a window, controlled from your phone.
 
 Usage:
   ente serve [--bind ADDR] [--data DIR] [--web DIR]
@@ -52,7 +52,7 @@ Environment:
   ENTE_BIND        listen address for `serve` (default 127.0.0.1:8787)
   ENTE_URL         where the other commands find the service (default http://127.0.0.1:8787)
   ENTE_MASTER_KEY  vault secret; without it one is kept in DATA/master.key (mode 0600)
-  ENTE_ACCOUNT_URL, ENTE_SIGNAL_URL  Ente Remote servers
+  ENTE_ACCOUNT_URL, ENTE_SIGNAL_URL  KochuKunj Remote servers
 ";
 
 struct Opts(Vec<String>);
@@ -76,7 +76,7 @@ impl Opts {
 fn data_dir(o: &Opts) -> anyhow::Result<PathBuf> {
     if let Some(d) = o.get("data").or_else(|| std::env::var("ENTE_DATA_DIR").ok()) { return Ok(PathBuf::from(d)); }
     if let Some(x) = std::env::var_os("XDG_DATA_HOME").filter(|x| !x.is_empty()) { return Ok(PathBuf::from(x).join("ente")); }
-    // Windows has no HOME as a rule: keep data under %LOCALAPPDATA%\Ente, beside where the installer puts Ente.
+    // Windows has no HOME as a rule: keep data under %LOCALAPPDATA%\Ente, beside where the installer puts KochuKunj.
     if cfg!(windows) { if let Some(x) = std::env::var_os("LOCALAPPDATA").filter(|x| !x.is_empty()) { return Ok(PathBuf::from(x).join("Ente").join("data")); } }
     let home = std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME is not set; pass --data DIR"))?;
     Ok(PathBuf::from(home).join(".local/share/ente"))
@@ -130,7 +130,7 @@ fn serve(o: Opts) -> anyhow::Result<()> {
         let addr = listener.local_addr()?;
         rt.set_mcp_base(format!("http://127.0.0.1:{}", addr.port()));
         rt.start_scheduler();
-        remote.start(); // reconnects phones if this machine is signed in to Ente Remote
+        remote.start(); // reconnects phones if this machine is signed in to KochuKunj Remote
 
         println!("ente {} running", env!("CARGO_PKG_VERSION"));
         println!("  data   {}", data.display());
@@ -143,7 +143,7 @@ fn serve(o: Opts) -> anyhow::Result<()> {
             println!("  WARNING: listening on {addr}. The local API has no login: anyone who can reach this port controls your agents.");
             println!("           Prefer the default 127.0.0.1 and an SSH tunnel: ssh -L 8787:127.0.0.1:8787 this-vm");
         }
-        println!("Next: `ente signin --email you@example.com`, then `ente pair` and scan the code with the Ente app.");
+        println!("Next: `ente signin --email you@example.com`, then `ente pair` and scan the code with the KochuKunj app.");
 
         tokio::select! {
             _ = entebot_server::serve(listener, router) => {}
@@ -175,7 +175,7 @@ impl Api {
     async fn call(&self, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> anyhow::Result<serde_json::Value> {
         let mut req = self.http.request(method, format!("{}{path}", self.base));
         if let Some(b) = body { req = req.json(&b); }
-        let res = req.send().await.map_err(|_| anyhow::anyhow!("the Ente service is not running at {} (start it with `ente serve` or `systemctl --user start ente`)", self.base))?;
+        let res = req.send().await.map_err(|_| anyhow::anyhow!("the KochuKunj service is not running at {} (start it with `ente serve` or `systemctl --user start ente`)", self.base))?;
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
         if !status.is_success() { anyhow::bail!("{}", if text.is_empty() { status.to_string() } else { text }); }
@@ -228,7 +228,7 @@ async fn client(cmd: &str, o: Opts) -> anyhow::Result<()> {
             let r = api.post("/api/remote/pair", serde_json::json!({})).await?;
             let url = r["url"].as_str().ok_or_else(|| anyhow::anyhow!("no pairing link in the reply"))?;
             println!("{}", terminal_qr(url, o.has("light"))?);
-            println!("Scan this with the Ente app on your phone, or paste the link:\n  {url}");
+            println!("Scan this with the KochuKunj app on your phone, or paste the link:\n  {url}");
             println!("The code expires in {} seconds.", r["expires_in"].as_u64().unwrap_or(120));
         }
         "devices" => {

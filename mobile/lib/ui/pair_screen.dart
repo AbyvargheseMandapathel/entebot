@@ -38,9 +38,9 @@ class _PairScreenState extends State<PairScreen> {
         child: ListView(padding: const EdgeInsets.fromLTRB(20, 24, 20, 24), children: [
           Center(child: Mascot(size: 120, mood: _busy ? Mood.thinking : _error != null ? Mood.worried : Mood.happy)),
           const SizedBox(height: 16),
-          Text("Hi, I'm Ente!", textAlign: TextAlign.center, style: t.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+          Text("Hi, I'm KochuKunj!", textAlign: TextAlign.center, style: t.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
-          Text("Let's connect to your desktop.\nOpen Ente there, then Menu → Pair phone, and scan the code.",
+          Text("Let's connect to your desktop.\nOpen KochuKunj there, then Menu → Pair phone, and scan the code.",
               textAlign: TextAlign.center, style: t.textTheme.bodyLarge?.copyWith(color: t.colorScheme.onSurfaceVariant)),
           const SizedBox(height: 24),
           if (_scan)

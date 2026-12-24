@@ -1,15 +1,15 @@
-# Ente as a per-user service. Installed by deploy/linux/install.sh into ~/.config/systemd/user/.
+# KochuKunj as a per-user service. Installed by deploy/linux/install.sh into ~/.config/systemd/user/.
 #   systemctl --user enable --now ente
 #   journalctl --user -u ente -f
 # To keep it running after you log out of the VM: sudo loginctl enable-linger $USER
 [Unit]
-Description=Ente agent workspace (headless, controlled from the phone app)
+Description=KochuKunj agent workspace (headless, controlled from the phone app)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 ExecStart=%h/.local/bin/ente serve
-# Ente Remote servers, the listen address and other settings go here (see `ente help`).
+# KochuKunj Remote servers, the listen address and other settings go here (see `ente help`).
 EnvironmentFile=-%h/.config/ente/env
 Restart=on-failure
 RestartSec=3

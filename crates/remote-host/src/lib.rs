@@ -1,4 +1,4 @@
-//! Desktop side of Ente Remote. One outbound connection to Signal; for each phone that joins:
+//! Desktop side of KochuKunj Remote. One outbound connection to Signal; for each phone that joins:
 //! mutual authentication, an end-to-end encrypted channel, then allowlisted RPC into the local
 //! API and a stream of runtime events. Nothing listens on the network.
 //!

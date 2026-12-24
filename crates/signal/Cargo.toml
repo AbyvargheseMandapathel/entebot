@@ -3,7 +3,7 @@ name = "ente-signal"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Ente signaling server: checks tickets and relays setup messages between a host and its phones. No database."
+description = "KochuKunj signaling server: checks tickets and relays setup messages between a host and its phones. No database."
 
 [dependencies]
 ente-remote = { path = "../remote" }

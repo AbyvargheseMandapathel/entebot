@@ -1,9 +1,9 @@
 //! Connectors: MCP servers the user adds once and switches on per agent.
 //!
-//! Ente is the MCP client. It connects to each connector itself (HTTP or a local command on stdio)
-//! and offers the tools through the agent's own Ente MCP endpoint (see `browser::handle_mcp`), so every
+//! KochuKunj is the MCP client. It connects to each connector itself (HTTP or a local command on stdio)
+//! and offers the tools through the agent's own KochuKunj MCP endpoint (see `browser::handle_mcp`), so every
 //! backend gets them the same way, every call goes through the policy engine and the audit log, and
-//! secrets (headers, environment variables) stay in Ente's vault instead of being handed to the agent CLI.
+//! secrets (headers, environment variables) stay in KochuKunj's vault instead of being handed to the agent CLI.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -24,7 +24,7 @@ pub const MAX_CONNECTORS: usize = 50;
 pub struct Connector {
     pub id: String,
     pub name: String,
-    /// "http" (a URL) or "stdio" (a command Ente starts).
+    /// "http" (a URL) or "stdio" (a command KochuKunj starts).
     pub kind: String,
     #[serde(default)]
     pub url: String,

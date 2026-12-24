@@ -1,4 +1,4 @@
-//! The Ente signaling service. Configuration comes from the environment; it listens on plain HTTP/WebSocket
+//! The KochuKunj signaling service. Configuration comes from the environment; it listens on plain HTTP/WebSocket
 //! and expects a TLS-terminating proxy in front of it. It has no database: keys and the revoked list are
 //! fetched from the account service and refreshed every minute. Until the first sync it refuses every ticket.
 use ente_remote::ticket::{Jwks, TicketVerifier};

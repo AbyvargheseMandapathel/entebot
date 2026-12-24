@@ -1,4 +1,4 @@
-# Ente Bot PRD: implementation status
+# KochuKunj Bot PRD: implementation status
 
 Principle: the model proposes, the policy engine authorizes, the runtime executes.
 

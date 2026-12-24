@@ -1,5 +1,5 @@
 name: release
-# Push a tag like v0.2.0 to publish Ente for every system. The installers (scripts/install.sh,
+# Push a tag like v0.2.0 to publish KochuKunj for every system. The installers (scripts/install.sh,
 # scripts/install.ps1) download from the latest release, so a tag is what ships a new version.
 on:
   push:

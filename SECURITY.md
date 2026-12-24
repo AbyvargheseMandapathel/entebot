@@ -1,6 +1,6 @@
 # Security policy
 
-Ente runs agents that can read and write files on your machine, so please report problems privately.
+KochuKunj runs agents that can read and write files on your machine, so please report problems privately.
 Use GitHub's **Report a vulnerability** (Security tab) on this repository instead of a public issue.
 
 Design notes: the server binds to loopback only and has no authentication yet, so do not expose it

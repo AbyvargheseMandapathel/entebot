@@ -1,4 +1,4 @@
-//! Connectors end to end: a fake MCP server over HTTP, reached through an agent's Ente MCP endpoint.
+//! Connectors end to end: a fake MCP server over HTTP, reached through an agent's KochuKunj MCP endpoint.
 use axum::{http::header, response::IntoResponse, routing::post, Json, Router};
 use ente_core::{browser::handle_mcp, mcp::Connector, provider::Provider, runtime::Runtime, store::Store};
 use serde_json::{json, Value};

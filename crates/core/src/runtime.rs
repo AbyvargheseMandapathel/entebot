@@ -189,7 +189,7 @@ impl Runtime {
 
     /// The browser came back with a code: save the tokens. Returns the connector's name.
     pub async fn oauth_finish(&self, state: &str, code: &str) -> anyhow::Result<String> {
-        let p = self.oauth_pending.lock().unwrap().remove(state).ok_or_else(|| anyhow::anyhow!("this sign-in link is unknown or too old; start again from Ente"))?;
+        let p = self.oauth_pending.lock().unwrap().remove(state).ok_or_else(|| anyhow::anyhow!("this sign-in link is unknown or too old; start again from KochuKunj"))?;
         let k = self.store.connector(&p.connector).ok_or_else(|| anyhow::anyhow!("the connector was deleted"))?;
         let t = crate::mcp_oauth::finish(&p, code).await?;
         self.store.set_secret(&crate::mcp_oauth::vault_id(&k.id), &serde_json::to_string(&t)?)?;
@@ -249,7 +249,7 @@ impl Runtime {
             let Some(tool) = tools.iter().find(|t| crate::mcp::exposed(&k.name, t["name"].as_str().unwrap_or("")) == name) else { continue };
             let real = tool["name"].as_str().unwrap_or("").to_string();
             let risk = crate::mcp::risk(tool);
-            // An ACP agent at "Ask first" asks the user itself; the others leave asking to Ente.
+            // An ACP agent at "Ask first" asks the user itself; the others leave asking to KochuKunj.
             let acp = backends::BACKENDS.iter().any(|b| b.id == agent.backend && b.protocol == "acp");
             let auto = if agent.access == "full" || (agent.access == "ask" && acp) { ente_policy::Risk::Medium } else { ente_policy::Risk::Low };
             let preview: String = args.to_string().chars().take(200).collect();
@@ -585,7 +585,7 @@ impl Runtime {
             let mut system = self.instructions_for(agent);
             if !system.is_empty() { system.push_str("\n\n"); }
             system.push_str("You work in your own workspace folder and can use tools to list, read and write files there. Files the user attaches are saved in the `attachments` folder of your workspace; images are also shown to you directly.");
-            if self.browser_on(agent) { system.push_str(" You can also browse the web with the browser_* tools: they open Ente's own browser panel. When you start a local server, give the plain URL instead of opening it."); }
+            if self.browser_on(agent) { system.push_str(" You can also browse the web with the browser_* tools: they open KochuKunj's own browser panel. When you start a local server, give the plain URL instead of opening it."); }
             let driver: Arc<dyn Driver> = Arc::new(crate::chat::ChatDriver::new(ep, system, agent.model.clone(), &all[..upto]).with_tools(crate::chat::ChatTools {
                 workspace: std::path::PathBuf::from(&agent.workspace), mcp_url: self.mcp_url_for(agent), browser: self.browser_on(agent),
                 extra: self.connector_tools(&agent.id).await,
@@ -757,10 +757,10 @@ impl Runtime {
         let sig = format!("{:x}", { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); sig_src.hash(&mut h); h.finish() });
         let changed = primary && !agent.session_id.is_empty() && self.store.setting(&sig_key).is_some_and(|s| s != sig);
         if primary { let _ = self.store.set_setting(&sig_key, &sig); }
-        let mut prefix = if changed { format!("[Ente: your instructions or skills changed. From now on:]\n{setup}") } else { setup };
+        let mut prefix = if changed { format!("[KochuKunj: your instructions or skills changed. From now on:]\n{setup}") } else { setup };
         if agent.browser && agent.backend != "claude-sdk" {
             if !prefix.is_empty() { prefix.push_str("\n\n"); }
-            prefix.push_str("You run inside Ente. To browse the web use the browser tools: they open Ente's own browser panel. Never launch the system browser or a shell command to open a page. When you start a local server or finish a page, give the plain URL in your reply instead of opening it; the user clicks it.");
+            prefix.push_str("You run inside KochuKunj. To browse the web use the browser tools: they open KochuKunj's own browser panel. Never launch the system browser or a shell command to open a page. When you start a local server or finish a page, give the plain URL in your reply instead of opening it; the user clicks it.");
         }
         // API providers already have all of this in their system prompt (and keep no session id).
         let api = backends::BACKENDS.iter().any(|b| b.id == agent.backend && b.protocol == "api");

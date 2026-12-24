@@ -1,7 +1,7 @@
-// Ente's Claude sidecar. Runs one Claude Agent SDK session per Ente agent, signed in with the user's
-// own Claude account, and talks to Ente over JSON lines on stdio. It is deliberately isolated from the
+// KochuKunj's Claude sidecar. Runs one Claude Agent SDK session per KochuKunj agent, signed in with the user's
+// own Claude account, and talks to KochuKunj over JSON lines on stdio. It is deliberately isolated from the
 // user's Claude Code setup: no user MCP servers, no user/project settings, no scheduling tools.
-// Every permission question goes to Ente (its policy engine and the user); nothing is decided here.
+// Every permission question goes to KochuKunj (its policy engine and the user); nothing is decided here.
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import readline from "node:readline";
@@ -17,11 +17,11 @@ try {
   process.exit(2);
 }
 
-// Claude's own scheduling, agent-spawning and host-integration tools: Ente is the host here.
+// Claude's own scheduling, agent-spawning and host-integration tools: KochuKunj is the host here.
 const DISALLOWED = ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "ListAgents", "Workflow",
   "PushNotification", "ReportFindings", "DesignSync"];
 const BROWSER_PREFIX = "mcp__ente-browser__";
-const NOTE = "You run inside Ente. To browse the web use the browser_* tools: they open Ente's own browser panel. Never launch the system browser or a shell command to open a page. When asked to open several sites, open each in its own browser at once by passing a different `browser` name (for example \"site1\", \"site2\") to browser_navigate, in the same turn. Never ask the user to say \"next\" or confirm between pages: just do all of them.";
+const NOTE = "You run inside KochuKunj. To browse the web use the browser_* tools: they open KochuKunj's own browser panel. Never launch the system browser or a shell command to open a page. When asked to open several sites, open each in its own browser at once by passing a different `browser` name (for example \"site1\", \"site2\") to browser_navigate, in the same turn. Never ask the user to say \"next\" or confirm between pages: just do all of them.";
 
 const URLNOTE = " When you start a local server or finish a page, do NOT open it in any browser (no start/open/xdg-open commands). Just give the plain URL (for example http://127.0.0.1:8000) in your reply; the user clicks it.";
 
@@ -36,7 +36,7 @@ function ask(tool, input) {
   return new Promise((resolve) => pending.set(id, resolve));
 }
 
-const REMIND = "\n\n[Ente: if I ask for several sites, open each at once in its own named browser (browser_navigate with a different `browser` name each) and do not ask me to say next.]";
+const REMIND = "\n\n[KochuKunj: if I ask for several sites, open each at once in its own named browser (browser_navigate with a different `browser` name each) and do not ask me to say next.]";
 async function turn(m) {
   abort = new AbortController();
   let session = m.resume || "", text = "";
@@ -50,14 +50,14 @@ async function turn(m) {
     permissionMode: "default",
     persistSession: true,
     disallowedTools: DISALLOWED,
-    // Ente's policy engine already authorizes every browser call inside the MCP endpoint, so skip the
+    // KochuKunj's policy engine already authorizes every browser call inside the MCP endpoint, so skip the
     // SDK's own approval step for them (it can refuse a repeated call after an interruption).
     ...(m.mcp_url ? { allowedTools: ["mcp__ente-browser"] } : {}),
     abortController: abort,
     includePartialMessages: true,     // stream the reply as it is written
     mcpServers: m.mcp_url ? { "ente-browser": { type: "http", url: m.mcp_url, alwaysLoad: true } } : {},
     canUseTool: async (tool, input, { signal }) => {
-      // Browser calls are authorized by Ente's policy engine inside the MCP endpoint itself.
+      // Browser calls are authorized by KochuKunj's policy engine inside the MCP endpoint itself.
       if (tool.startsWith(BROWSER_PREFIX)) return { behavior: "allow", updatedInput: input };
       const verdict = ask(tool, input);
       const aborted = new Promise((r) => signal?.addEventListener("abort", () => r({ allow: false, message: "cancelled" })));

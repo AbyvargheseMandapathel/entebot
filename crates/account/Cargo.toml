@@ -3,7 +3,7 @@ name = "ente-account"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Ente account service: email sign-in, host directory, QR pairing, devices, ticket signing"
+description = "KochuKunj account service: email sign-in, host directory, QR pairing, devices, ticket signing"
 
 [dependencies]
 ente-remote = { path = "../remote" }

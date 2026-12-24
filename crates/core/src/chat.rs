@@ -81,9 +81,9 @@ impl Endpoint {
     }
 }
 
-/// What an API agent may touch: its own workspace folder, and the browser through Ente's MCP endpoint.
+/// What an API agent may touch: its own workspace folder, and the browser through KochuKunj's MCP endpoint.
 #[derive(Clone)]
-/// `mcp_url`: the agent's Ente MCP endpoint. `browser`: offer the browser tools. `extra`: connector tools
+/// `mcp_url`: the agent's KochuKunj MCP endpoint. `browser`: offer the browser tools. `extra`: connector tools
 /// (MCP tool definitions) that run through the same endpoint.
 pub struct ChatTools { pub workspace: std::path::PathBuf, pub mcp_url: Option<String>, pub browser: bool, pub extra: Vec<Value> }
 
@@ -105,7 +105,7 @@ pub struct ChatDriver {
     no_tools: AtomicBool,
 }
 
-/// Call a tool on the agent's Ente MCP endpoint and flatten the result to text.
+/// Call a tool on the agent's KochuKunj MCP endpoint and flatten the result to text.
 async fn mcp_call(url: &str, name: &str, args: &Value) -> anyhow::Result<String> {
     let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
     let v: Value = reqwest::Client::new().post(url).json(&body).timeout(std::time::Duration::from_secs(300)).send().await?.json().await?;
@@ -332,7 +332,7 @@ impl ChatDriver {
                     if ctx.access == "ask" && !matches!(risk, ente_policy::Risk::Low) && !ask(title).await { return Ok("The user declined this action.".into()); }
                     mcp_call(url, n, args).await
                 }
-                // Connector tools: Ente's MCP endpoint asks the policy engine (and the user) before it runs them.
+                // Connector tools: KochuKunj's MCP endpoint asks the policy engine (and the user) before it runs them.
                 n if t.extra.iter().any(|x| x["name"] == n) => {
                     let Some(url) = &t.mcp_url else { anyhow::bail!("connectors are not available") };
                     mcp_call(url, n, args).await

@@ -1,4 +1,4 @@
-# Builds the two Ente Remote services. Run from the repository root:
+# Builds the two KochuKunj Remote services. Run from the repository root:
 #   docker build -f deploy/Dockerfile --target account -t ente-account .
 #   docker build -f deploy/Dockerfile --target signal  -t ente-signal  .
 #   docker build -f deploy/Dockerfile --target headless -t ente .   (agents host, controlled from the phone)
@@ -27,7 +27,7 @@ EXPOSE 8789
 HEALTHCHECK --interval=30s --timeout=3s CMD curl -fs http://127.0.0.1:8789/healthz || exit 1
 CMD ["ente-signal"]
 
-# Ente itself, without a window: run agents in a container and drive them from the phone app.
+# KochuKunj itself, without a window: run agents in a container and drive them from the phone app.
 # Node is included because most agent CLIs are installed with npm.
 FROM node:22-bookworm-slim AS headless
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git && rm -rf /var/lib/apt/lists/* \

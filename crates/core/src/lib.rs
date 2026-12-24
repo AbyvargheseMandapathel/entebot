@@ -57,7 +57,7 @@ pub struct Agent {
     pub model: String,
     /// The agent's own working folder.
     pub workspace: String,
-    /// Whether the agent may use Ente's built-in browser (opt-in per agent).
+    /// Whether the agent may use KochuKunj's built-in browser (opt-in per agent).
     pub browser: bool,
     /// ACP session id, kept so the agent resumes its context after a restart.
     pub session_id: String,

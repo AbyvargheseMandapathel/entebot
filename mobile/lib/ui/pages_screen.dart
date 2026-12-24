@@ -27,7 +27,7 @@ class _PagesScreenState extends State<PagesScreen> {
       if (!mounted) return;
       setState(() {
         _pages = r.ok ? (r.body as List).cast<Map<String, dynamic>>() : const [];
-        _error = r.ok ? null : 'Pages need a newer Ente on your desktop (${r.status}).';
+        _error = r.ok ? null : 'Pages need a newer KochuKunj on your desktop (${r.status}).';
       });
     } on RemoteException catch (e) {
       if (mounted) setState(() => _error = e.message);

@@ -24,7 +24,7 @@ struct UsageQuery { days: Option<i64>, tz: Option<i64>, agent: Option<String> }
 async fn usage(State(rt): State<App>, axum::extract::Query(q): axum::extract::Query<UsageQuery>) -> impl IntoResponse {
     Json(ente_core::usage::summary(&rt.store, q.days.unwrap_or(30), q.tz.unwrap_or(0), q.agent.as_deref().filter(|a| !a.is_empty())))
 }
-/// This computer's CPU, memory and disk (the disk that holds Ente's data), for the Usage screen's meter.
+/// This computer's CPU, memory and disk (the disk that holds KochuKunj's data), for the Usage screen's meter.
 async fn machine(State(rt): State<App>) -> impl IntoResponse {
     let dir = rt.workspaces.clone();
     let v = tokio::task::spawn_blocking(move || {

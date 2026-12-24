@@ -10,11 +10,11 @@ pub const NAMES: [&str; 3] = ["get_my_settings", "update_my_settings", "get_usag
 
 pub fn tools() -> Vec<Value> {
     vec![
-        json!({"name":"get_my_settings","description":"Your own settings in Ente (name, model, skills, connectors, browser), and the models, skills and connectors you could switch to. Call this before update_my_settings when the user asks to change one of them.",
+        json!({"name":"get_my_settings","description":"Your own settings in KochuKunj (name, model, skills, connectors, browser), and the models, skills and connectors you could switch to. Call this before update_my_settings when the user asks to change one of them.",
             "inputSchema":{"type":"object","properties":{}}}),
-        json!({"name":"get_usage","description":"Ente's usage stats: model calls, input and output tokens, cost (where the backend reports it) and time, per agent, per model and per day. Use it when the user asks about usage, tokens or spend; show it as a table, and a chart when that helps.",
+        json!({"name":"get_usage","description":"KochuKunj's usage stats: model calls, input and output tokens, cost (where the backend reports it) and time, per agent, per model and per day. Use it when the user asks about usage, tokens or spend; show it as a table, and a chart when that helps.",
             "inputSchema":{"type":"object","properties":{"days":{"type":"integer","description":"How many days back, default 30"},"tz":{"type":"integer","description":"The user's time zone in minutes east of UTC, default 0"}}}}),
-        json!({"name":"update_my_settings","description":"Change your own settings in Ente when the user asks you to, e.g. \"use Opus\" or \"turn on the pdf skill\". `model` may be a model id or part of its name (\"opus\"). A new model or name takes effect from the user's next message; tell them so. Access level and workspace cannot be changed here: send the user to the settings panel for those.",
+        json!({"name":"update_my_settings","description":"Change your own settings in KochuKunj when the user asks you to, e.g. \"use Opus\" or \"turn on the pdf skill\". `model` may be a model id or part of its name (\"opus\"). A new model or name takes effect from the user's next message; tell them so. Access level and workspace cannot be changed here: send the user to the settings panel for those.",
             "inputSchema":{"type":"object","properties":{
                 "model":{"type":"string","description":"Model id, or a word from its name"},
                 "name":{"type":"string","description":"Your new display name"},
@@ -22,7 +22,7 @@ pub fn tools() -> Vec<Value> {
                 "disable_skills":{"type":"array","items":{"type":"string"}},
                 "enable_connectors":{"type":"array","items":{"type":"string"},"description":"Connector ids to switch on"},
                 "disable_connectors":{"type":"array","items":{"type":"string"}},
-                "browser":{"type":"boolean","description":"Use Ente's built-in browser"}}}}),
+                "browser":{"type":"boolean","description":"Use KochuKunj's built-in browser"}}}}),
     ]
 }
 

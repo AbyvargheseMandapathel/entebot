@@ -11,8 +11,8 @@ const MAX_CHAIN: usize = 3;
 
 pub fn tools() -> Vec<Value> {
     vec![
-        json!({"name":"list_agents","description":"List the other agents in Ente you can hand a task to (name, id, what they are for).","inputSchema":{"type":"object","properties":{}}}),
-        json!({"name":"delegate_to_agent","description":"Hand a task to another Ente agent. It works on it in its own chat and its answer arrives back here later as a new message starting with \"[Reply from ...]\". Do not wait for it: carry on, or tell the user you are waiting. Give the whole task, since the other agent cannot see this conversation.",
+        json!({"name":"list_agents","description":"List the other agents in KochuKunj you can hand a task to (name, id, what they are for).","inputSchema":{"type":"object","properties":{}}}),
+        json!({"name":"delegate_to_agent","description":"Hand a task to another KochuKunj agent. It works on it in its own chat and its answer arrives back here later as a new message starting with \"[Reply from ...]\". Do not wait for it: carry on, or tell the user you are waiting. Give the whole task, since the other agent cannot see this conversation.",
             "inputSchema":{"type":"object","properties":{"agent":{"type":"string","description":"The agent's name or id"},"task":{"type":"string"}},"required":["agent","task"]}}),
     ]
 }

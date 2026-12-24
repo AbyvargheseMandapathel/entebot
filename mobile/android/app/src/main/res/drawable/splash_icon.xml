@@ -4,5 +4,5 @@
     <item android:width="288dp" android:height="288dp">
         <shape android:shape="rectangle"><solid android:color="@android:color/transparent" /></shape>
     </item>
-    <item android:width="150dp" android:height="150dp" android:gravity="center" android:drawable="@drawable/splash_logo" />
+    <item android:width="128dp" android:height="128dp" android:gravity="center" android:drawable="@drawable/splash_logo" />
 </layer-list>

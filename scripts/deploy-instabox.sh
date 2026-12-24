@@ -1,21 +1,21 @@
 #!/bin/sh
-# Deploy Ente to an Instabox cloud machine (instabox.sh) and connect your phone to it:
+# Deploy KochuKunj to an Instabox cloud machine (instabox.sh) and connect your phone to it:
 #
 #   sh scripts/deploy-instabox.sh --email you@example.com --account-url https://… --signal-url wss://…
 #
-# It creates a machine, installs Ente there with the one-line installer and runs it as a service on the
+# It creates a machine, installs KochuKunj there with the one-line installer and runs it as a service on the
 # machine's own 127.0.0.1: no port is published and there is no web address to protect. You use it from
-# the Ente phone app, which reaches it end to end encrypted through Ente Remote (the account and Signal
+# the KochuKunj phone app, which reaches it end to end encrypted through KochuKunj Remote (the account and Signal
 # servers in deploy/). The script signs the machine in (you type the emailed code here) and shows the QR
 # code to scan.
 #
 # Needs the Instabox CLI signed in (`npx instabox@latest sh`, or INSTABOX_API_KEY set for no browser).
 # Options (after `sh -s --` when piped):
-#   --email EMAIL        your Ente Remote account (required unless --remove)
+#   --email EMAIL        your KochuKunj Remote account (required unless --remove)
 #   --account-url URL    your account server  (or ENTE_ACCOUNT_URL)
 #   --signal-url URL     your Signal server   (or ENTE_SIGNAL_URL)
 #   --name NAME          machine name (default ente)
-#   --version vX.Y.Z     Ente release to install (default latest)
+#   --version vX.Y.Z     KochuKunj release to install (default latest)
 #   --pair               only show a new pairing QR code for an existing machine
 #   --remove             delete the machine
 set -eu
@@ -50,7 +50,7 @@ ENTE='$HOME/.local/bin/ente'
 on_box() { $IB exec "$NAME" -- sh -lc "$1"; }
 
 pair() {
-  say "Pairing code for your phone (open the Ente app → Pair, and scan it):"
+  say "Pairing code for your phone (open the KochuKunj app → Pair, and scan it):"
   on_box "$ENTE pair --light"
 }
 
@@ -59,10 +59,10 @@ case "$MODE" in
   pair) pair; exit 0 ;;
 esac
 
-[ -n "$EMAIL" ] || die "--email is needed: the Ente Remote account your phone uses"
-[ -n "$ACCOUNT_URL" ] && [ -n "$SIGNAL_URL" ] || die "--account-url and --signal-url are needed: your Ente Remote servers (see deploy/README.md)"
+[ -n "$EMAIL" ] || die "--email is needed: the KochuKunj Remote account your phone uses"
+[ -n "$ACCOUNT_URL" ] && [ -n "$SIGNAL_URL" ] || die "--account-url and --signal-url are needed: your KochuKunj Remote servers (see deploy/README.md)"
 
-# Runs once on the new machine. The installer checks the download's SHA-256 itself. Ente stays on 127.0.0.1.
+# Runs once on the new machine. The installer checks the download's SHA-256 itself. KochuKunj stays on 127.0.0.1.
 SETUP="$(mktemp)"
 trap 'rm -f "$SETUP"' EXIT
 cat > "$SETUP" <<SETUPFILE
@@ -82,17 +82,17 @@ if ! curl -fsS http://127.0.0.1:8787/api/agents >/dev/null 2>&1; then
 fi
 SETUPFILE
 
-say "Creating the Instabox machine $NAME and installing Ente on it"
+say "Creating the Instabox machine $NAME and installing KochuKunj on it"
 $IB create --name "$NAME" --setup-file "$SETUP"
 
-say "Waiting for Ente to start on the machine"
+say "Waiting for KochuKunj to start on the machine"
 i=0
 until on_box "curl -fsS http://127.0.0.1:8787/api/agents" >/dev/null 2>&1; do
-  i=$((i + 1)); [ "$i" -ge 30 ] && die "Ente did not start. Its log: $IB exec $NAME -- sh -lc 'cat ~/ente.log; journalctl --user -u ente -n 50'"
+  i=$((i + 1)); [ "$i" -ge 30 ] && die "KochuKunj did not start. Its log: $IB exec $NAME -- sh -lc 'cat ~/ente.log; journalctl --user -u ente -n 50'"
   sleep 2
 done
 
-say "Signing the machine in to Ente Remote as $EMAIL"
+say "Signing the machine in to KochuKunj Remote as $EMAIL"
 on_box "$ENTE signin --email '$EMAIL' --account-url '$ACCOUNT_URL' --signal-url '$SIGNAL_URL' --no-wait"
 printf 'Code from the email: '
 read -r CODE </dev/tty || die "no code typed"
@@ -102,11 +102,11 @@ pair
 
 cat <<MSG
 
-  Ente is running on Instabox ($NAME) with no public address: only your paired phone reaches it,
-  end to end encrypted. Use the Ente app.
+  KochuKunj is running on Instabox ($NAME) with no public address: only your paired phone reaches it,
+  end to end encrypted. Use the KochuKunj app.
 
   On the free plan the machine pauses after 30 idle minutes; start it again with: $IB start $NAME
   Another phone:  sh scripts/deploy-instabox.sh --name $NAME --pair
-  Update Ente:    $IB exec $NAME -- sh -lc 'curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sh'
+  Update KochuKunj:    $IB exec $NAME -- sh -lc 'curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sh'
   Remove:         sh scripts/deploy-instabox.sh --name $NAME --remove
 MSG

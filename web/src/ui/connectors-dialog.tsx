@@ -213,7 +213,7 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
               })}
               {shown.length === 0 && <p className="col-span-2 py-6 text-center text-[13px] text-ink3">Nothing matches. Use “Add your own” for any MCP server.</p>}
             </div>
-            <p className="text-[12px] leading-4 text-ink3">Sign in: opens the service in your browser; Ente keeps the sign-in in the encrypted vault. API key: paste a key from the service. Local ones run on this computer and need Node.js (npx) or uv (uvx).</p>
+            <p className="text-[12px] leading-4 text-ink3">Sign in: opens the service in your browser; KochuKunj keeps the sign-in in the encrypted vault. API key: paste a key from the service. Local ones run on this computer and need Node.js (npx) or uv (uvx).</p>
           </section>
         )}
 
@@ -231,7 +231,7 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
               : <Input value={draft.command} onChange={(e) => setDraft({ ...draft, command: e.target.value })} placeholder="npx -y @modelcontextprotocol/server-filesystem C:\notes" aria-label="Command" />}
             {draft.kind === "http"
               ? <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={draft.oauth} onChange={(e) => setDraft({ ...draft, oauth: e.target.checked })} />Sign in through the browser (OAuth)</label>
-              : <p className="text-[12px] leading-4 text-ink3">Ente starts this program on this computer and talks to it over stdin and stdout. Only add commands you trust.</p>}
+              : <p className="text-[12px] leading-4 text-ink3">KochuKunj starts this program on this computer and talks to it over stdin and stdout. Only add commands you trust.</p>}
             <div className="space-y-2">
               <div className="flex items-center">
                 <h3 className="flex-1 text-[11px] font-semibold uppercase tracking-[.08em] text-ink3">{draft.kind === "http" ? "Headers" : "Environment variables"}</h3>

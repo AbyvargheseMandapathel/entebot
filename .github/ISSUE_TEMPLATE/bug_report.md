@@ -9,4 +9,4 @@ labels: bug
 
 **Backend (Claude Code, Codex, ...) and its version**
 
-**OS and Ente version**
+**OS and KochuKunj version**

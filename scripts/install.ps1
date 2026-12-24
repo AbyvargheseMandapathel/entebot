@@ -1,4 +1,4 @@
-# Install Ente on Windows, for the current user (no admin needed):
+# Install KochuKunj on Windows, for the current user (no admin needed):
 #
 #   irm https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.ps1 | iex
 #
@@ -37,7 +37,7 @@ function Set-UserPath([bool]$add) {
 }
 
 if ($Uninstall) {
-  Say "Removing Ente"
+  Say "Removing KochuKunj"
   Stop-Ente
   Remove-Item $Startup -Force -ErrorAction SilentlyContinue
   Remove-Item $Exe, (Join-Path $Dir "web"), (Join-Path $Dir "LICENSE") -Recurse -Force -ErrorAction SilentlyContinue
@@ -46,7 +46,7 @@ if ($Uninstall) {
   return
 }
 
-$arch = if ([Environment]::Is64BitOperatingSystem) { "x64" } else { throw "Ente needs 64-bit Windows." }
+$arch = if ([Environment]::Is64BitOperatingSystem) { "x64" } else { throw "KochuKunj needs 64-bit Windows." }
 if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { Say "Windows on ARM: installing the x64 build (it runs under emulation)" }
 $Name = "ente-windows-$arch"
 $Base = if ($env:ENTE_DOWNLOAD_URL) { $env:ENTE_DOWNLOAD_URL.TrimEnd("/") }
@@ -86,11 +86,11 @@ if (-not $NoService) {
   foreach ($i in 1..20) {
     try { Invoke-WebRequest "$Url/api/agents" -UseBasicParsing -TimeoutSec 2 | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 500 }
   }
-  if ($up) { Say "Running in the background (and at every sign-in)" } else { Say "Ente is starting; if $Url does not open, run: ente serve" }
+  if ($up) { Say "Running in the background (and at every sign-in)" } else { Say "KochuKunj is starting; if $Url does not open, run: ente serve" }
 }
 
 Write-Host ""
-Write-Host "  Ente is installed. Open $Url in your browser."
+Write-Host "  KochuKunj is installed. Open $Url in your browser."
 Write-Host ""
 Write-Host "  Next: add a model key (menu -> Providers and keys), or pick 'Ollama (local models)'"
 Write-Host "  when you create an agent. Pair your phone from the menu -> Pair phone."

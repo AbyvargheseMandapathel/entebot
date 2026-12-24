@@ -64,7 +64,7 @@ export function RemoteDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const signal = f.signal || st?.signal_url || "";
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Pair phone" description="Use your agents from the Ente app on Android. Everything stays on this computer; the phone connects to it through an encrypted link.">
+    <Dialog open={open} onOpenChange={onOpenChange} title="Pair phone" description="Use your agents from the KochuKunj app on Android. Everything stays on this computer; the phone connects to it through an encrypted link.">
       <div className="space-y-5 px-5 py-4">
         {err && <p role="alert" className="text-[13px] text-danger">{err}</p>}
         {!st && <p className="text-[13px] text-ink3">Loading…</p>}
@@ -111,8 +111,8 @@ export function RemoteDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               <h3 className="text-[11px] font-semibold uppercase tracking-[.08em] text-ink3">Add a phone</h3>
               {pairing ? (
                 <div className="flex flex-col items-center gap-2">
-                  <img alt="Pairing code to scan with the Ente app" className="size-56 rounded-xl bg-white p-2" src={`data:image/svg+xml;utf8,${encodeURIComponent(pairing.svg)}`} />
-                  <p className="text-[12.5px] text-ink2">Open Ente on your phone and scan this. It works once and expires in {left}s.</p>
+                  <img alt="Pairing code to scan with the KochuKunj app" className="size-56 rounded-xl bg-white p-2" src={`data:image/svg+xml;utf8,${encodeURIComponent(pairing.svg)}`} />
+                  <p className="text-[12.5px] text-ink2">Open KochuKunj on your phone and scan this. It works once and expires in {left}s.</p>
                   <Button variant="ghost" onClick={() => setPairing(null)}>Cancel</Button>
                 </div>
               ) : (

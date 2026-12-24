@@ -1,7 +1,7 @@
-# Ente on Linux (servers and VMs)
+# KochuKunj on Linux (servers and VMs)
 
-Run Ente on a Linux machine with no screen, such as a cloud VM or a homelab box, and control its agents from
-the Ente phone app. The `ente` command is the same app without its window: agents, the policy engine, the
+Run KochuKunj on a Linux machine with no screen, such as a cloud VM or a homelab box, and control its agents from
+the KochuKunj phone app. The `ente` command is the same app without its window: agents, the policy engine, the
 audit log, scheduled tasks and phone access all work. The built-in browser for agents does not, because it
 needs a window.
 
@@ -20,7 +20,7 @@ The script needs Rust (`cargo`). It does not need root. It:
 - writes `~/.config/ente/env` for your settings
 - installs and starts a systemd user service called `ente`
 
-To keep Ente running after you log out:
+To keep KochuKunj running after you log out:
 
 ```sh
 sudo loginctl enable-linger $USER
@@ -28,7 +28,7 @@ sudo loginctl enable-linger $USER
 
 ## Pair your phone
 
-1. Put the Ente Remote server addresses in `~/.config/ente/env`:
+1. Put the KochuKunj Remote server addresses in `~/.config/ente/env`:
 
    ```sh
    ENTE_ACCOUNT_URL=https://account.example.com
@@ -48,7 +48,7 @@ The phone reaches the VM through the encrypted relay. You do not need to open an
 |---|---|
 | `ente serve` | Run the service in the foreground (systemd runs this) |
 | `ente status` | Sign-in state and the phone link |
-| `ente signin --email EMAIL` | Sign in to Ente Remote |
+| `ente signin --email EMAIL` | Sign in to KochuKunj Remote |
 | `ente pair` | Show a pairing QR code for a phone |
 | `ente devices` | List paired phones |
 | `ente revoke ID` | Remove a phone |

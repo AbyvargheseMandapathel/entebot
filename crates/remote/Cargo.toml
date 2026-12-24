@@ -3,7 +3,7 @@ name = "ente-remote"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Ente Remote: host and device identity, Team API framing and mutual authentication (transport-independent)"
+description = "KochuKunj Remote: host and device identity, Team API framing and mutual authentication (transport-independent)"
 
 [dependencies]
 ed25519-dalek = { version = "2", features = ["rand_core"] }

@@ -3,7 +3,7 @@ name = "ente-core"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Ente: local-first AI agent workspace"
+description = "KochuKunj: AI agent workspace"
 
 [dependencies]
 ente-policy = { path = "../policy" }

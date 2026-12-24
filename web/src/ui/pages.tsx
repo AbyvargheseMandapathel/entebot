@@ -51,7 +51,7 @@ export function PageView({ id, onClose, standalone }: { id: string; onClose?: ()
       <div className="min-h-0 flex-1 overflow-auto">
         {err && <p className="p-8 text-center text-[14px] text-ink3">{err}</p>}
         {p && p.kind === "html"
-          // Sandboxed with no same-origin: the page's scripts run, but cannot reach Ente's API or its storage.
+          // Sandboxed with no same-origin: the page's scripts run, but cannot reach KochuKunj's API or its storage.
           ? <iframe title={p.title} sandbox="allow-scripts allow-popups allow-forms" srcDoc={p.content} className="block h-full w-full border-0 bg-white" />
           : p && <article className="mx-auto w-full max-w-[920px] px-6 py-8 text-[15.5px] leading-[26px]"><Rich text={p.content} /></article>}
       </div>

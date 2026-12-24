@@ -14,7 +14,7 @@ pub const MAX_AGENTS: usize = 50;
 pub fn tools() -> Vec<Value> {
     let lists = |what: &str| json!({"type":"array","items":{"type":"string"},"description":format!("{what} ids (see get_my_settings for what exists)")});
     vec![
-        json!({"name":"create_agent","description":"Create a new Ente agent for a job, e.g. a researcher or a reviewer. The user approves it first. It starts on \"Ask first\" access with its own workspace; by default it uses your backend. Give clear instructions: they are its job description. Then hand it work with delegate_to_agent, or put it in a group chat.",
+        json!({"name":"create_agent","description":"Create a new KochuKunj agent for a job, e.g. a researcher or a reviewer. The user approves it first. It starts on \"Ask first\" access with its own workspace; by default it uses your backend. Give clear instructions: they are its job description. Then hand it work with delegate_to_agent, or put it in a group chat.",
             "inputSchema":{"type":"object","properties":{
                 "name":{"type":"string"},
                 "instructions":{"type":"string","description":"Its role and how it should work"},

@@ -1,6 +1,6 @@
-# Ente for Android
+# KochuKunj for Android
 
-Use your Ente agents from your phone: see their chats, send messages, answer permission cards and stop every agent at once.
+Use your KochuKunj agents from your phone: see their chats, send messages, answer permission cards and stop every agent at once.
 The agents keep running on your computer or Linux server; the phone only controls them.
 
 ## Run
@@ -12,7 +12,7 @@ flutter build apk      # build/app/outputs/flutter-apk/app-release.apk
 
 ## Pair
 
-1. On the computer, sign in to Ente Remote: in the desktop app, Menu, then *Pair phone*. On a Linux server, run `ente signin --email EMAIL`.
+1. On the computer, sign in to KochuKunj Remote: in the desktop app, Menu, then *Pair phone*. On a Linux server, run `ente signin --email EMAIL`.
 2. Show a pairing code: the same dialog on the desktop, or `ente pair` on Linux.
 3. In the app, scan the QR code or paste the `ente://pair?…` link.
 

@@ -216,7 +216,7 @@ impl Store {
         self.with_vault(|v| { let _ = v.delete(&id); Ok(()) })?;
         Ok(())
     }
-    /// Secrets Ente keeps for itself (the remote-access session and host key). Same vault, but never listed
+    /// Secrets KochuKunj keeps for itself (the remote-access session and host key). Same vault, but never listed
     /// with the user's own secrets. With no secure place for the master secret they are refused, not stored plain.
     pub fn put_internal(&self, name: &str, value: &str) -> anyhow::Result<()> {
         let id = format!("internal.{name}");

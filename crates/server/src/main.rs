@@ -8,7 +8,7 @@ async fn main() -> anyhow::Result<()> {
     let rt = open_runtime(&PathBuf::from("data/entebot.db"))?;
     rt.start_scheduler();
     let (app, remote) = router_and_remote(rt, Some(PathBuf::from("web/dist")));
-    remote.start(); // reconnects phones if this computer is signed in to Ente Remote
+    remote.start(); // reconnects phones if this computer is signed in to KochuKunj Remote
     let addr = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     println!("entebot listening on http://{addr}");
     axum::serve(tokio::net::TcpListener::bind(addr).await?, app).await?;

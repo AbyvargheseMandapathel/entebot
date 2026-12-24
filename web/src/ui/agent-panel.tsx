@@ -197,7 +197,7 @@ function Form({ agent }: { agent: Agent | null }) {
               {b.protocol === "api" ? <>{b.label} needs an API key. Add it with the key icon in the sidebar.</>
                 : b.install_kind === "npm" || b.install_kind === "uv" ? (
                   <div className="flex items-center gap-3">
-                    <span className="flex-1">{install.busy ? `Installing ${b.install_ref} into Ente's own folder. This can take a few minutes.` : `${b.label} is not installed.`}</span>
+                    <span className="flex-1">{install.busy ? `Installing ${b.install_ref} into KochuKunj's own folder. This can take a few minutes.` : `${b.label} is not installed.`}</span>
                     <Button size="sm" variant="primary" disabled={install.busy} onClick={doInstall}>{install.busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}Install</Button>
                   </div>
                 ) : <>{b.label} has no unattended installer. Install it from {b.install_ref}, then reopen this panel.</>}
@@ -226,7 +226,7 @@ function Form({ agent }: { agent: Agent | null }) {
             <div className="mt-4 flex items-start gap-3 rounded-xl border border-hair bg-card p-3.5">
               <div className="min-w-0 flex-1">
                 <label htmlFor="browser" className="text-[13.5px] font-medium">Browser control</label>
-                <p className="mt-1 text-[12px] leading-4 text-ink3">Lets this agent open pages, read them, click and type in Ente's own browser window, which you can watch. Page text is untrusted: keep Ask first on for agents you do not fully trust.</p>
+                <p className="mt-1 text-[12px] leading-4 text-ink3">Lets this agent open pages, read them, click and type in KochuKunj's own browser window, which you can watch. Page text is untrusted: keep Ask first on for agents you do not fully trust.</p>
               </div>
               <Sw.Root id="browser" checked={browser} onCheckedChange={setBrowser}
                 className="relative mt-0.5 h-6 w-10 flex-none rounded-full bg-raised outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/40 data-[state=checked]:bg-accent">
@@ -239,7 +239,7 @@ function Form({ agent }: { agent: Agent | null }) {
           <Picks label="Connectors" empty="No connectors yet." manage={openConnectors}
             items={library.connectors.map((c) => ({ id: c.id, title: c.name, sub: c.enabled ? (c.kind === "http" ? c.url : c.command) : "Switched off for all agents" }))}
             value={connectors} onChange={setConnectors} />
-          <Hint>MCP servers this agent may use. Each call goes through Ente's permission rules; tools the server marks as destructive always ask first.</Hint>
+          <Hint>MCP servers this agent may use. Each call goes through KochuKunj's permission rules; tools the server marks as destructive always ask first.</Hint>
           <Picks label="Skills" empty="No skills yet." manage={openSkills}
             items={library.skills.map((s) => ({ id: s.slug, title: s.name, sub: s.description }))}
             value={skills} onChange={setSkills} />
@@ -252,7 +252,7 @@ function Form({ agent }: { agent: Agent | null }) {
           </Group>
         )}
         <Group title="Backup models">
-          <p className="mt-1.5 text-[12.5px] leading-5 text-ink2">When this agent's model reaches a limit or fails with a provider error, Ente switches to the first backup below, in order. Up to {MAX_FALLBACKS}.</p>
+          <p className="mt-1.5 text-[12.5px] leading-5 text-ink2">When this agent's model reaches a limit or fails with a provider error, KochuKunj switches to the first backup below, in order. Up to {MAX_FALLBACKS}.</p>
           <div className="mt-3 divide-y divide-hair overflow-hidden rounded-xl border border-hair bg-card">
             <AnimatePresence initial={false}>
               {fallbacks.map((f, i) => (
@@ -280,7 +280,7 @@ function Form({ agent }: { agent: Agent | null }) {
               </Sw.Root>
             </div>
           )}
-          <Hint>A backup has no session of its own: Ente passes it the recent conversation so it can carry on the same work.</Hint>
+          <Hint>A backup has no session of its own: KochuKunj passes it the recent conversation so it can carry on the same work.</Hint>
         </Group>
         <Group title="Workspace">
           <Label htmlFor="ws">Folder</Label>

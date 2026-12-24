@@ -16,8 +16,8 @@ impl Mailer for ResendMailer {
     fn send_code(&self, email: &str, code: &str) {
         let (http, url, key) = (self.http.clone(), format!("{}/emails", self.base), self.key.clone());
         let body = serde_json::json!({
-            "from": self.from, "to": [email], "subject": "Your Ente sign-in code",
-            "text": format!("Your Ente sign-in code is {code}.\n\nIt works for 10 minutes. If you did not ask for it, ignore this email."),
+            "from": self.from, "to": [email], "subject": "Your KochuKunj sign-in code",
+            "text": format!("Your KochuKunj sign-in code is {code}.\n\nIt works for 10 minutes. If you did not ask for it, ignore this email."),
         });
         let to = email.to_string();
         tokio::spawn(async move {

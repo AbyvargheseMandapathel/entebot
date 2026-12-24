@@ -163,13 +163,13 @@ async fn signout(State(rt): State<App>, Path(id): Path<String>) -> Res<StatusCod
 #[derive(Deserialize)]
 struct Callback { code: Option<String>, state: Option<String>, error: Option<String>, error_description: Option<String> }
 
-/// Where the browser lands after signing in. A plain page: the user goes back to Ente.
+/// Where the browser lands after signing in. A plain page: the user goes back to KochuKunj.
 async fn oauth_callback(State(rt): State<App>, axum::extract::Query(q): axum::extract::Query<Callback>) -> axum::response::Html<String> {
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let (title, body) = match (q.code, q.state, q.error) {
         (_, _, Some(e)) => ("Sign-in was not completed".to_string(), esc(&q.error_description.unwrap_or(e))),
         (Some(code), Some(state), None) => match rt.oauth_finish(&state, &code).await {
-            Ok(name) => (format!("Signed in to {}", esc(&name)), "You can close this tab and go back to Ente.".to_string()),
+            Ok(name) => (format!("Signed in to {}", esc(&name)), "You can close this tab and go back to KochuKunj.".to_string()),
             Err(e) => ("Sign-in failed".to_string(), esc(&e.to_string())),
         },
         _ => ("Sign-in failed".to_string(), "The sign-in server sent back an incomplete answer.".to_string()),

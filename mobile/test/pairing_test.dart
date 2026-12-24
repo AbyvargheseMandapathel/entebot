@@ -11,7 +11,7 @@ String link(String f, {String a = 'https://acct.example', String sg = 'wss://sig
 void main() {
   final hostPub = List<int>.generate(32, (i) => i + 1);
 
-  test('parse rejects anything that is not a complete Ente pairing link', () {
+  test('parse rejects anything that is not a complete KochuKunj pairing link', () {
     expect(() => PairingLink.parse('https://evil.example'), throwsA(isA<PairingException>()));
     expect(() => PairingLink.parse('ente://pair?a=x'), throwsA(isA<PairingException>()));
     expect(() => PairingLink.parse('ente://pair?a=ftp%3A%2F%2Fx&s=wss%3A%2F%2Fy&c=1&h=2&f=3'), throwsA(isA<PairingException>()));

@@ -1,6 +1,6 @@
 //! Catalog of agent backends. Commands are editable presets: an agent can override its backend
 //! command with any ACP-speaking program. CLIs that are missing can be installed into a
-//! Ente-managed folder (see `install`), so nothing is changed system-wide.
+//! KochuKunj-managed folder (see `install`), so nothing is changed system-wide.
 use serde::Serialize;
 use std::{
     ffi::OsString,
@@ -16,8 +16,8 @@ pub struct Backend {
     pub command: &'static str,
     /// Every backend speaks ACP: a long-lived Agent Client Protocol process on stdio.
     pub protocol: &'static str,
-    /// How Ente can install the launcher: "npm", "uv", "none" (fetched on demand by npx) or
-    /// "manual" (the vendor ships only an installer script; Ente shows the link instead).
+    /// How KochuKunj can install the launcher: "npm", "uv", "none" (fetched on demand by npx) or
+    /// "manual" (the vendor ships only an installer script; KochuKunj shows the link instead).
     pub install_kind: &'static str,
     /// npm/PyPI package name, or the vendor page for "manual".
     pub install_ref: &'static str,
@@ -88,7 +88,7 @@ pub fn managed_bin_dirs() -> Vec<PathBuf> {
     v
 }
 
-/// PATH for programs Ente starts: managed installs first, then the system PATH.
+/// PATH for programs KochuKunj starts: managed installs first, then the system PATH.
 pub fn augmented_path() -> OsString {
     let mut dirs = managed_bin_dirs();
     if let Some(p) = std::env::var_os("PATH") { dirs.extend(std::env::split_paths(&p)); }

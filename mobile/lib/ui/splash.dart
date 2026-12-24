@@ -102,7 +102,7 @@ class _SplashState extends State<Splash> with TickerProviderStateMixin {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            'Ente',
+                            'KochuKunj',
                             style: TextStyle(
                               fontSize: 32,
                               fontWeight: FontWeight.w800,

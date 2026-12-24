@@ -1,6 +1,6 @@
 // Ready-made connectors. Facts only (name, category, address or command, how to sign in, and the header or
 // variable a key goes in). Remote servers marked "oauth" were checked to allow open client registration,
-// which Ente's browser sign-in needs; servers that did not were left out. Generated; edit freely.
+// which KochuKunj's browser sign-in needs; servers that did not were left out. Generated; edit freely.
 export type CatalogKey = { name: string; label: string; prefix?: string };
 export type CatalogEntry = {
   name: string; category: string; kind: "http" | "stdio"; url?: string; command?: string;

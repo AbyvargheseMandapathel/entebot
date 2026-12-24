@@ -1,13 +1,13 @@
-# Ente Remote: phone to desktop (draft v0)
+# KochuKunj Remote: phone to desktop (draft v0)
 
-Goal: a Flutter Android app that pairs with a desktop Ente and uses it from anywhere.
+Goal: a Flutter Android app that pairs with a desktop KochuKunj and uses it from anywhere.
 Agents, files and the database stay on the desktop. The phone is a client.
 Original design; standard primitives only. Do not copy third-party code or wording.
 
 ## Parts
 | Part | Role | Stack |
 |---|---|---|
-| Host | Desktop Ente. Owns the host key, serves the Team API | Rust (`crates/`) |
+| Host | Desktop KochuKunj. Owns the host key, serves the Team API | Rust (`crates/`) |
 | Account service | Sign-in, host directory, pairing codes, devices, ticket signing | Cloudflare Worker + D1 |
 | Signal | Validates tickets, relays WebRTC setup, relays encrypted bytes. No database | Rust, in-memory |
 | TURN | NAT fallback for WebRTC | coturn |

@@ -9,7 +9,7 @@ on:
 jobs:
   test:
     if: github.event_name != 'push' || github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[ci]')
-    # Ente ships for Windows and Linux from one branch, so every change is built and tested on both.
+    # KochuKunj ships for Windows and Linux from one branch, so every change is built and tested on both.
     strategy:
       fail-fast: false # a failure on one system should not hide the result on the other
       matrix:

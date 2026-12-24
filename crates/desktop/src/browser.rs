@@ -1,5 +1,5 @@
 //! The agent browser: a normal Tauri window with its own private profile, driven over the
-//! Chrome DevTools Protocol (WebView2 on Windows). The profile is separate from the Ente window's,
+//! Chrome DevTools Protocol (WebView2 on Windows). The profile is separate from the KochuKunj window's,
 //! so the debugging port (random, loopback only) never exposes the app's own UI.
 use async_trait::async_trait;
 use ente_core::browser::{Bounds, Browser, BrowserHost, BrowserInfo};
@@ -129,7 +129,7 @@ impl TauriBrowser {
         let mut b = WebviewBuilder::new(self.label.as_str(), WebviewUrl::External("about:blank".parse()?));
         #[cfg(windows)]
         {
-            // Own profile, so the debugging port never exposes the Ente window itself.
+            // Own profile, so the debugging port never exposes the KochuKunj window itself.
             b = b.data_directory(self.profile.clone())
                 .additional_browser_args("--remote-debugging-port=0 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
         }

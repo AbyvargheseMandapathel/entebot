@@ -1,6 +1,6 @@
-# Deploying Ente Remote
+# Deploying KochuKunj Remote
 
-Two small services let the Ente app on a phone find your computer: the **account service** (sign-in by email
+Two small services let the KochuKunj app on a phone find your computer: the **account service** (sign-in by email
 code, pairing, tickets) and **Signal** (introduces the phone to the computer and carries encrypted bytes). Neither
 can read your chats; those are encrypted between the phone and your computer.
 
@@ -13,8 +13,8 @@ can read your chats; those are encrypted between the phone and your computer.
 1. `cd deploy && cp .env.example .env`, then fill in the four values. Make the shared secret with `openssl rand -hex 32`.
 2. `docker compose up -d --build`
 3. Check `https://account.example.com/healthz` and `https://signal.example.com/healthz` both answer `ok`.
-4. In Ente on your computer: **Menu, Pair phone, Server addresses**. Enter `https://account.example.com` and
-   `wss://signal.example.com/signal`. (Or set `ENTE_ACCOUNT_URL` and `ENTE_SIGNAL_URL` before starting Ente.)
+4. In KochuKunj on your computer: **Menu, Pair phone, Server addresses**. Enter `https://account.example.com` and
+   `wss://signal.example.com/signal`. (Or set `ENTE_ACCOUNT_URL` and `ENTE_SIGNAL_URL` before starting KochuKunj.)
 
 ## TURN (so phones on mobile data can connect)
 Most mobile networks block a direct connection to your computer, so the phone needs a relay for WebRTC. This is coturn.

@@ -1,4 +1,4 @@
-//! Local development stack: account service + Signal + a real Ente runtime with a demo agent +
+//! Local development stack: account service + Signal + a real KochuKunj runtime with a demo agent +
 //! the remote bridge, all in one process. Prints a pairing link for the phone app.
 //!
 //!   cargo run -p ente-remote-host --example devstack -- [HOST]

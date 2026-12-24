@@ -130,13 +130,13 @@ async fn capture() -> (String, tokio::sync::oneshot::Receiver<String>) {
 #[tokio::test]
 async fn the_mail_request_carries_the_code_and_the_key() {
     let (url, got) = capture().await;
-    ResendMailer::with_base(&url, "re_test_key", "Ente <login@example.com>").send_code("me@example.com", "123456");
+    ResendMailer::with_base(&url, "re_test_key", "KochuKunj <login@example.com>").send_code("me@example.com", "123456");
     let req = tokio::time::timeout(std::time::Duration::from_secs(5), got).await.unwrap().unwrap();
     assert!(req.starts_with("POST /emails "), "{req}");
     assert!(req.to_ascii_lowercase().contains("authorization: bearer re_test_key"));
     let body: Value = serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap();
     assert_eq!(body["to"], json!(["me@example.com"]));
-    assert_eq!(body["from"], "Ente <login@example.com>");
+    assert_eq!(body["from"], "KochuKunj <login@example.com>");
     assert!(body["text"].as_str().unwrap().contains("123456"));
 }
 

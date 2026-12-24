@@ -1,4 +1,4 @@
-//! The MCP `tools/call` result shapes Ente's own tools answer with, and argument helpers they share.
+//! The MCP `tools/call` result shapes KochuKunj's own tools answer with, and argument helpers they share.
 use serde_json::{json, Value};
 
 pub fn ok(text: impl Into<String>) -> Value { json!({"content":[{"type":"text","text":text.into()}]}) }

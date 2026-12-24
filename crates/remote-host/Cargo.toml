@@ -3,7 +3,7 @@ name = "ente-remote-host"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Desktop side of Ente Remote: connects to Signal, authenticates phones, serves an allowlisted slice of the local API"
+description = "Desktop side of KochuKunj Remote: connects to Signal, authenticates phones, serves an allowlisted slice of the local API"
 
 [dependencies]
 ente-remote = { path = "../remote" }

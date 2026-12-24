@@ -3,7 +3,7 @@ name = "ente-headless"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Ente without a window: a background service for Linux servers and VMs, controlled from the phone app"
+description = "KochuKunj without a window: a background service for Linux servers and VMs, controlled from the phone app"
 
 [[bin]]
 name = "ente"

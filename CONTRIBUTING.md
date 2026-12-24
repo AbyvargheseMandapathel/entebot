@@ -1,6 +1,6 @@
-# Contributing to Ente
+# Contributing to KochuKunj
 
-Thanks for helping! Ente is early, so open an issue before big changes.
+Thanks for helping! KochuKunj is early, so open an issue before big changes.
 
 ## Setup
 ```bash

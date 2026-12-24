@@ -1,6 +1,6 @@
 //! Pages: dashboards and documents an agent makes. A page opens full screen in the app, at `/pages/<id>`,
 //! and the agent can update it later (same id), so it stays live. Markdown pages render like replies
-//! (tables, ```chart and ```mermaid blocks); HTML pages run in a sandbox with no access to Ente.
+//! (tables, ```chart and ```mermaid blocks); HTML pages run in a sandbox with no access to KochuKunj.
 use crate::runtime::Runtime;
 use crate::store::{now_ms, Page};
 use serde_json::{json, Value};
@@ -13,7 +13,7 @@ const MAX_PER_AGENT: usize = 200;
 
 pub fn tools() -> Vec<Value> {
     vec![
-        json!({"name":"save_page","description":"Create or update a page: a dashboard or document that opens full screen in Ente and can be shared by link. Use `markdown` (headings, tables, ```chart JSON blocks, ```mermaid diagrams) unless you need a custom layout, then `html` (a whole document; it runs sandboxed, with no network access to Ente). Pass `id` to update a page you made before. Returns the link: put it in your reply as [Title](/pages/<id>).",
+        json!({"name":"save_page","description":"Create or update a page: a dashboard or document that opens full screen in KochuKunj and can be shared by link. Use `markdown` (headings, tables, ```chart JSON blocks, ```mermaid diagrams) unless you need a custom layout, then `html` (a whole document; it runs sandboxed, with no network access to KochuKunj). Pass `id` to update a page you made before. Returns the link: put it in your reply as [Title](/pages/<id>).",
             "inputSchema":{"type":"object","properties":{
                 "id":{"type":"string","description":"An existing page's id, to update it"},
                 "title":{"type":"string"},

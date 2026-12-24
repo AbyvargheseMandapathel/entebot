@@ -23,7 +23,7 @@ class PairingLink {
   /// so release builds accept only `https`/`wss`. Debug builds also allow cleartext, for the emulator.
   static PairingLink parse(String text, {bool allowInsecure = kDebugMode}) {
     final u = Uri.tryParse(text.trim());
-    if (u == null || u.scheme != 'ente' || u.host != 'pair') throw PairingException('That is not an Ente pairing code.');
+    if (u == null || u.scheme != 'ente' || u.host != 'pair') throw PairingException('That is not a KochuKunj pairing code.');
     final q = u.queryParameters;
     final l = PairingLink(q['a'] ?? '', q['s'] ?? '', q['c'] ?? '', q['h'] ?? '', q['f'] ?? '');
     if ([l.accountUrl, l.signalUrl, l.code, l.hostId, l.hostFp].any((x) => x.isEmpty)) throw PairingException('The pairing code is incomplete.');

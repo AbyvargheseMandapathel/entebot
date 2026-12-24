@@ -1,4 +1,4 @@
-//! Whole stack, in process: account service, Signal, a real Ente runtime with its API, the
+//! Whole stack, in process: account service, Signal, a real KochuKunj runtime with its API, the
 //! host bridge, and a phone client written here against the same wire format.
 mod common;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
