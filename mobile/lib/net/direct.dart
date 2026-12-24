@@ -36,7 +36,7 @@ class FlutterWebRtcDialer implements DirectDialer {
     pc.onIceGatheringState = (s) {
       if (s == RTCIceGatheringState.RTCIceGatheringStateComplete && !gathered.isCompleted) gathered.complete();
     };
-    final dc = _dc = await pc.createDataChannel('ente', RTCDataChannelInit()..ordered = true);
+    final dc = _dc = await pc.createDataChannel('kochukunj', RTCDataChannelInit()..ordered = true);
     await pc.setLocalDescription(await pc.createOffer());
     // Without trickle ICE the offer must carry every candidate. A slow STUN or TURN server must not stall us: after the
     // timeout we send what we have (the local candidates are always there).

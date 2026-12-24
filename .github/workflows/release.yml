@@ -13,11 +13,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: linux-x64, exe: ente }
-          - { os: ubuntu-24.04-arm, target: linux-arm64, exe: ente }
-          - { os: macos-latest, target: macos-arm64, exe: ente }
-          - { os: macos-15-intel, target: macos-x64, exe: ente }
-          - { os: windows-latest, target: windows-x64, exe: ente.exe }
+          - { os: ubuntu-latest, target: linux-x64, exe: kochukunj }
+          - { os: ubuntu-24.04-arm, target: linux-arm64, exe: kochukunj }
+          - { os: macos-latest, target: macos-arm64, exe: kochukunj }
+          - { os: macos-15-intel, target: macos-x64, exe: kochukunj }
+          - { os: windows-latest, target: windows-x64, exe: kochukunj.exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -30,11 +30,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cd web && npm ci && npm run build
-      - run: cargo build --release -p ente-headless
-      # One package per system: the ente binary with the web UI beside it (ente finds ./web next to itself).
+      - run: cargo build --release -p kochukunj-headless
+      # One package per system: the kochukunj binary with the web UI beside it (kochukunj finds ./web next to itself).
       - name: Package
         run: |
-          name="ente-${{ matrix.target }}"
+          name="kochukunj-${{ matrix.target }}"
           mkdir -p "pkg/$name"
           cp "target/release/${{ matrix.exe }}" "pkg/$name/"
           cp -r web/dist "pkg/$name/web"
@@ -47,10 +47,10 @@ jobs:
             tar -czf "$name.tar.gz" "$name"
             shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
           fi
-      - run: ./pkg/ente-${{ matrix.target }}/${{ matrix.exe }} help
+      - run: ./pkg/kochukunj-${{ matrix.target }}/${{ matrix.exe }} help
       - uses: actions/upload-artifact@v4
         with:
-          name: ente-${{ matrix.target }}
+          name: kochukunj-${{ matrix.target }}
           path: |
             pkg/*.tar.gz
             pkg/*.zip

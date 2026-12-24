@@ -1,5 +1,5 @@
 [package]
-name = "entebot-server"
+name = "kochukunj-server"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
@@ -8,9 +8,9 @@ description = "KochuKunj: AI agent workspace"
 [dependencies]
 anyhow = "1.0.105"
 axum = "0.8.9"
-ente-core = { version = "0.1.0", path = "../core" }
-ente-remote = { path = "../remote" }
-ente-remote-host = { path = "../remote-host" }
+kochukunj-core = { version = "0.1.0", path = "../core" }
+kochukunj-remote = { path = "../remote" }
+kochukunj-remote-host = { path = "../remote-host" }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 base64 = "0.22"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -22,7 +22,7 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system", 
 
 [dev-dependencies]
 sha2 = "0.10"
-ente-account = { path = "../account" }
-ente-signal = { path = "../signal" }
+kochukunj-account = { path = "../account" }
+kochukunj-signal = { path = "../signal" }
 tower = { version = "0.5", features = ["util"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }

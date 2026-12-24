@@ -1,17 +1,17 @@
 // The real WebRTC stack against the real Rust host, on this computer (the plugin needs a native platform, so this does
 // not run under plain `flutter test`). Not yet run: no device was available when this was written.
-//   cargo run -p ente-remote-host --example devstack            (copy the PAIR link it prints, it works once)
+//   cargo run -p kochukunj-remote-host --example devstack            (copy the PAIR link it prints, it works once)
 //   flutter test integration_test/direct_test.dart -d <android device or emulator> --dart-define-from-file=link.json
-// (On the emulator, make devstack's phone address 10.0.2.2 and set ENTE_RTC_BIND on the host to its LAN address.)
-// where link.json is {"ENTE_LINK": "ente://pair?..."}.
-import 'package:ente_mobile/net/connection.dart';
-import 'package:ente_mobile/net/direct.dart';
-import 'package:ente_mobile/net/network.dart';
-import 'package:ente_mobile/net/pairing.dart';
+// (On the emulator, make devstack's phone address 10.0.2.2 and set KOCHUKUNJ_RTC_BIND on the host to its LAN address.)
+// where link.json is {"KOCHUKUNJ_LINK": "kochukunj://pair?..."}.
+import 'package:kochukunj_mobile/net/connection.dart';
+import 'package:kochukunj_mobile/net/direct.dart';
+import 'package:kochukunj_mobile/net/network.dart';
+import 'package:kochukunj_mobile/net/pairing.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-const link = String.fromEnvironment('ENTE_LINK');
+const link = String.fromEnvironment('KOCHUKUNJ_LINK');
 
 class _Online implements NetworkWatcher {
   @override

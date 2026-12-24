@@ -10,7 +10,7 @@ export interface Prefs {
   seen: Record<string, number>;
   rail: boolean;
 }
-const KEY = "ente.prefs";
+const KEY = "kochukunj.prefs";
 const fresh: Prefs = { pins: [], groups: {}, collapsed: [], seen: {}, rail: false };
 let state: Prefs = (() => { try { return { ...fresh, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { return fresh; } })();
 const subs = new Set<() => void>();

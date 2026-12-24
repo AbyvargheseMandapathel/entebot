@@ -25,7 +25,7 @@ pub struct Task {
     pub enabled: bool, pub next_run: i64, pub last_run: i64, pub last_status: String,
 }
 
-pub struct Store(Mutex<Connection>, Mutex<Option<ente_vault::Vault>>, bool);
+pub struct Store(Mutex<Connection>, Mutex<Option<kochukunj_vault::Vault>>, bool);
 
 fn now() -> i64 {
     std::time::SystemTime::now()
@@ -141,13 +141,13 @@ impl Store {
     }
 
     /// The secret that unlocks the vault. It lives in the OS credential store (never in the database), so a copy of
-    /// the database alone reveals nothing. `ENTE_MASTER_KEY` overrides it for headless use. None: no secure place for it.
+    /// the database alone reveals nothing. `KOCHUKUNJ_MASTER_KEY` overrides it for headless use. None: no secure place for it.
     fn master(&self) -> Option<String> {
-        if let Ok(k) = std::env::var("ENTE_MASTER_KEY") { if !k.is_empty() { return Some(k); } }
+        if let Ok(k) = std::env::var("KOCHUKUNJ_MASTER_KEY") { if !k.is_empty() { return Some(k); } }
         if self.2 { return Some("in-memory".into()); }
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         {
-            let e = keyring::Entry::new("ente", "vault-master").ok()?;
+            let e = keyring::Entry::new("kochukunj", "vault-master").ok()?;
             if let Ok(k) = e.get_password() { return Some(k); }
             let k = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
             e.set_password(&k).ok()?;
@@ -158,13 +158,13 @@ impl Store {
     }
 
     /// Run `f` on the unlocked vault, saving it afterwards. Ok(None) when no master secret is available.
-    fn with_vault<R>(&self, f: impl FnOnce(&mut ente_vault::Vault) -> Result<R, ente_vault::VaultError>) -> anyhow::Result<Option<R>> {
+    fn with_vault<R>(&self, f: impl FnOnce(&mut kochukunj_vault::Vault) -> Result<R, kochukunj_vault::VaultError>) -> anyhow::Result<Option<R>> {
         let mut slot = self.1.lock().unwrap();
         if slot.is_none() {
             let Some(master) = self.master() else { return Ok(None) };
-            let v = match self.setting("vault.sealed").and_then(|j| serde_json::from_str::<ente_vault::Sealed>(&j).ok()) {
-                Some(sealed) => { let mut v = ente_vault::Vault::from_sealed(sealed); v.unlock(&master).map_err(|e| anyhow::anyhow!("could not unlock the key vault: {e}"))?; v }
-                None => ente_vault::Vault::create(&master).map_err(|e| anyhow::anyhow!("{e}"))?,
+            let v = match self.setting("vault.sealed").and_then(|j| serde_json::from_str::<kochukunj_vault::Sealed>(&j).ok()) {
+                Some(sealed) => { let mut v = kochukunj_vault::Vault::from_sealed(sealed); v.unlock(&master).map_err(|e| anyhow::anyhow!("could not unlock the key vault: {e}"))?; v }
+                None => kochukunj_vault::Vault::create(&master).map_err(|e| anyhow::anyhow!("{e}"))?,
             };
             *slot = Some(v);
         }
@@ -184,7 +184,7 @@ impl Store {
     }
     pub fn set_secret(&self, id: &str, value: &str) -> anyhow::Result<()> {
         let sid = format!("key.{id}");
-        let meta = ente_vault::Meta { name: sid.clone(), category: "api-key".into(), expires: None };
+        let meta = kochukunj_vault::Meta { name: sid.clone(), category: "api-key".into(), expires: None };
         match self.with_vault(|v| v.put(&sid, meta, value))? {
             Some(()) => { let _ = self.delete_setting(&sid); Ok(()) } // the plaintext copy goes
             None => self.set_setting(&sid, value),
@@ -204,7 +204,7 @@ impl Store {
     pub fn put_vault(&self, name: &str, value: &str) -> anyhow::Result<()> {
         if !crate::schedule::valid_name(name) { anyhow::bail!("a secret name uses letters, digits, - _ . only"); }
         let id = format!("vault.{name}");
-        let meta = ente_vault::Meta { name: id.clone(), category: "task".into(), expires: None };
+        let meta = kochukunj_vault::Meta { name: id.clone(), category: "task".into(), expires: None };
         self.with_vault(|v| v.put(&id, meta, value))?.ok_or_else(|| anyhow::anyhow!("no secure place for the vault key on this computer"))
     }
     pub fn get_vault(&self, name: &str) -> Option<String> {
@@ -220,8 +220,8 @@ impl Store {
     /// with the user's own secrets. With no secure place for the master secret they are refused, not stored plain.
     pub fn put_internal(&self, name: &str, value: &str) -> anyhow::Result<()> {
         let id = format!("internal.{name}");
-        let meta = ente_vault::Meta { name: id.clone(), category: "internal".into(), expires: None };
-        self.with_vault(|v| v.put(&id, meta, value))?.ok_or_else(|| anyhow::anyhow!("no secure place for keys on this computer (set ENTE_MASTER_KEY for headless use)"))
+        let meta = kochukunj_vault::Meta { name: id.clone(), category: "internal".into(), expires: None };
+        self.with_vault(|v| v.put(&id, meta, value))?.ok_or_else(|| anyhow::anyhow!("no secure place for keys on this computer (set KOCHUKUNJ_MASTER_KEY for headless use)"))
     }
     pub fn get_internal(&self, name: &str) -> Option<String> {
         let id = format!("internal.{name}");
@@ -388,7 +388,7 @@ impl Store {
     }
 
     /// Persist one audit entry. The table rejects updates and deletes (see the triggers above).
-    pub fn audit_append(&self, e: &ente_audit::Entry) -> anyhow::Result<()> {
+    pub fn audit_append(&self, e: &kochukunj_audit::Entry) -> anyhow::Result<()> {
         self.0.lock().unwrap().execute(
             "INSERT INTO audit(seq,ts,kind,data,prev,hash) VALUES(?1,?2,?3,?4,?5,?6)",
             params![e.seq as i64, e.ts, e.kind, e.data, e.prev, e.hash],
@@ -397,10 +397,10 @@ impl Store {
     }
 
     /// The whole audit chain in order.
-    pub fn audit_load(&self) -> anyhow::Result<Vec<ente_audit::Entry>> {
+    pub fn audit_load(&self) -> anyhow::Result<Vec<kochukunj_audit::Entry>> {
         let c = self.0.lock().unwrap();
         let mut s = c.prepare("SELECT seq,ts,kind,data,prev,hash FROM audit ORDER BY seq")?;
-        let rows = s.query_map([], |r| Ok(ente_audit::Entry {
+        let rows = s.query_map([], |r| Ok(kochukunj_audit::Entry {
             seq: r.get::<_, i64>(0)? as u64, ts: r.get(1)?, kind: r.get(2)?, data: r.get(3)?, prev: r.get(4)?, hash: r.get(5)?,
         }))?;
         Ok(rows.collect::<Result<_, _>>()?)

@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 pub const DIR_IN_WORKSPACE: &str = ".agents/skills";
-const MARKER: &str = ".ente-skill"; // marks copies KochuKunj manages, so it never deletes a folder the agent made
+const MARKER: &str = ".kochukunj-skill"; // marks copies KochuKunj manages, so it never deletes a folder the agent made
 const MAX_FILES: usize = 300;
 const MAX_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_SKILL_MD: usize = 200_000;
@@ -200,7 +200,7 @@ pub fn parse_github(url: &str) -> Option<(String, String, String, String)> {
 /// Download a skill folder from GitHub (through its public API) into the library. Returns the slug.
 pub async fn import_github(lib: &Path, url: &str) -> anyhow::Result<String> {
     let (owner, repo, rf, path) = parse_github(url).ok_or_else(|| anyhow::anyhow!("Paste a link to a skill folder on GitHub, like https://github.com/owner/repo/tree/main/skills/my-skill"))?;
-    let http = reqwest::Client::builder().user_agent("ente-skills").timeout(std::time::Duration::from_secs(30)).build()?;
+    let http = reqwest::Client::builder().user_agent("kochukunj-skills").timeout(std::time::Duration::from_secs(30)).build()?;
     let tmp = lib.join(format!(".github-{}", uuid::Uuid::new_v4().simple()));
     let (mut files, mut bytes) = (0usize, 0u64);
     let mut todo = vec![(path.clone(), tmp.clone(), 0usize)];
@@ -266,7 +266,7 @@ mod tests {
     }
     #[test]
     fn sync_adds_and_removes_only_managed_copies() {
-        let root = std::env::temp_dir().join(format!("ente-skills-{}", uuid::Uuid::new_v4().simple()));
+        let root = std::env::temp_dir().join(format!("kochukunj-skills-{}", uuid::Uuid::new_v4().simple()));
         let (lib, ws) = (root.join("lib"), root.join("ws"));
         write(&lib, "one", "---\ndescription: first\n---\nbody").unwrap();
         write(&lib, "two", "---\ndescription: second\n---\nbody").unwrap();

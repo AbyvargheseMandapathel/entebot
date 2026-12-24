@@ -2,8 +2,8 @@
 //!
 //! The account session is a 30-day bearer token and tickets are bearer tokens too, so they must
 //! never cross a network in the clear. Only loopback may use plain `http`/`ws`, plus anything
-//! when `ENTE_ALLOW_INSECURE_REMOTE=1` is set on purpose (a lab on a trusted network).
-//! Certificates are checked against the system trust store. `ENTE_EXTRA_CA` names a PEM file with
+//! when `KOCHUKUNJ_ALLOW_INSECURE_REMOTE=1` is set on purpose (a lab on a trusted network).
+//! Certificates are checked against the system trust store. `KOCHUKUNJ_EXTRA_CA` names a PEM file with
 //! one more certificate authority to trust, for a private deployment.
 use anyhow::{Context, Result, bail};
 use rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs};
@@ -11,9 +11,9 @@ use rustls_pki_types::{CertificateDer, pem::PemObject};
 use std::{path::Path, sync::Arc};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
 
-pub fn extra_ca_path() -> Option<std::path::PathBuf> { std::env::var_os("ENTE_EXTRA_CA").filter(|p| !p.is_empty()).map(Into::into) }
+pub fn extra_ca_path() -> Option<std::path::PathBuf> { std::env::var_os("KOCHUKUNJ_EXTRA_CA").filter(|p| !p.is_empty()).map(Into::into) }
 
-pub use ente_remote::transport::check_secure;
+pub use kochukunj_remote::transport::check_secure;
 
 fn extra_certs(path: Option<&Path>) -> Result<Vec<CertificateDer<'static>>> {
     match path {

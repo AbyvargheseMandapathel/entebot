@@ -1,10 +1,10 @@
 //! Browser take-over (the agent waits while the user drives its browser) and the allowlist that keeps local
 //! (stdio) connectors from running a command the user did not allow.
-use ente_core::{mcp::Connector, provider::Provider, runtime::Runtime, store::Store};
+use kochukunj_core::{mcp::Connector, provider::Provider, runtime::Runtime, store::Store};
 use std::{sync::Arc, time::Duration};
 
 fn rt() -> Arc<Runtime> {
-    let dir = std::env::temp_dir().join(format!("ente-ctl-{}", ente_core::store::new_id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-ctl-{}", kochukunj_core::store::new_id()));
     Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir)
 }
 

@@ -2,7 +2,7 @@
 //! chat text. Every approval request is pushed. A reply is pushed only when that agent's conversation was
 //! last driven from a phone, so working at the desktop does not make the phone buzz on every answer.
 use crate::{Config, http_client};
-use ente_core::{Event, runtime::Runtime};
+use kochukunj_core::{Event, runtime::Runtime};
 use std::{collections::HashMap, sync::{Arc, LazyLock, Mutex}, time::{Duration, Instant}};
 
 /// How long after the phone's last message a reply still counts as one the phone waits for.
@@ -74,7 +74,7 @@ pub async fn watch(cfg: Config, rt: Arc<Runtime>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ente_core::Message;
+    use kochukunj_core::Message;
 
     fn reply(agent: &str) -> Event { Event::Message(Message { id: "m".into(), agent_id: agent.into(), role: "assistant".into(), text: "secret".into(), ts: 0, author: String::new() }) }
 

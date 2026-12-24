@@ -1,8 +1,8 @@
 //! Loopback test client: a host and a phone talk over an in-memory pipe using the real
 //! framing and authentication, with no sockets.
-use ente_remote::auth::*;
-use ente_remote::frame::{Channel, Decoder, Frame, FrameError, MAX_PAYLOAD};
-use ente_remote::identity::{Identity, b64, fingerprint};
+use kochukunj_remote::auth::*;
+use kochukunj_remote::frame::{Channel, Decoder, Frame, FrameError, MAX_PAYLOAD};
+use kochukunj_remote::identity::{Identity, b64, fingerprint};
 use std::collections::HashMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 

@@ -2,10 +2,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'package:ente_mobile/net/backoff.dart';
-import 'package:ente_mobile/net/connection.dart';
-import 'package:ente_mobile/net/credentials.dart';
-import 'package:ente_mobile/net/network.dart';
+import 'package:kochukunj_mobile/net/backoff.dart';
+import 'package:kochukunj_mobile/net/connection.dart';
+import 'package:kochukunj_mobile/net/credentials.dart';
+import 'package:kochukunj_mobile/net/network.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';

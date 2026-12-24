@@ -1,4 +1,4 @@
-use ente_core::store::Store;
+use kochukunj_core::store::Store;
 
 #[test]
 fn keys_are_encrypted_and_round_trip() {

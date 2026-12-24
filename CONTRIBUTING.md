@@ -5,8 +5,8 @@ Thanks for helping! KochuKunj is early, so open an issue before big changes.
 ## Setup
 ```bash
 cd web && npm install && npm run build
-cargo test -p ente-core      # fast tests with a fake ACP agent (needs Node)
-cargo run -p entebot-server
+cargo test -p kochukunj-core      # fast tests with a fake ACP agent (needs Node)
+cargo run -p kochukunj-server
 ```
 
 ## Guidelines

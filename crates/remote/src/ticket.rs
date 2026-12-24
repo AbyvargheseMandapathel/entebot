@@ -43,7 +43,7 @@ impl TicketSigner {
     }
     pub fn secret_bytes(&self) -> Vec<u8> { self.key.to_bytes().to_vec() }
     pub fn sign(&self, c: &TicketClaims) -> String {
-        let h = B64.encode(serde_json::json!({"alg": "ES256", "kid": self.kid, "typ": "ente-ticket"}).to_string());
+        let h = B64.encode(serde_json::json!({"alg": "ES256", "kid": self.kid, "typ": "kochukunj-ticket"}).to_string());
         let p = B64.encode(serde_json::to_vec(c).expect("claims serialize"));
         let sig: Signature = self.key.sign(format!("{h}.{p}").as_bytes());
         format!("{h}.{p}.{}", B64.encode(sig.to_bytes()))

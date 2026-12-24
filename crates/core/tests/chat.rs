@@ -1,5 +1,5 @@
 //! The API-provider driver against a tiny local OpenAI-compatible server.
-use ente_core::{chat::{provider, ChatDriver, Endpoint}, driver::{Driver, TurnCtx}, Message};
+use kochukunj_core::{chat::{provider, ChatDriver, Endpoint}, driver::{Driver, TurnCtx}, Message};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
 
 /// Answers every request with one reply and records what it received.
@@ -65,8 +65,8 @@ async fn a_provider_without_a_model_asks_for_one() {
 /// The priority chain: the primary points at a dead endpoint, so the reply must come from the fallback.
 #[tokio::test]
 async fn a_failing_primary_falls_back_to_the_next_model() {
-    use ente_core::{provider::Provider, runtime::Runtime, store::Store, Event, Fallback};
-    let dir = std::env::temp_dir().join(format!("ente-fb-{}", std::process::id()));
+    use kochukunj_core::{provider::Provider, runtime::Runtime, store::Store, Event, Fallback};
+    let dir = std::env::temp_dir().join(format!("kochukunj-fb-{}", std::process::id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     // A port nothing listens on.
     let dead = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); format!("http://{}/v1", l.local_addr().unwrap()) };
@@ -93,7 +93,7 @@ async fn a_failing_primary_falls_back_to_the_next_model() {
 /// A model that asks for a tool, gets the result, then answers. Checks the loop, the sandbox and the approval path.
 #[tokio::test]
 async fn the_model_can_call_tools_in_the_workspace() {
-    use ente_core::chat::ChatTools;
+    use kochukunj_core::chat::ChatTools;
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", l.local_addr().unwrap());
     let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
@@ -124,13 +124,13 @@ async fn the_model_can_call_tools_in_the_workspace() {
             let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
         }
     });
-    let ws = std::env::temp_dir().join(format!("ente-tools-{}", std::process::id()));
+    let ws = std::env::temp_dir().join(format!("kochukunj-tools-{}", std::process::id()));
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.parent().unwrap().join("secret.txt"), "top secret").unwrap();
     let ep = Endpoint { def: provider("custom").unwrap(), key: String::new(), base };
     let d = ChatDriver::new(ep, String::new(), "m".into(), &[]).with_tools(ChatTools { workspace: ws.clone(), mcp_url: None, browser: false, extra: vec![] });
     let mut tools = vec![];
-    let r = d.prompt("make a note", &TurnCtx::auto(), &mut |e| if let ente_core::driver::TurnEvent::Tool { title } = e { tools.push(title) }).await.unwrap();
+    let r = d.prompt("make a note", &TurnCtx::auto(), &mut |e| if let kochukunj_core::driver::TurnEvent::Tool { title } = e { tools.push(title) }).await.unwrap();
     assert_eq!(r, "all done");
     assert_eq!(std::fs::read_to_string(ws.join("notes.txt")).unwrap(), "hello", "the file was written inside the workspace");
     assert_eq!(tools.len(), 2);

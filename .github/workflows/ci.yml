@@ -25,7 +25,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cd web && npm ci && npm run build
-      - run: cargo test -p ente-core -p entebot-server
+      - run: cargo test -p kochukunj-core -p kochukunj-server
       # phone access: account service, Signal, the desktop's link and the shared protocol
-      - run: cargo test -p ente-remote -p ente-account -p ente-signal -p ente-remote-host
-      - run: cargo build -p ente-headless && ./target/debug/ente help
+      - run: cargo test -p kochukunj-remote -p kochukunj-account -p kochukunj-signal -p kochukunj-remote-host
+      - run: cargo build -p kochukunj-headless && ./target/debug/kochukunj help

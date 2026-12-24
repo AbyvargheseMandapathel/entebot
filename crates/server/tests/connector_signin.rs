@@ -3,7 +3,7 @@
 //! -> tokens in the vault -> the connector works, and an expired token is refreshed.
 use axum::{extract::State, http::{HeaderMap, StatusCode}, response::IntoResponse, routing::{get, post}, Json, Router};
 use base64::Engine as _;
-use ente_core::{mcp::Connector, provider::Provider, runtime::Runtime, store::Store};
+use kochukunj_core::{mcp::Connector, provider::Provider, runtime::Runtime, store::Store};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
@@ -69,7 +69,7 @@ async fn sign_in_then_use_and_refresh() {
         .with_state(fake.clone());
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
 
-    let dir = std::env::temp_dir().join(format!("ente-oauth-test-{}", ente_core::store::new_id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-oauth-test-{}", kochukunj_core::store::new_id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::from_env(), dir.join("workspaces"));
     let k = Connector { id: "k1".into(), name: "Fake".into(), kind: "http".into(), url: format!("{base}/mcp"), command: String::new(), secrets: vec![], enabled: true, oauth: true };
     rt.store.save_connector(&k).unwrap();

@@ -1,11 +1,11 @@
 // Checks the Dart protocol against vectors printed by the Rust crate
-// (cargo run -p ente-remote --example vectors).
+// (cargo run -p kochukunj-remote --example vectors).
 import 'dart:convert';
 import 'dart:typed_data';
-import 'package:ente_mobile/protocol/auth.dart';
-import 'package:ente_mobile/protocol/codec.dart';
-import 'package:ente_mobile/protocol/frame.dart';
-import 'package:ente_mobile/protocol/secure.dart';
+import 'package:kochukunj_mobile/protocol/auth.dart';
+import 'package:kochukunj_mobile/protocol/codec.dart';
+import 'package:kochukunj_mobile/protocol/frame.dart';
+import 'package:kochukunj_mobile/protocol/secure.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const v = {
@@ -13,7 +13,7 @@ const v = {
   'device_public': 'iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w',
   'device_fp': 'NHUPmL1Z_PyUbaRaqr6TO-FUpLUJThxKv0KGZQXzyX4',
   'nonce': 'AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM',
-  'client_sig': 'gE6Qgds4L_MKs6bb09e6eUBWFvLPgqMLnXY6z-FabWrRIgxxVB6PHhLkuUkbMKjkP0txCLPfWrnwK3nYAe5QAg',
+  'client_sig': '2AvHZypZmiXbYc1wIdC7XpFX7gvIskxAsCfmqzV39FI7KEvgvG4j9mzvyo9tzy-C5N0ajB7QZiOF4nlFAHv9Bg',
   'frame_hex': '00000000087b226964223a317d',
 };
 
@@ -38,9 +38,9 @@ void main() {
     const e2e = {
       'client_pub': 'UKYUCbHd0DJemxa3AOcZ6XcsBwALG9d4bpB8ZT0gSV0',
       'host_pub': '9bLW5g-Ud-MQwpgtqqbJE2wQihd3xZR-RI-jfWgXRVc',
-      'from_host': 'RaW2uf1Fi-4T6UaEUq6hSHzZuEplL1xE5CPDOQbcnA',
-      'from_host_2': 'FFZMc00k8EsAW9oE6QqHdP9fxh0Tww',
-      'from_client': '8iVpBZCmW2yA71TxoHAu0p7VrRPkImvSYpQKJRdSw88',
+      'from_host': '-QUc31YftozscFqwmZsTjKSQFXcLYBxZQQ6NzKVIeA',
+      'from_host_2': 'dffi58qPApWjW1ZA6rGARWBbJ1wfOw',
+      'from_client': 'cpasiYIN_MhEMHCBcZt7t-2S_VKqiiiKFRK_qUi7ZbQ',
     };
     final phone = await Ephemeral.fromSeed(List.filled(32, 5));
     expect(b64(phone.publicKey), e2e['client_pub']);

@@ -45,7 +45,7 @@ Everything is stored in a SQLite file on your machine, with no telemetry. KochuK
 - **Organised sidebar.** Pin agents, group them, filter unread, right-click to rename, duplicate, move or delete, or collapse the sidebar to a column of avatars.
 - **Backup models.** Give an agent up to 15 fallback models, tried in order, with an optional approval card before each switch.
 - **API agents can act.** Agents on OpenAI, Gemini, Anthropic and the other API providers can list, read and write files in their own workspace and, when allowed, use the browser. Writes follow the agent's permission level.
-- **Encrypted API keys.** Keys live in an encrypted vault; its master secret is kept in your system credential store (Windows Credential Manager, macOS Keychain or Linux Secret Service), never in the database. The Linux service without a window keeps it in a separate file readable only by you, or takes it from `ENTE_MASTER_KEY`.
+- **Encrypted API keys.** Keys live in an encrypted vault; its master secret is kept in your system credential store (Windows Credential Manager, macOS Keychain or Linux Secret Service), never in the database. The Linux service without a window keeps it in a separate file readable only by you, or takes it from `KOCHUKUNJ_MASTER_KEY`.
 - **Scheduled tasks.** Menu, then *Scheduled tasks*: run a prompt on an agent once, every N minutes, daily or on weekdays, while KochuKunj is open (a task that came due while it was closed runs once at start). Agents can also schedule reminders for themselves with the `schedule_task` tool, so they show up in their own chat.
 - **Vault for task secrets.** Save passwords and tokens by name in the vault and write `{{secret:NAME}}` in a task's prompt. The value is filled in only when the task runs: the saved task, the chat history and the audit log keep just the placeholder, and the API never returns a value. Agents cannot use placeholders.
 - **Agent-to-agent handoff.** An agent can hand a task to another with `delegate_to_agent` (and see who is there with `list_agents`). The task appears in the other agent's chat as `[Task from ...]`; when it finishes, its answer comes back to the first agent as `[Reply from ...]`. Type `@` in the message box to pick another agent and ping it: it gets your message and its answer appears in your current chat. Handoffs follow the policy engine (*Ask first* agents need your approval), are audited by name, cannot loop back up the chain, and are limited to three agents deep.
@@ -62,12 +62,12 @@ Everything is stored in a SQLite file on your machine, with no telemetry. KochuK
 - **"/" commands, and settings by asking.** Type `/` for app commands (`/model opus`, `/usage`, `/pages`, `/group`, `/settings`…) and your skills. Or just ask an agent: "switch to Opus", "turn on the pdf skill".
 - **Agents that manage agents.** An agent can create agents, change their settings and start group chats. You approve each action; new agents start on *Ask first*, and no agent's access level or workspace can be changed this way.
 - **Browser take-over.** *Take over* in the browser bar lets you drive an agent's browser, for example to sign in, while the agent waits; *Hand back* gives it back. Agents can ask for this themselves, and are told never to type passwords.
-- **Customisable mascots.** Twelve shapes, ten expressions, eight colours, in dark and light themes.
+- **Customisable mascots.** Twelve shapes, ten expressions and eight colours, or one of 21 Kerala characters, in dark and light themes.
 - **Private by default.** The server listens on loopback only (the Linux service can be told to bind elsewhere, which is not recommended), data lives in SQLite, and there is no telemetry or analytics. Outbound traffic is limited to what you set up: your model providers and agent CLIs (installing a backend runs `npx`/`npm`, which download packages), the manual update check, and optional KochuKunj Remote. Use Ollama or LM Studio for fully local models.
 - **Phone app (Android).** Pair your phone with a QR code (Menu, then *Pair phone*) and chat with your agents, answer permission cards and use the emergency stop from anywhere. The phone connects to your computer end-to-end encrypted, directly when it can and otherwise through a relay. With a Firebase project set up, the phone also gets a notification when an agent needs approval or answers a message you sent from the phone; notifications never contain what was written ([set-up](deploy/README.md#push-notifications-optional)). This needs the KochuKunj Remote account and relay servers ([deploy](deploy/README.md)). The app is in [mobile](mobile/).
 - **Desktop or browser.** A Tauri 2 desktop app, or run the server and open it in a browser.
 - **Ollama.** Pick *Ollama (local models)* when you create an agent: no key, models from `ollama pull`.
-- **Linux servers and VMs.** `ente`, the same app without a window, runs as a systemd service and is driven from the phone app. See [deploy/linux](deploy/linux/README.md).
+- **Linux servers and VMs.** `kochukunj`, the same app without a window, runs as a systemd service and is driven from the phone app. See [deploy/linux](deploy/linux/README.md).
 
 ## Screenshots
 <p align="center"><img src="docs/screenshots/browser-gallery.png" alt="An agent with three browsers open, shown as cards with live previews" width="860"><br><sub>An agent with several browsers: cards with live previews. Open one to use it full size. Demo data.</sub></p>
@@ -135,11 +135,11 @@ git clone https://github.com/AbyvargheseMandapathel/entebot.git
 cd entebot
 (cd web && npm install && npm run build)
 
-cargo run -p entebot-desktop     # desktop app
+cargo run -p kochukunj-desktop     # desktop app
 # or
-cargo run -p entebot-server      # browser at http://127.0.0.1:8787
+cargo run -p kochukunj-server      # browser at http://127.0.0.1:8787
 ```
-**Linux server or VM (no screen):** `sh deploy/linux/install.sh` installs `ente` as a systemd user service; pair the phone with `ente pair`. See [deploy/linux](deploy/linux/README.md).
+**Linux server or VM (no screen):** `sh deploy/linux/install.sh` installs `kochukunj` as a systemd user service; pair the phone with `kochukunj pair`. See [deploy/linux](deploy/linux/README.md).
 
 **Phone app:** `cd mobile && flutter run` (Flutter, Android). See [mobile/README.md](mobile/README.md).
 
@@ -147,7 +147,7 @@ For UI development run the server and `cd web && npm run dev`. Run the tests wit
 
 ## Architecture
 ```
-web (TypeScript, Vite) --REST + SSE--> entebot-server (axum) --> ente-core
+web (TypeScript, Vite) --REST + SSE--> kochukunj-server (axum) --> kochukunj-core
 desktop (Tauri) embeds the server              |- store.rs     SQLite: agents, messages, events
                                                |- runtime.rs   one FIFO worker per agent, event broadcast
                                                |- driver.rs    Driver trait: ACP client, built-in
@@ -165,10 +165,10 @@ desktop (Tauri) embeds the server              |- store.rs     SQLite: agents, m
                                                |- takeover.rs  browser take-over, local connector allowlist
                                                '- backends.rs  backend catalog and managed installs
 
-crates: ente-policy (decision engine), ente-audit (hash-chained log),
-        ente-vault (encrypted secrets: API keys and task secrets),
-        ente-remote / ente-remote-host (phone link: pairing, encryption, relay and direct WebRTC),
-        ente-account / ente-signal (KochuKunj Remote servers you host), ente-headless (`ente`, Linux service)
+crates: kochukunj-policy (decision engine), kochukunj-audit (hash-chained log),
+        kochukunj-vault (encrypted secrets: API keys and task secrets),
+        kochukunj-remote / kochukunj-remote-host (phone link: pairing, encryption, relay and direct WebRTC),
+        kochukunj-account / kochukunj-signal (KochuKunj Remote servers you host), kochukunj-headless (`kochukunj`, Linux service)
 mobile: Flutter Android app
 ```
 - Messages are **saved first**, then the agent's worker is woken, so a crash never loses a request.
@@ -181,12 +181,12 @@ mobile: Flutter Android app
 |---|---|---|
 | `BIND` | server address | `127.0.0.1:8787` |
 | `ANTHROPIC_API_KEY` | enables the built-in provider (otherwise it echoes) | unset |
-| `ENTE_ACCOUNT_URL`, `ENTE_SIGNAL_URL` | KochuKunj Remote servers, for phone access | unset |
-| `ENTE_DATA_DIR` | data folder for the desktop app and `ente` | app data folder |
-| `ENTE_MASTER_KEY` | vault secret, instead of the system credential store | unset |
-| `ENTE_MCP_STDIO_ALLOWED` | local connector commands allowed in advance (one per line or `;`) | unset |
+| `KOCHUKUNJ_ACCOUNT_URL`, `KOCHUKUNJ_SIGNAL_URL` | KochuKunj Remote servers, for phone access | unset |
+| `KOCHUKUNJ_DATA_DIR` | data folder for the desktop app and `kochukunj` | app data folder |
+| `KOCHUKUNJ_MASTER_KEY` | vault secret, instead of the system credential store | unset |
+| `KOCHUKUNJ_MCP_STDIO_ALLOWED` | local connector commands allowed in advance (one per line or `;`) | unset |
 
-`ente` (the Linux service) uses `ENTE_BIND` instead of `BIND`; run `ente help` for its options.
+`kochukunj` (the Linux service) uses `KOCHUKUNJ_BIND` instead of `BIND`; run `kochukunj help` for its options.
 
 Browser control is opt-in per agent. Page text is untrusted input to the agent, so keep *Ask first* on for agents you do not fully trust. The browser view has its own profile and a loopback-only debugging port.
 
@@ -198,7 +198,7 @@ sandboxes (Docker), context compaction, voice, attachments from the phone, Teleg
 
 ## CI and releases
 - **On pushes to `main`, on pull requests, and when you press *Run workflow*** (Actions tab, or `gh workflow run ci.yml --ref dev`), [CI](.github/workflows/ci.yml) builds the web UI and runs the Rust tests on Linux and Windows (about 5 minutes). Other pushes to `dev` do not run it, unless the commit message contains `[ci]` (`git commit -m "fix relay [ci]"`). It builds no release packages.
-- **Release packages are built only when a version tag is pushed** (`git tag -a v0.2.0 -m "…" && git push origin v0.2.0`). The [release workflow](.github/workflows/release.yml) builds `ente` with the web UI for Linux (x64, arm64), macOS (Apple silicon, Intel) and Windows, and publishes them with SHA-256 files to GitHub Releases, which the one-line installers download.
+- **Release packages are built only when a version tag is pushed** (`git tag -a v0.2.0 -m "…" && git push origin v0.2.0`). The [release workflow](.github/workflows/release.yml) builds `kochukunj` with the web UI for Linux (x64, arm64), macOS (Apple silicon, Intel) and Windows, and publishes them with SHA-256 files to GitHub Releases, which the one-line installers download.
 - GitHub Actions is free for public repositories, so neither costs anything here.
 
 ## Contributing

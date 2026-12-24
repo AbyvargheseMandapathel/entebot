@@ -2,8 +2,8 @@
 //! Full access answers at once with the least permanent "allow"; Ask first parks the request,
 //! tells every client, and waits for `resolve`.
 use crate::{store::Store, Event};
-use ente_audit::AuditLog;
-use ente_policy::{Action, Decision as Verdict, Engine, ExecMode, Grant, Origin, Policy, Risk};
+use kochukunj_audit::AuditLog;
+use kochukunj_policy::{Action, Decision as Verdict, Engine, ExecMode, Grant, Origin, Policy, Risk};
 use serde::Serialize;
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 use tokio::sync::{broadcast, oneshot};
@@ -99,7 +99,7 @@ impl Broker {
         (action.agent_id.clone(), kind)
     }
     /// Audit chain copy and whether it verifies.
-    pub fn audit_log(&self) -> (Vec<ente_audit::Entry>, bool) {
+    pub fn audit_log(&self) -> (Vec<kochukunj_audit::Entry>, bool) {
         let e = self.audit.lock().unwrap().entries().to_vec();
         let ok = AuditLog::verify(&e).is_none();
         (e, ok)
@@ -316,7 +316,7 @@ mod tests {
     }
     #[tokio::test]
     async fn audit_chain_survives_restart_and_is_append_only() {
-        let path = std::env::temp_dir().join(format!("ente-audit-{}.db", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("kochukunj-audit-{}.db", uuid::Uuid::new_v4()));
         let p = path.to_str().unwrap();
         {
             let (ev, _) = broadcast::channel(16);

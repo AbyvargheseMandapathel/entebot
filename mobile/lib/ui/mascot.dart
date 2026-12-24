@@ -10,7 +10,10 @@ class Mascot extends StatefulWidget {
   final Mood mood;
   final Color color;
   final bool animate;
-  const Mascot({super.key, this.size = 64, this.mood = Mood.happy, this.color = Brand.lavender, this.animate = true});
+
+  /// Where in the loop to start, 0 to 1.
+  final double phase;
+  const Mascot({super.key, this.size = 64, this.mood = Mood.happy, this.color = Brand.lavender, this.animate = true, this.phase = 0});
 
   @override
   State<Mascot> createState() => _MascotState();
@@ -22,14 +25,26 @@ class _MascotState extends State<Mascot> with SingleTickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    if (widget.animate) _c.repeat();
+    _c.value = widget.phase; // each one moves in its own time
+  }
+
+  // Runs before the first build and again when the system's "remove animations" setting changes.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
   }
 
   @override
   void didUpdateWidget(Mascot old) {
     super.didUpdateWidget(old);
-    if (widget.animate && !_c.isAnimating) _c.repeat();
-    if (!widget.animate && _c.isAnimating) _c.stop();
+    _sync();
+  }
+
+  void _sync() {
+    final move = widget.animate && !MediaQuery.disableAnimationsOf(context);
+    if (move && !_c.isAnimating) _c.repeat();
+    if (!move && _c.isAnimating) _c.stop();
   }
 
   @override
@@ -67,6 +82,10 @@ class _MascotPainter extends CustomPainter {
 
     canvas.save();
     canvas.translate(0, bob);
+    // Rock gently from the feet.
+    canvas.translate(s / 2, s);
+    canvas.rotate(math.sin(t * 2 * math.pi + 1) * 0.05);
+    canvas.translate(-s / 2, -s);
 
     final dark = Color.lerp(color, Colors.black, 0.25)!;
     final light = Color.lerp(color, Colors.white, 0.35)!;
@@ -177,7 +196,7 @@ class MascotAvatar extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(color: c.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(size * 0.34)),
       padding: EdgeInsets.all(size * 0.1),
-      child: Mascot(size: size * 0.8, color: c, mood: mood, animate: mood != Mood.happy),
+      child: Mascot(size: size * 0.8, color: c, mood: mood, phase: name.codeUnits.fold(0, (a, b) => (a * 31 + b) % 100) / 100),
     );
   }
 }

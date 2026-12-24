@@ -1,15 +1,15 @@
 //! ACP client tests against a fake agent. Needs `node` on PATH; skipped otherwise.
-use ente_core::{acp::AcpClient, broker::Broker, driver::{TurnCtx, TurnEvent}, Event};
+use kochukunj_core::{acp::AcpClient, broker::Broker, driver::{TurnCtx, TurnEvent}, Event};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-fn node_available() -> bool { ente_core::backends::on_path("node") }
+fn node_available() -> bool { kochukunj_core::backends::on_path("node") }
 fn fake_cmd() -> String {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-acp.mjs");
     format!("node \"{}\"", p.display())
 }
 fn ctx() -> TurnCtx { TurnCtx::auto() }
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("entebot-test-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("kochukunj-test-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d
 }
@@ -102,7 +102,7 @@ async fn stopping_a_turn_cancels_its_pending_permission() {
     let b: Arc<Broker> = ctx.broker.clone();
     let b2 = b.clone();
     let waiter = tokio::spawn(async move {
-        b2.request("probe", "ask", "x", vec![ente_core::broker::PermissionOption { id: "a".into(), name: "A".into(), kind: "allow_once".into() }]).await
+        b2.request("probe", "ask", "x", vec![kochukunj_core::broker::PermissionOption { id: "a".into(), name: "A".into(), kind: "allow_once".into() }]).await
     });
     while b.pending("probe").is_empty() { tokio::time::sleep(Duration::from_millis(20)).await; }
     b.cancel_agent("probe");

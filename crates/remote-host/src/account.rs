@@ -2,7 +2,7 @@
 use crate::{rtc, tls};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_remote::identity::Identity;
+use kochukunj_remote::identity::Identity;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -82,6 +82,6 @@ pub async fn pairing_url(cfg: &Config) -> Result<String> { pairing_url_as(cfg, &
 pub async fn pairing_url_as(cfg: &Config, phone_account_url: &str, phone_signal_url: &str) -> Result<String> {
     let r: Value = http_client().post(format!("{}/v1/pair/code", cfg.account_url)).bearer_auth(&cfg.session)
         .json(&json!({"host_id": cfg.host_id})).send().await?.error_for_status()?.json().await?;
-    Ok(format!("ente://pair?a={}&s={}&c={}&h={}&f={}", enc(phone_account_url), enc(phone_signal_url),
+    Ok(format!("kochukunj://pair?a={}&s={}&c={}&h={}&f={}", enc(phone_account_url), enc(phone_signal_url),
         enc(r["code"].as_str().context("no code")?), enc(&cfg.host_id), enc(r["host_fp"].as_str().context("no fp")?)))
 }

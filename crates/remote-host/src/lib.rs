@@ -21,7 +21,7 @@ pub(crate) use account::http_client;
 pub use session::dispatch;
 
 use axum::Router;
-use ente_core::runtime::Runtime;
+use kochukunj_core::runtime::Runtime;
 use serde::Serialize;
 use std::{sync::Arc, time::Duration};
 

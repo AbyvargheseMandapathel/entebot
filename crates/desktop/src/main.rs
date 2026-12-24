@@ -6,8 +6,8 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
-            // ENTE_DATA_DIR lets a second, throwaway instance (demos, tests) run without touching your data.
-            let data = match std::env::var_os("ENTE_DATA_DIR") { Some(d) => PathBuf::from(d), None => app.path().app_data_dir()? };
+            // KOCHUKUNJ_DATA_DIR lets a second, throwaway instance (demos, tests) run without touching your data.
+            let data = match std::env::var_os("KOCHUKUNJ_DATA_DIR") { Some(d) => PathBuf::from(d), None => app.path().app_data_dir()? };
             std::fs::create_dir_all(&data)?;
             // Bundled UI (installed) or the workspace build (dev).
             let web = app.path().resource_dir()?.join("web");
@@ -29,12 +29,8 @@ fn main() {
                 }
                 if out.join("index.html").exists() { out } else { PathBuf::from("web/dist") }
             };
-            // Pick up data from before the rename (Kootu): its folder sits beside ours.
-            if let Some(parent) = data.parent() {
-                let _ = entebot_server::migrate_legacy_db(&parent.join("app.kootu.desktop").join("kootu.db"), &data.join("entebot.db"));
-            }
-            let rt = entebot_server::open_runtime(&data.join("entebot.db"))?;
-            let (router, remote) = entebot_server::router_and_remote(rt.clone(), Some(web));
+            let rt = kochukunj_server::open_runtime(&data.join("kochukunj.db"))?;
+            let (router, remote) = kochukunj_server::router_and_remote(rt.clone(), Some(web));
             // Bind before opening the window so the page never loads against a dead port.
             let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
             listener.set_nonblocking(true)?;
@@ -48,7 +44,7 @@ fn main() {
                     rt2.start_scheduler();
                     remote.start(); // reconnects phones if this computer is signed in to KochuKunj Remote
                     let l = tokio::net::TcpListener::from_std(listener).unwrap();
-                    entebot_server::serve(l, router).await;
+                    kochukunj_server::serve(l, router).await;
                 });
             });
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(format!("http://127.0.0.1:{port}").parse()?))

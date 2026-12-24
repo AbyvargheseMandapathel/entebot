@@ -3,7 +3,7 @@
 //! run a program on this computer, and skills and instructions steer every agent).
 use crate::App;
 use axum::{extract::{Path, State}, http::StatusCode, routing::{get, post, put}, Json, Router};
-use ente_core::mcp::{self, Connector};
+use kochukunj_core::mcp::{self, Connector};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -177,13 +177,13 @@ async fn oauth_callback(State(rt): State<App>, axum::extract::Query(q): axum::ex
     axum::response::Html(format!("<!doctype html><meta charset=utf-8><title>{title}</title><body style=\"font:16px system-ui;background:#111;color:#eee;display:grid;place-items:center;height:90vh;text-align:center\"><div><h2>{title}</h2><p>{body}</p></div>"))
 }
 
-fn uuid() -> String { format!("k{}", &ente_core::store::new_id()[..12]) }
+fn uuid() -> String { format!("k{}", &kochukunj_core::store::new_id()[..12]) }
 
 // ---------- skills ----------
 
 async fn list_skills(State(rt): State<App>) -> Json<Value> {
     let agents = rt.store.agents().unwrap_or_default();
-    Json(ente_core::skills::list(&rt.skills_dir()).iter().map(|s| {
+    Json(kochukunj_core::skills::list(&rt.skills_dir()).iter().map(|s| {
         let mut v = serde_json::to_value(s).unwrap_or_default();
         v["agents"] = agents.iter().filter(|a| a.skills.contains(&s.slug)).map(|a| a.id.clone()).collect();
         v
@@ -191,7 +191,7 @@ async fn list_skills(State(rt): State<App>) -> Json<Value> {
 }
 
 async fn read_skill(State(rt): State<App>, Path(slug): Path<String>) -> Res<Json<Value>> {
-    let md = ente_core::skills::read(&rt.skills_dir(), &slug).map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
+    let md = kochukunj_core::skills::read(&rt.skills_dir(), &slug).map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
     Ok(Json(json!({"slug": slug, "content": md})))
 }
 
@@ -199,23 +199,23 @@ async fn read_skill(State(rt): State<App>, Path(slug): Path<String>) -> Res<Json
 struct SkillIn { slug: Option<String>, content: String }
 
 async fn create_skill(State(rt): State<App>, Json(b): Json<SkillIn>) -> Res<Json<Value>> {
-    let (name, _) = ente_core::skills::front_matter(&b.content);
-    let slug = b.slug.filter(|s| !s.is_empty()).unwrap_or_else(|| ente_core::skills::slugify(name.as_deref().unwrap_or("")));
-    if ente_core::skills::list(&rt.skills_dir()).iter().any(|s| s.slug == slug) { return bad(format!("A skill called `{slug}` already exists.")); }
-    ente_core::skills::write(&rt.skills_dir(), &slug, &b.content).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let (name, _) = kochukunj_core::skills::front_matter(&b.content);
+    let slug = b.slug.filter(|s| !s.is_empty()).unwrap_or_else(|| kochukunj_core::skills::slugify(name.as_deref().unwrap_or("")));
+    if kochukunj_core::skills::list(&rt.skills_dir()).iter().any(|s| s.slug == slug) { return bad(format!("A skill called `{slug}` already exists.")); }
+    kochukunj_core::skills::write(&rt.skills_dir(), &slug, &b.content).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     rt.broker.audit_note("skill_added", json!({"skill": slug}));
     Ok(Json(json!({"slug": slug})))
 }
 
 async fn update_skill(State(rt): State<App>, Path(slug): Path<String>, Json(b): Json<SkillIn>) -> Res<StatusCode> {
-    ente_core::skills::write(&rt.skills_dir(), &slug, &b.content).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    kochukunj_core::skills::write(&rt.skills_dir(), &slug, &b.content).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     rt.setup_changed().await;
     rt.broker.audit_note("skill_changed", json!({"skill": slug}));
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_skill(State(rt): State<App>, Path(slug): Path<String>) -> Res<StatusCode> {
-    ente_core::skills::delete(&rt.skills_dir(), &slug).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    kochukunj_core::skills::delete(&rt.skills_dir(), &slug).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     for mut a in rt.store.agents().unwrap_or_default().into_iter().filter(|a| a.skills.contains(&slug)) {
         a.skills.retain(|s| s != &slug);
         rt.store.update_agent(&a).map_err(ierr)?;
@@ -231,7 +231,7 @@ struct ImportIn { path: String }
 /// Skills agents installed into their own folders (OpenCode, Claude Code, Codex...), ready to import.
 async fn found_skills(State(rt): State<App>) -> Json<Value> {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from).unwrap_or_default();
-    Json(serde_json::to_value(ente_core::skills::found(&home, &rt.skills_dir())).unwrap_or_default())
+    Json(serde_json::to_value(kochukunj_core::skills::found(&home, &rt.skills_dir())).unwrap_or_default())
 }
 
 /// Add a skill from a folder on this computer (one with a SKILL.md, as Claude Code and Codex use),
@@ -239,14 +239,14 @@ async fn found_skills(State(rt): State<App>) -> Json<Value> {
 async fn import_skill(State(rt): State<App>, Json(b): Json<ImportIn>) -> Res<Json<Value>> {
     let raw = b.path.trim().trim_matches('"');
     if raw.starts_with("https://") || raw.starts_with("http://") {
-        let slug = ente_core::skills::import_github(&rt.skills_dir(), raw).await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+        let slug = kochukunj_core::skills::import_github(&rt.skills_dir(), raw).await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
         rt.setup_changed().await;
         rt.broker.audit_note("skill_imported", json!({"skill": slug, "from": raw}));
         return Ok(Json(json!({"slug": slug})));
     }
     let p = std::path::PathBuf::from(raw);
     let p = if p.file_name().is_some_and(|n| n == "SKILL.md") { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) } else { p };
-    let slug = ente_core::skills::import(&rt.skills_dir(), &p).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let slug = kochukunj_core::skills::import(&rt.skills_dir(), &p).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     rt.setup_changed().await;
     rt.broker.audit_note("skill_imported", json!({"skill": slug}));
     Ok(Json(json!({"slug": slug})))

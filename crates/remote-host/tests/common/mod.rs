@@ -1,11 +1,11 @@
 //! A phone, as the app does it: Signal, mutual authentication, the encrypted channel, RPC.
 #![allow(dead_code)]
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_remote::auth::*;
-use ente_remote::frame::{Channel, Decoder, Frame};
-use ente_remote::identity::Identity;
-use ente_remote::rpc::{EventEnvelope, RpcRequest, RpcResponse};
-use ente_remote::secure::{Channel as Secure, Ephemeral};
+use kochukunj_remote::auth::*;
+use kochukunj_remote::frame::{Channel, Decoder, Frame};
+use kochukunj_remote::identity::Identity;
+use kochukunj_remote::rpc::{EventEnvelope, RpcRequest, RpcResponse};
+use kochukunj_remote::secure::{Channel as Secure, Ephemeral};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
@@ -141,7 +141,7 @@ pub async fn handshake_rtc(signal_url: &str, ticket: &str, device: &Identity, pi
         .with_runtime(webrtc::runtime::default_runtime().unwrap())
         .with_udp_addrs(vec!["127.0.0.1:0"])
         .build().await.map_err(|e| e.to_string())?;
-    let dc = pc.create_data_channel("ente", None).await.map_err(|e| e.to_string())?;
+    let dc = pc.create_data_channel("kochukunj", None).await.map_err(|e| e.to_string())?;
     let offer = pc.create_offer(None).await.map_err(|e| e.to_string())?;
     pc.set_local_description(offer).await.map_err(|e| e.to_string())?;
     tokio::time::timeout(std::time::Duration::from_secs(5), g_rx.recv()).await.map_err(|_| "gathering".to_string())?;

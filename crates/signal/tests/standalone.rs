@@ -1,9 +1,9 @@
 //! Signal as its own process: it shares nothing with the account service except HTTP, a shared
 //! secret and the public keys. Revocation, restarts and key changes must still behave.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_account::{Account, Mailer, Options};
-use ente_remote::ticket::TicketVerifier;
-use ente_signal::{Signal, sync::sync_once};
+use kochukunj_account::{Account, Mailer, Options};
+use kochukunj_remote::ticket::TicketVerifier;
+use kochukunj_signal::{Signal, sync::sync_once};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -15,7 +15,7 @@ type Ws = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef-shared";
 
-struct Net { acct: String, sig_http: String, sig_ws: String, signal: ente_signal::App, mail: Arc<Mail>, http: reqwest::Client }
+struct Net { acct: String, sig_http: String, sig_ws: String, signal: kochukunj_signal::App, mail: Arc<Mail>, http: reqwest::Client }
 
 async fn serve(app: axum::Router) -> String {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -33,7 +33,7 @@ async fn net(existing: Option<(String, Arc<Mail>)>) -> Net {
     };
     let stale = TicketVerifier::from_jwks(&Account::open(":memory:", Arc::new(Mail::default())).unwrap().jwks()).unwrap(); // wrong keys until the first sync
     let signal = Signal::standalone(stale, TOKEN);
-    let addr = serve(ente_signal::router(signal.clone())).await;
+    let addr = serve(kochukunj_signal::router(signal.clone())).await;
     Net { acct, sig_http: format!("http://{addr}"), sig_ws: format!("ws://{addr}/signal"), signal, mail, http }
 }
 
@@ -43,10 +43,10 @@ async fn net_new() -> Net {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let sig_addr = l.local_addr().unwrap();
     let account = Account::open_with(":memory:", mail.clone(), Options { internal_token: Some(TOKEN.into()), signal_url: Some(format!("http://{sig_addr}")), trust_proxy: false, pusher: None }).unwrap();
-    let acct = format!("http://{}", serve(ente_account::router(account)).await);
+    let acct = format!("http://{}", serve(kochukunj_account::router(account)).await);
     let stale = TicketVerifier::from_jwks(&Account::open(":memory:", Arc::new(Mail::default())).unwrap().jwks()).unwrap();
     let signal = Signal::standalone(stale, TOKEN);
-    let app = ente_signal::router(signal.clone());
+    let app = kochukunj_signal::router(signal.clone());
     tokio::spawn(async move { let _ = axum::serve(l, app).await; });
     Net { acct, sig_http: format!("http://{sig_addr}"), sig_ws: format!("ws://{sig_addr}/signal"), signal, mail, http: reqwest::Client::new() }
 }
@@ -146,7 +146,7 @@ async fn the_internal_endpoint_needs_the_shared_secret() {
     let e = sync_once(&n.signal, &n.http, &n.acct, "not-the-secret").await.unwrap_err().to_string();
     assert!(e.contains("shared secret"), "{e}");
     // an in-process Signal has no internal endpoint
-    let shared = ente_signal::Signal::new(TicketVerifier::from_jwks(&Account::open(":memory:", Arc::new(Mail::default())).unwrap().jwks()).unwrap(), Arc::new(ente_signal::RevocationList::default()));
-    let addr = serve(ente_signal::router(shared)).await;
+    let shared = kochukunj_signal::Signal::new(TicketVerifier::from_jwks(&Account::open(":memory:", Arc::new(Mail::default())).unwrap().jwks()).unwrap(), Arc::new(kochukunj_signal::RevocationList::default()));
+    let addr = serve(kochukunj_signal::router(shared)).await;
     assert_eq!(n.http.post(format!("http://{addr}/internal/revoke")).bearer_auth(TOKEN).json(&body).send().await.unwrap().status(), 404);
 }

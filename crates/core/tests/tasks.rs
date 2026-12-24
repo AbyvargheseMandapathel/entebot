@@ -1,5 +1,5 @@
 //! Scheduled tasks: secrets come from the vault at run time and are never saved in the chat or the task.
-use ente_core::{provider::Provider, runtime::Runtime, store::{Store, Task}, Event};
+use kochukunj_core::{provider::Provider, runtime::Runtime, store::{Store, Task}, Event};
 
 fn task(agent: &str, prompt: &str) -> Task {
     Task { id: "t1".into(), agent_id: agent.into(), name: "morning".into(), prompt: prompt.into(), schedule: "every:60".into(), tz: 0, enabled: true, next_run: 0, last_run: 0, last_status: String::new() }
@@ -7,7 +7,7 @@ fn task(agent: &str, prompt: &str) -> Task {
 
 #[tokio::test]
 async fn a_task_fills_in_vault_secrets_without_saving_them() {
-    let dir = std::env::temp_dir().join(format!("ente-task-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-task-{}", std::process::id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     let a = rt.store.create_agent("t", "", "default", "", dir.to_str().unwrap()).unwrap();
     rt.store.put_vault("site-pw", "hunter2-SECRET").unwrap();
@@ -30,7 +30,7 @@ async fn a_task_fills_in_vault_secrets_without_saving_them() {
 
 #[tokio::test]
 async fn a_missing_secret_stops_the_task_and_says_which() {
-    let dir = std::env::temp_dir().join(format!("ente-task2-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-task2-{}", std::process::id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     let a = rt.store.create_agent("t", "", "default", "", dir.to_str().unwrap()).unwrap();
     rt.store.add_task(&task(&a.id, "use {{secret:nope}}")).unwrap();
@@ -41,10 +41,10 @@ async fn a_missing_secret_stops_the_task_and_says_which() {
 
 #[tokio::test]
 async fn an_agent_can_schedule_a_one_time_reminder_but_not_read_secrets() {
-    let dir = std::env::temp_dir().join(format!("ente-task3-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-task3-{}", std::process::id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     let a = rt.store.create_agent("t", "", "default", "", dir.to_str().unwrap()).unwrap();
-    let call = |args: serde_json::Value| ente_core::tasks::call(&rt, &a.id, "schedule_task", &args);
+    let call = |args: serde_json::Value| kochukunj_core::tasks::call(&rt, &a.id, "schedule_task", &args);
     let r = call(serde_json::json!({"name":"hi","prompt":"Reminder: say HI","in_seconds":1}));
     assert!(r["isError"].is_null(), "{r}");
     assert!(call(serde_json::json!({"name":"x","prompt":"{{secret:k}}","in_seconds":1}))["isError"] == true);
@@ -60,11 +60,11 @@ async fn an_agent_can_schedule_a_one_time_reminder_but_not_read_secrets() {
 
 #[tokio::test]
 async fn an_agent_hands_a_task_over_and_gets_the_answer_back() {
-    let dir = std::env::temp_dir().join(format!("ente-handoff-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-handoff-{}", std::process::id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     let boss = rt.store.create_agent("boss", "", "default", "", dir.to_str().unwrap()).unwrap();
     let worker = rt.store.create_agent("worker", "", "default", "", dir.to_str().unwrap()).unwrap();
-    let go = |from: &str, to: &str| { let (rt, from, to) = (rt.clone(), from.to_string(), to.to_string()); async move { ente_core::handoff::call(&rt, &from, "delegate_to_agent", &serde_json::json!({"agent": to, "task": "count the files"})).await } };
+    let go = |from: &str, to: &str| { let (rt, from, to) = (rt.clone(), from.to_string(), to.to_string()); async move { kochukunj_core::handoff::call(&rt, &from, "delegate_to_agent", &serde_json::json!({"agent": to, "task": "count the files"})).await } };
     assert!(go(&boss.id, "nobody").await["isError"] == true);
     assert!(go(&boss.id, &boss.id).await["isError"] == true, "no handing a task to yourself");
     let r = go(&boss.id, "WORKER").await;
@@ -80,12 +80,12 @@ async fn an_agent_hands_a_task_over_and_gets_the_answer_back() {
 
 #[tokio::test]
 async fn an_at_mention_pings_that_agent_and_shows_its_answer_here() {
-    let dir = std::env::temp_dir().join(format!("ente-ping-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-ping-{}", std::process::id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     let me = rt.store.create_agent("me", "", "default", "", dir.to_str().unwrap()).unwrap();
     let other = rt.store.create_agent("helper", "", "default", "", dir.to_str().unwrap()).unwrap();
-    assert!(!ente_core::handoff::ping(&rt, &me.id, "no mention here").await.unwrap());
-    assert!(ente_core::handoff::ping(&rt, &me.id, "@helper what time is it").await.unwrap());
+    assert!(!kochukunj_core::handoff::ping(&rt, &me.id, "no mention here").await.unwrap());
+    assert!(kochukunj_core::handoff::ping(&rt, &me.id, "@helper what time is it").await.unwrap());
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop { if rt.store.messages(&me.id, 10).unwrap().iter().any(|m| m.role == "assistant" && m.text.starts_with("**@helper:**")) { break; } tokio::time::sleep(std::time::Duration::from_millis(50)).await; }
     }).await.expect("the answer shows in my chat");
@@ -96,7 +96,7 @@ async fn an_at_mention_pings_that_agent_and_shows_its_answer_here() {
 
 #[tokio::test]
 async fn each_run_is_kept_in_run_history() {
-    let dir = std::env::temp_dir().join(format!("ente-task-runs-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-task-runs-{}", std::process::id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     let a = rt.store.create_agent("t", "", "default", "", dir.to_str().unwrap()).unwrap();
     rt.store.add_task(&task(&a.id, "hello")).unwrap();
@@ -117,12 +117,12 @@ async fn each_run_is_kept_in_run_history() {
 
 #[tokio::test]
 async fn a_budget_that_stops_refuses_the_turn() {
-    let dir = std::env::temp_dir().join(format!("ente-budget-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-budget-{}", std::process::id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     let a = rt.store.create_agent("t", "", "default", "", dir.to_str().unwrap()).unwrap();
-    rt.store.add_usage(&ente_core::store::UsageRow { ts: ente_core::store::now_ms(), agent_id: a.id.clone(), backend: "b".into(), model: "m".into(),
+    rt.store.add_usage(&kochukunj_core::store::UsageRow { ts: kochukunj_core::store::now_ms(), agent_id: a.id.clone(), backend: "b".into(), model: "m".into(),
         input: 1, cached: 0, cache_write: 0, output: 1, cost: Some(2.0), priced: true, reported: true, ms: 1, ok: true, skills: vec![] }).unwrap();
-    ente_core::budget::save(&rt.store, &ente_core::budget::Settings { budgets: vec![ente_core::budget::Budget { agent: Some(a.id.clone()), daily: 1.0, action: "stop".into() }], tz: 0 }).unwrap();
+    kochukunj_core::budget::save(&rt.store, &kochukunj_core::budget::Settings { budgets: vec![kochukunj_core::budget::Budget { agent: Some(a.id.clone()), daily: 1.0, action: "stop".into() }], tz: 0 }).unwrap();
     let mut rx = rt.events.subscribe();
     rt.send(&a.id, "hi").await.unwrap();
     let err = tokio::time::timeout(std::time::Duration::from_secs(15), async {

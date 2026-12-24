@@ -7,8 +7,8 @@ import { join } from "node:path";
 import readline from "node:readline";
 
 const send = (o) => process.stdout.write(JSON.stringify(o) + "\n");
-const sdkDir = process.env.ENTE_SDK_DIR;
-if (!sdkDir) { send({ t: "error", message: "ENTE_SDK_DIR is not set" }); process.exit(2); }
+const sdkDir = process.env.KOCHUKUNJ_SDK_DIR;
+if (!sdkDir) { send({ t: "error", message: "KOCHUKUNJ_SDK_DIR is not set" }); process.exit(2); }
 let query;
 try {
   ({ query } = await import(pathToFileURL(join(sdkDir, "node_modules", "@anthropic-ai", "claude-agent-sdk", "sdk.mjs")).href));
@@ -20,7 +20,7 @@ try {
 // Claude's own scheduling, agent-spawning and host-integration tools: KochuKunj is the host here.
 const DISALLOWED = ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "ListAgents", "Workflow",
   "PushNotification", "ReportFindings", "DesignSync"];
-const BROWSER_PREFIX = "mcp__ente-browser__";
+const BROWSER_PREFIX = "mcp__kochukunj-browser__";
 const NOTE = "You run inside KochuKunj. To browse the web use the browser_* tools: they open KochuKunj's own browser panel. Never launch the system browser or a shell command to open a page. When asked to open several sites, open each in its own browser at once by passing a different `browser` name (for example \"site1\", \"site2\") to browser_navigate, in the same turn. Never ask the user to say \"next\" or confirm between pages: just do all of them.";
 
 const URLNOTE = " When you start a local server or finish a page, do NOT open it in any browser (no start/open/xdg-open commands). Just give the plain URL (for example http://127.0.0.1:8000) in your reply; the user clicks it.";
@@ -52,10 +52,10 @@ async function turn(m) {
     disallowedTools: DISALLOWED,
     // KochuKunj's policy engine already authorizes every browser call inside the MCP endpoint, so skip the
     // SDK's own approval step for them (it can refuse a repeated call after an interruption).
-    ...(m.mcp_url ? { allowedTools: ["mcp__ente-browser"] } : {}),
+    ...(m.mcp_url ? { allowedTools: ["mcp__kochukunj-browser"] } : {}),
     abortController: abort,
     includePartialMessages: true,     // stream the reply as it is written
-    mcpServers: m.mcp_url ? { "ente-browser": { type: "http", url: m.mcp_url, alwaysLoad: true } } : {},
+    mcpServers: m.mcp_url ? { "kochukunj-browser": { type: "http", url: m.mcp_url, alwaysLoad: true } } : {},
     canUseTool: async (tool, input, { signal }) => {
       // Browser calls are authorized by KochuKunj's policy engine inside the MCP endpoint itself.
       if (tool.startsWith(BROWSER_PREFIX)) return { behavior: "allow", updatedInput: input };

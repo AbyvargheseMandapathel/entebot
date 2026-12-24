@@ -24,7 +24,7 @@ Data never passes through the account service. Signal sees only sizes and timing
 ## Pairing (QR)
 1. Host (signed in) asks the account service for a pairing code bound to `host_id` + `host_fp`.
    Code: 32 random bytes, one use, expires in 2 minutes; the service stores only its hash.
-2. Host shows a QR with `ente://pair?c=<code>&h=<host_id>&f=<host_fp>`.
+2. Host shows a QR with `kochukunj://pair?c=<code>&h=<host_id>&f=<host_fp>`.
 3. Phone scans, generates its device key, and sends `{code, device_pub, device_name}`.
 4. Service checks the code, binds the device to the account, creates a session, returns
    `{session, host directory entry}`. The phone checks that the entry's key hashes to `f`
@@ -58,14 +58,14 @@ Data never passes through the account service. Signal sees only sizes and timing
 - The phone sends `{"t":"rtc_offer","sdp":...}` to the host through Signal's normal message
   forwarding; the host answers `{"t":"rtc_answer","sdp":...}`. Each SDP carries all its ICE
   candidates (no trickle), so setup is two Signal messages. Signal never sees the data.
-- The phone opens one data channel, `ente`. Frames keep their channel byte (rpc, events, files),
+- The phone opens one data channel, `kochukunj`. Frames keep their channel byte (rpc, events, files),
   so the four logical channels share one reliable ordered channel for now.
 - On it the host runs the same handshake and encryption as on the relay (text JSON for the
   handshake, then binary records). Nothing about the transport is trusted. Binding the DTLS
   fingerprints into the auth transcript is a later hardening step.
 - The phone keeps its Signal connection open while connected. When Signal closes it (revocation,
   or the phone leaving) the host ends the direct session, since no bytes pass through Signal.
-- Host settings: `ENTE_RTC_BIND` (local `ip:port` list, default the LAN address) and `ENTE_STUN`
+- Host settings: `KOCHUKUNJ_RTC_BIND` (local `ip:port` list, default the LAN address) and `KOCHUKUNJ_STUN`
   (STUN URLs, default none: nothing is asked of a third party unless set). TURN is phase 5.
 - Host uses the `webrtc` crate 0.21 (async, tokio runtime). The phone uses `flutter_webrtc`.
 - Phone order: direct first (offer gathered up to 3 s, channel must open within 4 s), then the relay in the same attempt,
@@ -137,17 +137,17 @@ sessions of that device. New tickets are refused. The host also checks `epoch` o
 ## Transport security (wss)
 - The account session is a 30-day bearer token and tickets are bearer tokens, so neither may cross a
   network in the clear. Everything outside this computer uses `https` and `wss`.
-- Desktop: plain `http`/`ws` is accepted only for loopback, or when `ENTE_ALLOW_INSECURE_REMOTE=1` is set
+- Desktop: plain `http`/`ws` is accepted only for loopback, or when `KOCHUKUNJ_ALLOW_INSECURE_REMOTE=1` is set
   on purpose. Checked when addresses are saved and again on every connection.
 - Phone: release builds accept only `https`/`wss` (and say so); debug builds also allow cleartext for the
   emulator. Android release builds block cleartext anyway; only the debug manifest allows it.
-- Certificates are checked against the system trust store, including the host name. `ENTE_EXTRA_CA` names a
+- Certificates are checked against the system trust store, including the host name. `KOCHUKUNJ_EXTRA_CA` names a
   PEM file with one more authority to trust, for a private deployment. A file with no certificate is an error.
 - Content stays end-to-end encrypted regardless; TLS protects the tokens and the metadata.
 - TLS is terminated by a reverse proxy in front of the account service and Signal (Caddy, nginx), not in them.
 
 ## Deployment
-The account service and Signal are runnable programs (`ente-account`, `ente-signal`) configured from the
+The account service and Signal are runnable programs (`kochukunj-account`, `kochukunj-signal`) configured from the
 environment; see `deploy/README.md`. They listen on plain HTTP behind a TLS proxy and refuse to start without a
 shared secret and, for the account service, a mail provider.
 - The ticket signing key is created once and kept in the account database; the key id is derived from the key.

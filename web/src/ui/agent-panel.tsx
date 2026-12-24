@@ -4,7 +4,7 @@ import * as Sw from "@radix-ui/react-switch";
 import { ArrowDown, ArrowUp, Check, ChevronDown, Download, Loader2, Plus, Shuffle, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type Avatar, COLORS, type ColorId, EXPRESSIONS, SHAPES, randomAvatar } from "../mascot";
+import { type Avatar, COLORS, type ColorId, EXPRESSIONS, PEOPLE, type Person, SHAPES, randomAvatar } from "../mascot";
 import type { Agent, Backend, Fallback } from "../types";
 import { getJson, send } from "./api";
 import { cn } from "./cn";
@@ -41,24 +41,45 @@ function AvatarEditor({ value, onChange }: { value: Avatar; onChange: (a: Avatar
       {child}
     </button>
   );
+  // A character has a fixed look, so shape, expression and colour are offered for mascots only.
+  const m: Avatar = { shape: value.shape, color: value.color, expression: value.expression };
+  const lastPerson = useRef(value.person ?? PEOPLE[0]);
+  const pickPerson = (person: Person) => { lastPerson.current = person; onChange({ ...m, person }); };
+  const shuffle = () => {
+    if (!value.person) return onChange(randomAvatar());
+    const others = PEOPLE.filter((p) => p !== value.person);
+    pickPerson(others[Math.floor(Math.random() * others.length)] ?? PEOPLE[0]);
+  };
+  const tab = (on: boolean, label: string, click: () => void) => (
+    <button type="button" aria-pressed={on} onClick={() => { if (!on) click(); }}
+      className={cn("h-8 flex-1 rounded-lg text-[13px] font-medium transition-colors", on ? "bg-card text-ink shadow-sm" : "text-ink3 hover:text-ink")}>{label}</button>
+  );
   return (
     <div className="flex flex-col items-center gap-4 rounded-2xl border border-hair bg-card px-4 pb-4 pt-5">
-      <motion.div key={`${value.shape}-${value.color}`} initial={{ scale: 0.88, opacity: 0.4 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}>
+      <motion.div key={value.person ?? `${value.shape}-${value.color}`} initial={{ scale: 0.88, opacity: 0.4 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}>
         <Face avatar={value} size={112} />
       </motion.div>
+      <div className="flex w-full gap-1 rounded-xl bg-inset p-1" role="group" aria-label="Avatar type">
+        {tab(!!value.person, "Characters", () => pickPerson(lastPerson.current))}
+        {tab(!value.person, "Mascot", () => onChange(m))}
+      </div>
+      {value.person ? (
+        <div className="flex flex-wrap justify-center gap-1.5">{PEOPLE.map((p) => tile(p === value.person, p, () => pickPerson(p), <Face avatar={{ ...m, person: p }} size={38} />))}</div>
+      ) : (<>
       <div className="w-full"><p className="mb-2 text-[11px] font-semibold uppercase tracking-[.08em] text-ink3">Shape</p>
-        <div className="flex flex-wrap justify-center gap-1.5">{SHAPES.map((s) => tile(s === value.shape, s, () => onChange({ ...value, shape: s }), <Face avatar={{ ...value, shape: s }} size={30} />))}</div></div>
+        <div className="flex flex-wrap justify-center gap-1.5">{SHAPES.map((s) => tile(s === m.shape, s, () => onChange({ ...m, shape: s }), <Face avatar={{ ...m, shape: s }} size={30} />))}</div></div>
       <div className="w-full"><p className="mb-2 text-[11px] font-semibold uppercase tracking-[.08em] text-ink3">Expression</p>
-        <div className="flex flex-wrap justify-center gap-1.5">{EXPRESSIONS.map((x) => tile(x === value.expression, x, () => onChange({ ...value, expression: x }), <Face avatar={{ ...value, expression: x }} size={30} />))}</div></div>
+        <div className="flex flex-wrap justify-center gap-1.5">{EXPRESSIONS.map((x) => tile(x === m.expression, x, () => onChange({ ...m, expression: x }), <Face avatar={{ ...m, expression: x }} size={30} />))}</div></div>
       <div className="w-full"><p className="mb-2 text-[11px] font-semibold uppercase tracking-[.08em] text-ink3">Colour</p>
         <div className="flex flex-wrap justify-center gap-2.5">
           {(Object.keys(COLORS) as ColorId[]).map((c) => (
-            <button key={c} type="button" title={c} aria-label={c} aria-pressed={c === value.color} onClick={() => onChange({ ...value, color: c })}
-              className={cn("size-7 rounded-full transition-transform hover:scale-110", c === value.color && "ring-2 ring-accent ring-offset-2 ring-offset-card")}
+            <button key={c} type="button" title={c} aria-label={c} aria-pressed={c === m.color} onClick={() => onChange({ ...m, color: c })}
+              className={cn("size-7 rounded-full transition-transform hover:scale-110", c === m.color && "ring-2 ring-accent ring-offset-2 ring-offset-card")}
               style={{ background: `linear-gradient(135deg, ${COLORS[c][0]}, ${COLORS[c][1]})` }} />
           ))}
         </div></div>
-      <Button size="sm" onClick={() => onChange(randomAvatar())}><Shuffle size={14} />Shuffle</Button>
+      </>)}
+      <Button size="sm" onClick={shuffle}><Shuffle size={14} />Shuffle</Button>
     </div>
   );
 }

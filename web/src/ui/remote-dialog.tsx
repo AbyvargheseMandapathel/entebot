@@ -71,7 +71,7 @@ export function RemoteDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
         {st && !st.signed_in && (
           <section className="space-y-3">
-            {!st.can_store && <p className="text-[13px] text-danger">No system credential store was found, so the keys for phone access cannot be saved safely here. Set ENTE_MASTER_KEY, or use a computer with Windows Credential Manager, macOS Keychain or a Linux Secret Service.</p>}
+            {!st.can_store && <p className="text-[13px] text-danger">No system credential store was found, so the keys for phone access cannot be saved safely here. Set KOCHUKUNJ_MASTER_KEY, or use a computer with Windows Credential Manager, macOS Keychain or a Linux Secret Service.</p>}
             <p className="text-[12.5px] leading-5 text-ink2">Sign in with your email. We send a 6-digit code; there is no password.</p>
             <div className="flex gap-2">
               <Input type="email" autoComplete="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="you@example.com" aria-label="Email" disabled={f.sent} />

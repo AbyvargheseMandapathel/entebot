@@ -1,14 +1,14 @@
 [package]
-name = "ente-core"
+name = "kochukunj-core"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
 description = "KochuKunj: AI agent workspace"
 
 [dependencies]
-ente-policy = { path = "../policy" }
-ente-audit = { path = "../audit" }
-ente-vault = { path = "../vault" }
+kochukunj-policy = { path = "../policy" }
+kochukunj-audit = { path = "../audit" }
+kochukunj-vault = { path = "../vault" }
 anyhow = "1.0.105"
 async-trait = "0.1"
 base64 = "0.22"

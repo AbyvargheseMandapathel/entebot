@@ -41,7 +41,7 @@ enum Side { client, host }
 /// Must match `transcript` in crates/remote/src/auth.rs byte for byte.
 Future<Uint8List> transcript(Side side, List<int> nonce, String ticket, Binding b) async {
   final out = BytesBuilder()
-    ..add(utf8.encode('ente-remote-auth-v1'))
+    ..add(utf8.encode('kochukunj-remote-auth-v1'))
     ..addByte(side == Side.client ? 1 : 2)
     ..add(nonce)
     ..add((await Sha256().hash(utf8.encode(ticket))).bytes)

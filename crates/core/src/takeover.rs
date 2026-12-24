@@ -11,10 +11,10 @@ pub(crate) struct BrowserCtl { pub(crate) taken: HashSet<String>, pub(crate) ask
 impl Runtime {
     // ---- local connectors: an allowlist of commands ----
 
-    /// Commands the user allowed for local (stdio) connectors, plus any in ENTE_MCP_STDIO_ALLOWED (one per line or `;`).
+    /// Commands the user allowed for local (stdio) connectors, plus any in KOCHUKUNJ_MCP_STDIO_ALLOWED (one per line or `;`).
     pub fn stdio_allowlist(&self) -> Vec<String> {
         let mut v = self.stdio_allowed_saved();
-        if let Ok(env) = std::env::var("ENTE_MCP_STDIO_ALLOWED") { v.extend(env.split(['\n', ';']).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())); }
+        if let Ok(env) = std::env::var("KOCHUKUNJ_MCP_STDIO_ALLOWED") { v.extend(env.split(['\n', ';']).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())); }
         v
     }
     pub fn stdio_allowed(&self, command: &str) -> bool { let c = command.trim(); !c.is_empty() && self.stdio_allowlist().iter().any(|a| a == c) }

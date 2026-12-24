@@ -68,12 +68,12 @@ impl BrowserHost for SingleBrowser {
 
 const SNAPSHOT_JS: &str = r#"(() => {
   const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[onclick],[contenteditable=""],[contenteditable=true]';
-  document.querySelectorAll('[data-ente-ref]').forEach(e => e.removeAttribute('data-ente-ref'));
+  document.querySelectorAll('[data-kochukunj-ref]').forEach(e => e.removeAttribute('data-kochukunj-ref'));
   const out = []; let n = 0;
   for (const e of document.querySelectorAll(sel)) {
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
     if (r.width < 2 || r.height < 2 || cs.visibility === 'hidden' || cs.display === 'none' || e.disabled) continue;
-    n++; e.setAttribute('data-ente-ref', n);
+    n++; e.setAttribute('data-kochukunj-ref', n);
     const tag = e.tagName.toLowerCase();
     const label = (e.getAttribute('aria-label') || e.innerText || e.value || e.placeholder || e.title || e.alt || '').trim().replace(/\s+/g, ' ').slice(0, 80);
     const type = tag === 'input' && e.type ? ':' + e.type : '';
@@ -86,12 +86,12 @@ const SNAPSHOT_JS: &str = r#"(() => {
 })()"#;
 
 fn click_js(r: u32) -> String {
-    format!(r#"(function(i){{const e=document.querySelector('[data-ente-ref="'+i+'"]');if(!e)return 'No element ['+i+']. Call browser_snapshot again.';e.scrollIntoView({{block:'center'}});e.click();return 'Clicked ['+i+'].';}})({r})"#)
+    format!(r#"(function(i){{const e=document.querySelector('[data-kochukunj-ref="'+i+'"]');if(!e)return 'No element ['+i+']. Call browser_snapshot again.';e.scrollIntoView({{block:'center'}});e.click();return 'Clicked ['+i+'].';}})({r})"#)
 }
 
 /// Focus an element and select its content, ready for real typing.
 fn focus_js(r: u32) -> String {
-    format!(r#"(function(i){{const e=document.querySelector('[data-ente-ref="'+i+'"]');if(!e)return false;e.scrollIntoView({{block:'center'}});e.focus();if(e.select)e.select();return true;}})({r})"#)
+    format!(r#"(function(i){{const e=document.querySelector('[data-kochukunj-ref="'+i+'"]');if(!e)return false;e.scrollIntoView({{block:'center'}});e.focus();if(e.select)e.select();return true;}})({r})"#)
 }
 
 /// After an action that may navigate, give the page a moment, then wait for it to finish loading.
@@ -105,7 +105,7 @@ async fn settle(b: &dyn Browser) {
 
 fn type_js(r: u32, text: &str, submit: bool) -> String {
     let t = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
-    format!(r#"(function(i,t,s){{const e=document.querySelector('[data-ente-ref="'+i+'"]');if(!e)return 'No element ['+i+']. Call browser_snapshot again.';e.scrollIntoView({{block:'center'}});e.focus();
+    format!(r#"(function(i,t,s){{const e=document.querySelector('[data-kochukunj-ref="'+i+'"]');if(!e)return 'No element ['+i+']. Call browser_snapshot again.';e.scrollIntoView({{block:'center'}});e.focus();
 if(e.isContentEditable){{e.textContent=t;}}else{{const d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),'value');if(d&&d.set)d.set.call(e,t);else e.value=t;}}
 e.dispatchEvent(new Event('input',{{bubbles:true}}));e.dispatchEvent(new Event('change',{{bubbles:true}}));
 if(s){{if(e.form&&e.form.requestSubmit)e.form.requestSubmit();else e.dispatchEvent(new KeyboardEvent('keydown',{{key:'Enter',code:'Enter',bubbles:true}}));}}
@@ -165,8 +165,8 @@ pub fn http_url(u: &str) -> Option<String> {
 }
 
 /// Risk, policy resource and a human title for one tool call.
-pub fn classify(name: &str, args: &Value) -> (ente_policy::Risk, String, String) {
-    use ente_policy::Risk::*;
+pub fn classify(name: &str, args: &Value) -> (kochukunj_policy::Risk, String, String) {
+    use kochukunj_policy::Risk::*;
     match name {
         "browser_close" => (Low, "browser".into(), "Browser: close a browser".into()),
         "browser_navigate" => { let u = args["url"].as_str().and_then(http_url).unwrap_or_default(); (Medium, u.clone(), format!("Browser: open {u}")) }
@@ -290,7 +290,7 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
         "initialize" => reply(json!({
             "protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or("2025-03-26"),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "ente-browser", "version": env!("CARGO_PKG_VERSION")},
+            "serverInfo": {"name": "kochukunj-browser", "version": env!("CARGO_PKG_VERSION")},
         })),
         "ping" => reply(json!({})),
         "tools/list" => {
@@ -355,10 +355,10 @@ pub async fn handle_mcp(rt: &Arc<Runtime>, agent_id: &str, req: Value) -> Option
             }
             // ACP agents ask the user themselves for "Ask first"; KochuKunj only adds its own checks on top.
             let agent_asks_itself = access == "ask";
-            let auto = (access == "full" || agent_asks_itself).then_some(ente_policy::Risk::Medium);
-            let action = ente_policy::Action {
+            let auto = (access == "full" || agent_asks_itself).then_some(kochukunj_policy::Risk::Medium);
+            let action = kochukunj_policy::Action {
                 agent_id: agent_id.into(), tool: name.replace("browser_", "browser."), action: "invoke".into(), resource, workspace: workspace.into(),
-                mode: ente_policy::ExecMode::Sandbox, origin: ente_policy::Origin::Agent, risk,
+                mode: kochukunj_policy::ExecMode::Sandbox, origin: kochukunj_policy::Origin::Agent, risk,
             };
             if !rt.broker.authorize_tool(action, &title, auto).await {
                 return Some(reply(fail("This browser action was not approved (declined by the user or blocked by policy).")));

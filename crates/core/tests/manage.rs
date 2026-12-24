@@ -1,6 +1,6 @@
 //! Agents that manage agents: every action waits for the user's approval, a rejection changes nothing, and a
 //! manager can never hand out more than "Ask first" access.
-use ente_core::{manage, provider::Provider, runtime::Runtime, store::Store};
+use kochukunj_core::{manage, provider::Provider, runtime::Runtime, store::Store};
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
 
@@ -17,7 +17,7 @@ async fn run(rt: &Arc<Runtime>, from: &str, tool: &str, args: serde_json::Value,
 
 #[tokio::test]
 async fn a_manager_creates_and_configures_agents_with_approval() {
-    let dir = std::env::temp_dir().join(format!("ente-manage-{}", ente_core::store::new_id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-manage-{}", kochukunj_core::store::new_id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     let boss = rt.store.create_agent("Boss", "", "default", "", dir.join("b").to_str().unwrap()).unwrap();
     assert_eq!(boss.access, "full", "even a full-access manager has to ask");

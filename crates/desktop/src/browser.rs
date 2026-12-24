@@ -2,7 +2,7 @@
 //! Chrome DevTools Protocol (WebView2 on Windows). The profile is separate from the KochuKunj window's,
 //! so the debugging port (random, loopback only) never exposes the app's own UI.
 use async_trait::async_trait;
-use ente_core::browser::{Bounds, Browser, BrowserHost, BrowserInfo};
+use kochukunj_core::browser::{Bounds, Browser, BrowserHost, BrowserInfo};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::{Arc, Mutex}, time::Duration};

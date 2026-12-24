@@ -1,6 +1,6 @@
 # KochuKunj as a per-user service. Installed by deploy/linux/install.sh into ~/.config/systemd/user/.
-#   systemctl --user enable --now ente
-#   journalctl --user -u ente -f
+#   systemctl --user enable --now kochukunj
+#   journalctl --user -u kochukunj -f
 # To keep it running after you log out of the VM: sudo loginctl enable-linger $USER
 [Unit]
 Description=KochuKunj agent workspace (headless, controlled from the phone app)
@@ -8,9 +8,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/ente serve
-# KochuKunj Remote servers, the listen address and other settings go here (see `ente help`).
-EnvironmentFile=-%h/.config/ente/env
+ExecStart=%h/.local/bin/kochukunj serve
+# KochuKunj Remote servers, the listen address and other settings go here (see `kochukunj help`).
+EnvironmentFile=-%h/.config/kochukunj/env
 Restart=on-failure
 RestartSec=3
 # Agents install their CLIs (npm, uv) under the data folder and work in their own workspaces,

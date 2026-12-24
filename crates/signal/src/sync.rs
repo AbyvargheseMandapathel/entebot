@@ -2,7 +2,7 @@
 //! revoked phones (so a restart does not forget them, and a missed push is corrected).
 use crate::Signal;
 use anyhow::{Context, Result};
-use ente_remote::ticket::Jwks;
+use kochukunj_remote::ticket::Jwks;
 use std::{sync::Arc, time::Duration};
 
 pub async fn sync_once(s: &Signal, http: &reqwest::Client, account_url: &str, token: &str) -> Result<()> {

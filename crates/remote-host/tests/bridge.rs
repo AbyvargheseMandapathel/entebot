@@ -2,12 +2,12 @@
 //! host bridge, and a phone client written here against the same wire format.
 mod common;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_account::{Account, Mailer};
-use ente_remote::identity::Identity;
-use ente_remote::frame::{Channel, Frame};
-use ente_remote::rpc::{EventEnvelope, RpcRequest};
-use ente_remote::ticket::TicketVerifier;
-use ente_remote_host::{Config, connect_once, enroll, pairing_url};
+use kochukunj_account::{Account, Mailer};
+use kochukunj_remote::identity::Identity;
+use kochukunj_remote::frame::{Channel, Frame};
+use kochukunj_remote::rpc::{EventEnvelope, RpcRequest};
+use kochukunj_remote::ticket::TicketVerifier;
+use kochukunj_remote_host::{Config, connect_once, enroll, pairing_url};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -18,17 +18,17 @@ use tokio_tungstenite::tungstenite::Message;
 impl Mailer for Mail { fn send_code(&self, _: &str, c: &str) { self.0.lock().unwrap().push(c.into()); } }
 use common::{Phone, next_json};
 
-struct Stack { signal: String, ticket: String, device: Identity, pinned: [u8; 32], rt: Arc<ente_core::runtime::Runtime>, phone: Phone, device_id: String, host_session: String, acct: String, host_id: String, _task: tokio::task::JoinHandle<()> }
+struct Stack { signal: String, ticket: String, device: Identity, pinned: [u8; 32], rt: Arc<kochukunj_core::runtime::Runtime>, phone: Phone, device_id: String, host_session: String, acct: String, host_id: String, _task: tokio::task::JoinHandle<()> }
 
 async fn stack() -> Stack {
     let mail = Arc::new(Mail::default());
     let account = Account::open(":memory:", mail.clone()).unwrap();
-    let signal = ente_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
+    let signal = kochukunj_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
     let (a, s) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
     let (acct, sig) = (format!("http://{}", a.local_addr().unwrap()), format!("ws://{}/signal", s.local_addr().unwrap()));
     let acc2 = account.clone();
-    tokio::spawn(async move { let _ = axum::serve(a, ente_account::router(acc2)).await; });
-    tokio::spawn(async move { let _ = axum::serve(s, ente_signal::router(signal)).await; });
+    tokio::spawn(async move { let _ = axum::serve(a, kochukunj_account::router(acc2)).await; });
+    tokio::spawn(async move { let _ = axum::serve(s, kochukunj_signal::router(signal)).await; });
 
     // the desktop signs in and enrols
     let http = reqwest::Client::new();
@@ -41,18 +41,18 @@ async fn stack() -> Stack {
 
     // a real runtime and its API
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let db = std::env::temp_dir().join(format!("ente-remote-test-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))).join("ente.db");
+    let db = std::env::temp_dir().join(format!("kochukunj-remote-test-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))).join("kochukunj.db");
     let _ = std::fs::remove_dir_all(db.parent().unwrap());
     std::fs::create_dir_all(db.parent().unwrap()).unwrap();
-    let rt = entebot_server::open_runtime(&db).unwrap();
+    let rt = kochukunj_server::open_runtime(&db).unwrap();
     rt.store.create_agent("Aria", "be helpful", "default", "", db.parent().unwrap().to_str().unwrap()).unwrap();
-    let api = entebot_server::router(rt.clone(), None);
+    let api = kochukunj_server::router(rt.clone(), None);
     let (rt2, cfg2) = (rt.clone(), cfg.clone());
     let task = tokio::spawn(async move { let _ = connect_once(&cfg2, &rt2, &api).await; });
 
     // the phone scans the QR
     let qr = pairing_url(&cfg).await.unwrap();
-    let q: std::collections::HashMap<String, String> = qr.strip_prefix("ente://pair?").unwrap().split('&').map(|kv| { let (k, v) = kv.split_once('=').unwrap(); (k.into(), v.replace("%3A", ":").replace("%2F", "/")) }).collect();
+    let q: std::collections::HashMap<String, String> = qr.strip_prefix("kochukunj://pair?").unwrap().split('&').map(|kv| { let (k, v) = kv.split_once('=').unwrap(); (k.into(), v.replace("%3A", ":").replace("%2F", "/")) }).collect();
     let device = Identity::generate();
     let r: Value = http.post(format!("{}/v1/pair/redeem", q["a"])).json(&json!({"code": q["c"], "device_pub": B64.encode(device.public_bytes()), "device_name": "Pixel"})).send().await.unwrap().json().await.unwrap();
     let hp = B64.decode(r["host"]["host_pub"].as_str().unwrap()).unwrap();
@@ -101,7 +101,7 @@ async fn emergency_stop_and_resume_work_from_the_phone() {
 #[tokio::test]
 async fn runtime_events_reach_the_phone_encrypted_and_in_order() {
     let mut s = stack().await;
-    for on in [true, false] { let _ = s.rt.events.send(ente_core::Event::Thinking { agent_id: "a".into(), on }); }
+    for on in [true, false] { let _ = s.rt.events.send(kochukunj_core::Event::Thinking { agent_id: "a".into(), on }); }
     let mut got = vec![];
     while got.len() < 2 {
         let f = s.phone.frame().await;

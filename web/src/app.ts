@@ -356,13 +356,13 @@ actions.openLink = (url) => {
 };
 {
   const panel = $("bpanel"), grip = $("bgrip");
-  const saved = Number(localStorage.getItem("ente.bw"));
+  const saved = Number(localStorage.getItem("kochukunj.bw"));
   if (saved >= 320) panel.style.setProperty("--bw", saved + "px");
   grip.onpointerdown = (e) => {
     e.preventDefault(); grip.setPointerCapture(e.pointerId); panel.classList.add("drag");
     const move = (ev: PointerEvent) => {
       const w = Math.max(320, Math.min(window.innerWidth - 760, window.innerWidth - ev.clientX));
-      panel.style.setProperty("--bw", w + "px"); localStorage.setItem("ente.bw", String(Math.round(w)));
+      panel.style.setProperty("--bw", w + "px"); localStorage.setItem("kochukunj.bw", String(Math.round(w)));
     };
     const up = () => { panel.classList.remove("drag"); grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); };
     grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up);

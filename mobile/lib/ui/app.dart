@@ -9,8 +9,8 @@ import 'lock.dart';
 import 'splash.dart';
 import 'theme.dart';
 
-class EnteApp extends StatelessWidget {
-  const EnteApp({super.key});
+class KochuKunjApp extends StatelessWidget {
+  const KochuKunjApp({super.key});
 
   @override
   Widget build(BuildContext context) {

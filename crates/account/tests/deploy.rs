@@ -2,7 +2,7 @@
 //! mail goes out as promised, and Signal is told when a phone is revoked.
 use axum::{body::{Body, to_bytes}, http::Request};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_account::{Account, Mailer, Options, mail::ResendMailer};
+use kochukunj_account::{Account, Mailer, Options, mail::ResendMailer};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -21,7 +21,7 @@ async fn call(app: &axum::Router, method: &str, path: &str, token: Option<&str>,
 }
 
 fn temp_db(tag: &str) -> String {
-    let p = std::env::temp_dir().join(format!("ente-account-{tag}-{}", std::process::id()));
+    let p = std::env::temp_dir().join(format!("kochukunj-account-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_file(&p);
     p.to_string_lossy().into_owned()
 }
@@ -41,7 +41,7 @@ fn signing_key_survives_a_restart_and_is_not_shared_between_databases() {
 #[tokio::test]
 async fn sign_in_codes_are_rate_limited_per_address_and_per_email() {
     let mail = Arc::new(Mail::default());
-    let app = ente_account::router(Account::open(":memory:", mail.clone()).unwrap());
+    let app = kochukunj_account::router(Account::open(":memory:", mail.clone()).unwrap());
     for i in 0..3 { assert_eq!(call(&app, "POST", "/v1/auth/email/start", None, json!({"email": "a@example.com"})).await.0, 204, "attempt {i}"); }
     let (st, m) = call(&app, "POST", "/v1/auth/email/start", None, json!({"email": "A@Example.com"})).await;
     assert_eq!(st, 429, "case does not dodge the limit");
@@ -58,12 +58,12 @@ async fn forwarded_for_is_ignored_unless_a_proxy_is_trusted() {
     let spoof = |ip: &str| Request::builder().method("POST").uri("/v1/auth/email/start").header("content-type", "application/json").header("x-forwarded-for", format!("1.2.3.4, {ip}"))
         .body(Body::from(json!({"email": format!("{ip}@example.com")}).to_string())).unwrap();
     // not trusted: every request counts against the same (unknown) client, so rotating the header does not help
-    let app = ente_account::router(Account::open(":memory:", Arc::new(Mail::default())).unwrap());
+    let app = kochukunj_account::router(Account::open(":memory:", Arc::new(Mail::default())).unwrap());
     let mut blocked = 0;
     for i in 0..25 { if app.clone().oneshot(spoof(&format!("9.9.9.{i}"))).await.unwrap().status() == 429 { blocked += 1; } }
     assert!(blocked >= 5, "header rotation must not dodge the limit, blocked {blocked}");
     // trusted proxy: the last entry (added by the proxy) identifies the client
-    let app = ente_account::router(Account::open_with(":memory:", Arc::new(Mail::default()), Options { trust_proxy: true, ..Default::default() }).unwrap());
+    let app = kochukunj_account::router(Account::open_with(":memory:", Arc::new(Mail::default()), Options { trust_proxy: true, ..Default::default() }).unwrap());
     let mut blocked = 0;
     for i in 0..25 { if app.clone().oneshot(spoof(&format!("9.9.9.{i}"))).await.unwrap().status() == 429 { blocked += 1; } }
     assert_eq!(blocked, 0, "different clients behind the proxy are limited separately");
@@ -88,7 +88,7 @@ async fn pair_one(app: &axum::Router, mail: &Mail) -> (String, String) {
 async fn internal_revoked_list_needs_the_shared_secret() {
     let token = "x".repeat(40);
     let mail = Arc::new(Mail::default());
-    let app = ente_account::router(Account::open_with(":memory:", mail.clone(), Options { internal_token: Some(token.clone()), ..Default::default() }).unwrap());
+    let app = kochukunj_account::router(Account::open_with(":memory:", mail.clone(), Options { internal_token: Some(token.clone()), ..Default::default() }).unwrap());
     assert_eq!(call(&app, "GET", "/internal/revoked", None, json!(null)).await.0, 401);
     assert_eq!(call(&app, "GET", "/internal/revoked", Some("wrong"), json!(null)).await.0, 401);
     let (s, dev) = pair_one(&app, &mail).await;
@@ -98,7 +98,7 @@ async fn internal_revoked_list_needs_the_shared_secret() {
     // the user's own session is not enough
     assert_eq!(call(&app, "GET", "/internal/revoked", Some(&s), json!(null)).await.0, 401);
     // with no secret configured the endpoint does not exist
-    let open = ente_account::router(Account::open(":memory:", Arc::new(Mail::default())).unwrap());
+    let open = kochukunj_account::router(Account::open(":memory:", Arc::new(Mail::default())).unwrap());
     assert_eq!(call(&open, "GET", "/internal/revoked", Some(&token), json!(null)).await.0, 404);
 }
 
@@ -145,7 +145,7 @@ async fn revoking_a_phone_tells_signal_with_the_shared_secret() {
     let (url, got) = capture().await;
     let token = "t".repeat(40);
     let mail = Arc::new(Mail::default());
-    let app = ente_account::router(Account::open_with(":memory:", mail.clone(), Options { internal_token: Some(token.clone()), signal_url: Some(url), trust_proxy: false, pusher: None }).unwrap());
+    let app = kochukunj_account::router(Account::open_with(":memory:", mail.clone(), Options { internal_token: Some(token.clone()), signal_url: Some(url), trust_proxy: false, pusher: None }).unwrap());
     let (s, dev) = pair_one(&app, &mail).await;
     call(&app, "DELETE", &format!("/v1/devices/{dev}"), Some(&s), json!(null)).await;
     let req = tokio::time::timeout(std::time::Duration::from_secs(5), got).await.unwrap().unwrap();

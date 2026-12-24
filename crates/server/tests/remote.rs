@@ -1,8 +1,8 @@
 //! The desktop's phone-access routes against the real account service and Signal.
 use axum::{body::{Body, to_bytes}, http::Request};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_account::{Account, Mailer};
-use ente_remote::{identity::Identity, ticket::TicketVerifier};
+use kochukunj_account::{Account, Mailer};
+use kochukunj_remote::{identity::Identity, ticket::TicketVerifier};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
@@ -10,20 +10,20 @@ use tower::ServiceExt;
 #[derive(Default)] struct Mail(Mutex<Vec<String>>);
 impl Mailer for Mail { fn send_code(&self, _: &str, c: &str) { self.0.lock().unwrap().push(c.into()); } }
 
-struct T { app: axum::Router, rt: entebot_server::App, mail: Arc<Mail>, acct: String, sig: String }
+struct T { app: axum::Router, rt: kochukunj_server::App, mail: Arc<Mail>, acct: String, sig: String }
 
 async fn setup() -> T {
     let mail = Arc::new(Mail::default());
     let account = Account::open(":memory:", mail.clone()).unwrap();
-    let signal = ente_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
+    let signal = kochukunj_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
     let (a, s) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
     let (acct, sig) = (format!("http://{}", a.local_addr().unwrap()), format!("ws://{}/signal", s.local_addr().unwrap()));
     let acc2 = account.clone();
-    tokio::spawn(async move { let _ = axum::serve(a, ente_account::router(acc2)).await; });
-    tokio::spawn(async move { let _ = axum::serve(s, ente_signal::router(signal)).await; });
-    // ENTE_MASTER_KEY is not set: an in-memory store uses a built-in master secret, so the vault works
-    let rt = entebot_server::open_runtime(std::path::Path::new(":memory:")).unwrap();
-    let (app, remote) = entebot_server::router_and_remote(rt.clone(), None);
+    tokio::spawn(async move { let _ = axum::serve(a, kochukunj_account::router(acc2)).await; });
+    tokio::spawn(async move { let _ = axum::serve(s, kochukunj_signal::router(signal)).await; });
+    // KOCHUKUNJ_MASTER_KEY is not set: an in-memory store uses a built-in master secret, so the vault works
+    let rt = kochukunj_server::open_runtime(std::path::Path::new(":memory:")).unwrap();
+    let (app, remote) = kochukunj_server::router_and_remote(rt.clone(), None);
     remote.start();
     T { app, rt, mail, acct, sig }
 }
@@ -68,11 +68,11 @@ async fn sign_in_pair_list_revoke_sign_out() {
     let (st, p) = t.call("POST", "/api/remote/pair", json!({})).await;
     assert_eq!(st, 200, "{p}");
     let url = p["url"].as_str().unwrap();
-    assert!(url.starts_with("ente://pair?"));
+    assert!(url.starts_with("kochukunj://pair?"));
     assert!(p["svg"].as_str().unwrap().contains("<svg"));
 
     // a phone redeems it
-    let q: std::collections::HashMap<String, String> = url.strip_prefix("ente://pair?").unwrap().split('&').map(|kv| { let (k, v) = kv.split_once('=').unwrap(); (k.into(), v.replace("%3A", ":").replace("%2F", "/")) }).collect();
+    let q: std::collections::HashMap<String, String> = url.strip_prefix("kochukunj://pair?").unwrap().split('&').map(|kv| { let (k, v) = kv.split_once('=').unwrap(); (k.into(), v.replace("%3A", ":").replace("%2F", "/")) }).collect();
     let r = reqwest::Client::new().post(format!("{}/v1/pair/redeem", q["a"])).json(&json!({"code": q["c"], "device_pub": B64.encode(Identity::generate().public_bytes()), "device_name": "Pixel 9"})).send().await.unwrap();
     assert_eq!(r.status(), 200);
     let dev_id = r.json::<Value>().await.unwrap()["device_id"].as_str().unwrap().to_string();

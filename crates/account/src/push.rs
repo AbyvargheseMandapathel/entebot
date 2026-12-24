@@ -53,7 +53,7 @@ impl Inner {
     async fn access_token(&self) -> Result<String, String> {
         let mut c = self.cached.lock().await;
         if let Some((t, until)) = c.as_ref() && *until > Instant::now() { return Ok(t.clone()); }
-        let iat = ente_remote::ticket::now();
+        let iat = kochukunj_remote::ticket::now();
         let claims = json!({"iss": self.email, "scope": "https://www.googleapis.com/auth/firebase.messaging", "aud": self.token_uri, "iat": iat, "exp": iat + 3600});
         let jwt = jsonwebtoken::encode(&Header::new(Algorithm::RS256), &claims, &self.key).map_err(|e| e.to_string())?;
         let body = format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={jwt}"); // a JWT needs no escaping
@@ -73,7 +73,7 @@ impl Inner {
             "token": token,
             "data": {"kind": kind.as_str()},
             // one notification per kind: a newer one replaces the older instead of piling up
-            "android": {"priority": "high", "notification": {"title": title, "body": body, "tag": kind.as_str(), "channel_id": "ente_alerts"}},
+            "android": {"priority": "high", "notification": {"title": title, "body": body, "tag": kind.as_str(), "channel_id": "kochukunj_alerts"}},
         }});
         let url = format!("{}/v1/projects/{}/messages:send", self.fcm_base, self.project);
         match self.http.post(url).bearer_auth(access).json(&msg).send().await {

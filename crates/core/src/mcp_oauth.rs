@@ -68,7 +68,7 @@ async fn discover(mcp_url: &str) -> anyhow::Result<(Value, Vec<String>)> {
     // The server names its metadata in the 401 it sends without a token.
     let mut prm_urls = Vec::new();
     if let Ok(r) = client().post(mcp_url).header("accept", "application/json, text/event-stream")
-        .json(&serde_json::json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ente","version":"1"}}}))
+        .json(&serde_json::json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"kochukunj","version":"1"}}}))
         .send().await
     {
         if let Some(h) = r.headers().get("www-authenticate").and_then(|v| v.to_str().ok()) {

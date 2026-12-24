@@ -1,4 +1,4 @@
-//! ente-core: agent runtime. Storage, provider adapters, per-agent FIFO queues, events.
+//! kochukunj-core: agent runtime. Storage, provider adapters, per-agent FIFO queues, events.
 pub mod acp;
 pub mod backends;
 pub mod browser;
@@ -49,7 +49,7 @@ pub struct Agent {
     pub backend: String,
     /// Optional command override for the backend (any ACP-speaking program).
     pub command: String,
-    /// JSON `{shape,color,expression}` for the agent's mascot. Empty: the UI derives one from the name.
+    /// JSON `{shape,color,expression,person?}` for the agent's mascot. Empty: the UI derives one from the name.
     pub avatar: String,
     /// "full" (permission requests are answered automatically) or "ask" (the user decides).
     pub access: String,

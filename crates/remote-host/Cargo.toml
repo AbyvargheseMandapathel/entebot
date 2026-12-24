@@ -1,13 +1,13 @@
 [package]
-name = "ente-remote-host"
+name = "kochukunj-remote-host"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
 description = "Desktop side of KochuKunj Remote: connects to Signal, authenticates phones, serves an allowlisted slice of the local API"
 
 [dependencies]
-ente-remote = { path = "../remote" }
-ente-core = { path = "../core" }
+kochukunj-remote = { path = "../remote" }
+kochukunj-core = { path = "../core" }
 axum = "0.8.9"
 tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
@@ -26,9 +26,9 @@ async-trait = "0.1"
 bytes = "1"
 
 [dev-dependencies]
-entebot-server = { path = "../server" }
-ente-account = { path = "../account" }
-ente-signal = { path = "../signal" }
+kochukunj-server = { path = "../server" }
+kochukunj-account = { path = "../account" }
+kochukunj-signal = { path = "../signal" }
 sha2 = "0.10"
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 rcgen = "0.14"

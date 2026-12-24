@@ -34,7 +34,7 @@
         <!-- Notifications from the desktop go to the channel MainActivity creates. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="ente_alerts" />
+            android:value="kochukunj_alerts" />
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

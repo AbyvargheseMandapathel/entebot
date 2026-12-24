@@ -159,7 +159,7 @@ impl AcpClient {
             .request("initialize", json!({
                 "protocolVersion": 1,
                 "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false } },
-                "clientInfo": { "name": "entebot", "version": env!("CARGO_PKG_VERSION") }
+                "clientInfo": { "name": "kochukunj", "version": env!("CARGO_PKG_VERSION") }
             }), Some(Duration::from_secs(240)))
             .await?;
         let can_load = init["agentCapabilities"]["loadSession"].as_bool().unwrap_or(false);

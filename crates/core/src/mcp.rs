@@ -113,7 +113,7 @@ impl McpConn {
         let conn = McpConn { t, next: AtomicU64::new(1), tools: Mutex::new(None) };
         conn.request("initialize", json!({
             "protocolVersion": PROTOCOL, "capabilities": {},
-            "clientInfo": {"name": "ente", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name": "kochukunj", "version": env!("CARGO_PKG_VERSION")},
         }), START_TIMEOUT).await.map_err(|e| anyhow::anyhow!("{} did not start: {e}", c.name))?;
         conn.notify("notifications/initialized").await;
         Ok(conn)
@@ -211,11 +211,11 @@ impl McpConn {
 
 /// How risky a tool call is, from the hints the server gives (servers can lie: the hints only lower
 /// the bar for tools that say they only read, and anything that says it destroys asks every time).
-pub fn risk(tool: &Value) -> ente_policy::Risk {
+pub fn risk(tool: &Value) -> kochukunj_policy::Risk {
     let a = &tool["annotations"];
-    if a["destructiveHint"] == true { ente_policy::Risk::High }
-    else if a["readOnlyHint"] == true { ente_policy::Risk::Low }
-    else { ente_policy::Risk::Medium }
+    if a["destructiveHint"] == true { kochukunj_policy::Risk::High }
+    else if a["readOnlyHint"] == true { kochukunj_policy::Risk::Low }
+    else { kochukunj_policy::Risk::Medium }
 }
 
 #[cfg(test)]

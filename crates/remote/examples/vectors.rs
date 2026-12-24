@@ -1,6 +1,6 @@
 //! Prints fixed test vectors so other implementations (the Dart app) can be checked against Rust.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_remote::{auth::*, frame::{Channel, Frame}, identity::Identity, secure::Ephemeral};
+use kochukunj_remote::{auth::*, frame::{Channel, Frame}, identity::Identity, secure::Ephemeral};
 fn main() {
     let device = Identity::from_secret(&[1u8; 32]).unwrap();
     let (ch, _nonce) = { let (mut c, n) = host_challenge(&[2u8; 32]); c.nonce = B64.encode([3u8; 32]); let _ = n; (c, [3u8; 32]) };

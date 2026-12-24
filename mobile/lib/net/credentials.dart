@@ -21,7 +21,7 @@ class Credentials {
 }
 
 class CredentialStore {
-  static const _key = 'ente.credentials.v1';
+  static const _key = 'kochukunj.credentials.v1';
   final _s = const FlutterSecureStorage();
 
   Future<Credentials?> load() async {

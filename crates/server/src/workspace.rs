@@ -22,7 +22,7 @@ pub(crate) fn routes() -> Router<App> {
 struct UsageQuery { days: Option<i64>, tz: Option<i64>, agent: Option<String> }
 /// Usage over the last `days` (default 30), in the caller's `tz` (minutes east of UTC).
 async fn usage(State(rt): State<App>, axum::extract::Query(q): axum::extract::Query<UsageQuery>) -> impl IntoResponse {
-    Json(ente_core::usage::summary(&rt.store, q.days.unwrap_or(30), q.tz.unwrap_or(0), q.agent.as_deref().filter(|a| !a.is_empty())))
+    Json(kochukunj_core::usage::summary(&rt.store, q.days.unwrap_or(30), q.tz.unwrap_or(0), q.agent.as_deref().filter(|a| !a.is_empty())))
 }
 /// This computer's CPU, memory and disk (the disk that holds KochuKunj's data), for the Usage screen's meter.
 async fn machine(State(rt): State<App>) -> impl IntoResponse {
@@ -42,7 +42,7 @@ async fn machine(State(rt): State<App>) -> impl IntoResponse {
             "cpu_percent": sys.global_cpu_usage(),
             "memory_total": sys.total_memory(), "memory_available": sys.available_memory(),
             "disk_total": disk.map(|d| d.total_space()), "disk_free": disk.map(|d| d.available_space()),
-            "checked_ms": ente_core::store::now_ms(),
+            "checked_ms": kochukunj_core::store::now_ms(),
         })
     }).await.unwrap_or_default();
     Json(v)
@@ -54,15 +54,15 @@ async fn list_memory(State(rt): State<App>, Path(id): Path<String>) -> impl Into
 struct MemoryBody { text: String }
 async fn add_memory(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<MemoryBody>) -> Res<impl IntoResponse> {
     rt.store.agent(&id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "agent not found".to_string()))?;
-    let m = ente_core::memory::add(&rt, &id, &b.text, false).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let m = kochukunj_core::memory::add(&rt, &id, &b.text, false).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok((StatusCode::CREATED, Json(m)))
 }
 async fn edit_memory(State(rt): State<App>, Path(mid): Path<String>, Json(b): Json<MemoryBody>) -> Res<impl IntoResponse> {
     let mut m = rt.store.memory(&mid).ok_or((StatusCode::NOT_FOUND, "memory not found".to_string()))?;
     let text = b.text.trim();
-    if text.is_empty() || text.chars().count() > ente_core::memory::MAX_CHARS { return Err((StatusCode::BAD_REQUEST, format!("A memory is 1 to {} characters.", ente_core::memory::MAX_CHARS))); }
-    if ente_core::memory::looks_secret(text) { return Err((StatusCode::BAD_REQUEST, "That looks like a secret. Memories are not the place for secrets.".into())); }
-    m.text = text.into(); m.updated = ente_core::store::now_ms();
+    if text.is_empty() || text.chars().count() > kochukunj_core::memory::MAX_CHARS { return Err((StatusCode::BAD_REQUEST, format!("A memory is 1 to {} characters.", kochukunj_core::memory::MAX_CHARS))); }
+    if kochukunj_core::memory::looks_secret(text) { return Err((StatusCode::BAD_REQUEST, "That looks like a secret. Memories are not the place for secrets.".into())); }
+    m.text = text.into(); m.updated = kochukunj_core::store::now_ms();
     rt.store.save_memory(&m).map_err(err)?;
     Ok(Json(m))
 }
@@ -97,19 +97,19 @@ async fn list_teams(State(rt): State<App>) -> Res<impl IntoResponse> {
     Ok(Json(out))
 }
 async fn create_team(State(rt): State<App>, Json(b): Json<TeamBody>) -> Res<impl IntoResponse> {
-    let t = ente_core::teams::create(&rt, b.name.as_deref().unwrap_or(""), &b.members.unwrap_or_default(), b.lead.as_deref()).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let t = kochukunj_core::teams::create(&rt, b.name.as_deref().unwrap_or(""), &b.members.unwrap_or_default(), b.lead.as_deref()).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok((StatusCode::CREATED, Json(t)))
 }
 async fn edit_team(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<TeamBody>) -> Res<impl IntoResponse> {
     let mut t = rt.store.team(&id).ok_or((StatusCode::NOT_FOUND, "group chat not found".to_string()))?;
-    let (name, members, lead) = ente_core::teams::validate(&rt, b.name.as_deref().unwrap_or(&t.name), &b.members.unwrap_or(t.members.clone()), b.lead.as_deref().or(Some(&t.lead)))
+    let (name, members, lead) = kochukunj_core::teams::validate(&rt, b.name.as_deref().unwrap_or(&t.name), &b.members.unwrap_or(t.members.clone()), b.lead.as_deref().or(Some(&t.lead)))
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     t.name = name; t.members = members; t.lead = lead;
     rt.store.save_team(&t).map_err(err)?;
     Ok(Json(t))
 }
 async fn delete_team(State(rt): State<App>, Path(id): Path<String>) -> Res<StatusCode> {
-    ente_core::teams::cancel(&rt, &id).await;
+    kochukunj_core::teams::cancel(&rt, &id).await;
     rt.store.delete_team(&id).map_err(err)?;
     Ok(StatusCode::NO_CONTENT)
 }

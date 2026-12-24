@@ -1,6 +1,6 @@
 //! Connectors end to end: a fake MCP server over HTTP, reached through an agent's KochuKunj MCP endpoint.
 use axum::{http::header, response::IntoResponse, routing::post, Json, Router};
-use ente_core::{browser::handle_mcp, mcp::Connector, provider::Provider, runtime::Runtime, store::Store};
+use kochukunj_core::{browser::handle_mcp, mcp::Connector, provider::Provider, runtime::Runtime, store::Store};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ async fn setup() -> (Arc<Runtime>, String) {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/mcp", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, Router::new().route("/mcp", post(fake_mcp))).await.unwrap() });
-    let dir = std::env::temp_dir().join(format!("ente-conn-test-{}", ente_core::store::new_id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-conn-test-{}", kochukunj_core::store::new_id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::from_env(), dir.join("workspaces"));
     rt.store.save_connector(&Connector { id: "k1".into(), name: "Fake Tools".into(), kind: "http".into(), url, command: String::new(), secrets: vec![], enabled: true, oauth: false }).unwrap();
     (rt, "k1".into())

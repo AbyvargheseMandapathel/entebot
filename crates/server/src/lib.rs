@@ -9,8 +9,8 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use ente_core::backends::BACKENDS;
-use ente_core::{provider::Provider, runtime::Runtime, store::Store};
+use kochukunj_core::backends::BACKENDS;
+use kochukunj_core::{provider::Provider, runtime::Runtime, store::Store};
 use serde::Deserialize;
 use std::{convert::Infallible, sync::Arc};
 use tokio_stream::{wrappers::BroadcastStream, StreamExt};
@@ -22,9 +22,9 @@ pub(crate) fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
 }
 
 #[derive(Deserialize)]
-struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>>, fallback_ask: Option<bool>, connectors: Option<Vec<String>>, skills: Option<Vec<String>> }
+struct NewAgent { name: String, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<kochukunj_core::Fallback>>, fallback_ask: Option<bool>, connectors: Option<Vec<String>>, skills: Option<Vec<String>> }
 #[derive(Deserialize)]
-struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<ente_core::Fallback>>, fallback_ask: Option<bool>, connectors: Option<Vec<String>>, skills: Option<Vec<String>> }
+struct EditAgent { name: Option<String>, instructions: Option<String>, backend: Option<String>, command: Option<String>, workspace: Option<String>, model: Option<String>, access: Option<String>, avatar: Option<String>, browser: Option<bool>, fallbacks: Option<Vec<kochukunj_core::Fallback>>, fallback_ask: Option<bool>, connectors: Option<Vec<String>>, skills: Option<Vec<String>> }
 #[derive(Deserialize)]
 struct Decision { option_id: Option<String> }
 
@@ -41,14 +41,14 @@ fn valid_connectors(rt: &App, v: &[String]) -> Res<Vec<String>> {
     let mut out = v.to_vec(); out.dedup(); Ok(out)
 }
 fn valid_skills(rt: &App, v: &[String]) -> Res<Vec<String>> {
-    let have = ente_core::skills::list(&rt.skills_dir());
+    let have = kochukunj_core::skills::list(&rt.skills_dir());
     if let Some(x) = v.iter().find(|x| !have.iter().any(|s| &s.slug == *x)) { return Err((StatusCode::BAD_REQUEST, format!("unknown skill `{x}`"))); }
     let mut out = v.to_vec(); out.dedup(); Ok(out)
 }
 
 /// At most 15 fallbacks, each on a real backend.
-fn valid_fallbacks(v: &[ente_core::Fallback]) -> Res<()> {
-    if v.len() > ente_core::MAX_FALLBACKS { return Err((StatusCode::BAD_REQUEST, format!("at most {} fallback models", ente_core::MAX_FALLBACKS))); }
+fn valid_fallbacks(v: &[kochukunj_core::Fallback]) -> Res<()> {
+    if v.len() > kochukunj_core::MAX_FALLBACKS { return Err((StatusCode::BAD_REQUEST, format!("at most {} fallback models", kochukunj_core::MAX_FALLBACKS))); }
     if let Some(f) = v.iter().find(|f| f.backend != "default" && !BACKENDS.iter().any(|x| x.id == f.backend)) {
         return Err((StatusCode::BAD_REQUEST, format!("unknown backend `{}` in a fallback", f.backend)));
     }
@@ -152,7 +152,7 @@ struct Layout { agent: String, browser: Option<String>, visible: bool, x: Option
 async fn browser_layout(State(rt): State<App>, Json(l): Json<Layout>) -> Res<StatusCode> {
     let b = rt.browser().ok_or((StatusCode::CONFLICT, "the browser is only available in the desktop app".to_string()))?;
     let bounds = match (l.visible, l.x, l.y, l.width, l.height) {
-        (true, Some(x), Some(y), Some(width), Some(height)) => Some(ente_core::browser::Bounds { x, y, width, height }),
+        (true, Some(x), Some(y), Some(width), Some(height)) => Some(kochukunj_core::browser::Bounds { x, y, width, height }),
         _ => None,
     };
     b.set_layout(&l.agent, l.browser.as_deref().unwrap_or("main"), bounds).await.map_err(err)?;
@@ -192,7 +192,7 @@ async fn browser_go(State(rt): State<App>, Json(g): Json<Go>) -> Res<StatusCode>
     let b = rt.browser_for(&g.agent, g.browser.as_deref().unwrap_or("main")).ok_or((StatusCode::CONFLICT, "the browser is only available in the desktop app".to_string()))?;
     match g.action.as_str() {
         "go" => {
-            let url = g.url.as_deref().and_then(ente_core::browser::http_url).ok_or((StatusCode::BAD_REQUEST, "enter an http or https address".to_string()))?;
+            let url = g.url.as_deref().and_then(kochukunj_core::browser::http_url).ok_or((StatusCode::BAD_REQUEST, "enter an http or https address".to_string()))?;
             b.navigate(&url).await.map_err(err)?;
         }
         "back" => { b.eval("history.back()").await.map_err(err)?; }
@@ -205,14 +205,14 @@ async fn browser_go(State(rt): State<App>, Json(g): Json<Go>) -> Res<StatusCode>
 /// MCP endpoint (Streamable HTTP, JSON replies). The path token says which agent is calling.
 async fn mcp(State(rt): State<App>, Path(token): Path<String>, Json(req): Json<serde_json::Value>) -> axum::response::Response {
     let Some(agent) = rt.agent_for_token(&token) else { return StatusCode::NOT_FOUND.into_response() };
-    match ente_core::browser::handle_mcp(&rt, &agent, req).await {
+    match kochukunj_core::browser::handle_mcp(&rt, &agent, req).await {
         Some(r) => Json(r).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     }
 }
 async fn backends(State(rt): State<App>) -> impl IntoResponse {
     // An API provider is usable once its key is saved (or when it needs none).
-    let mut list = serde_json::to_value(ente_core::backends::catalog()).unwrap_or_default();
+    let mut list = serde_json::to_value(kochukunj_core::backends::catalog()).unwrap_or_default();
     for b in list.as_array_mut().into_iter().flatten() {
         // Anthropic needs its key; the OpenAI-compatible backend checks the chosen preset per agent.
         if b["id"] == "anthropic" { b["installed"] = rt.store.has_secret("anthropic").into(); }
@@ -221,22 +221,22 @@ async fn backends(State(rt): State<App>) -> impl IntoResponse {
 }
 /// Which providers have a key saved, and how the Claude SDK signs in. Never returns a key.
 async fn credentials(State(rt): State<App>) -> impl IntoResponse {
-    let providers: Vec<_> = ente_core::chat::PROVIDERS.iter().map(|p| serde_json::json!({
+    let providers: Vec<_> = kochukunj_core::chat::PROVIDERS.iter().map(|p| serde_json::json!({
         "id": p.id, "label": p.label, "needs_key": p.needs_key,
         "set": rt.store.has_secret(p.id),
-        "base_url": if p.id == "custom" { rt.store.setting(&ente_core::chat::url_setting("custom")).unwrap_or_default() } else { p.base.to_string() },
+        "base_url": if p.id == "custom" { rt.store.setting(&kochukunj_core::chat::url_setting("custom")).unwrap_or_default() } else { p.base.to_string() },
     })).collect();
     Json(serde_json::json!({"claude_auth": rt.claude_auth(), "providers": providers, "encrypted": rt.store.encrypted()}))
 }
 #[derive(Deserialize)]
 struct CredBody { key: Option<String>, base_url: Option<String> }
 async fn set_credential(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<CredBody>) -> Result<StatusCode, (StatusCode, String)> {
-    if ente_core::chat::provider(&id).is_none() { return Err((StatusCode::NOT_FOUND, "unknown provider".into())); }
+    if kochukunj_core::chat::provider(&id).is_none() { return Err((StatusCode::NOT_FOUND, "unknown provider".into())); }
     if let Some(k) = b.key { let k = k.trim(); if !k.is_empty() { rt.store.set_secret(&id, k).map_err(err)?; } }
     if let (true, Some(u)) = (id == "custom", b.base_url) {
         let u = u.trim();
         if !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://")) { return Err((StatusCode::BAD_REQUEST, "the base URL must start with http:// or https://".into())); }
-        rt.store.set_setting(&ente_core::chat::url_setting("custom"), u).map_err(err)?;
+        rt.store.set_setting(&kochukunj_core::chat::url_setting("custom"), u).map_err(err)?;
     }
     rt.reset_all().await;
     Ok(StatusCode::NO_CONTENT)
@@ -250,12 +250,12 @@ async fn delete_credential(State(rt): State<App>, Path(id): Path<String>) -> Res
 async fn list_tasks(State(rt): State<App>) -> impl IntoResponse { Json(rt.store.tasks()) }
 #[derive(Deserialize)]
 struct NewTask { agent_id: String, name: String, prompt: String, schedule: String, #[serde(default)] tz: i64 }
-async fn create_task(State(rt): State<App>, Json(b): Json<NewTask>) -> Res<Json<ente_core::store::Task>> {
+async fn create_task(State(rt): State<App>, Json(b): Json<NewTask>) -> Res<Json<kochukunj_core::store::Task>> {
     let bad = |m: &str| (StatusCode::BAD_REQUEST, m.to_string());
     if rt.store.agent(&b.agent_id).map_err(err)?.is_none() { return Err((StatusCode::NOT_FOUND, "agent not found".into())); }
     if b.name.trim().is_empty() || b.prompt.trim().is_empty() { return Err(bad("a task needs a name and a prompt")); }
-    let next_run = ente_core::schedule::next_run(&b.schedule, b.tz, ente_core::store::now_ms()).ok_or_else(|| bad("the schedule must be every:<minutes>, daily:HH:MM or weekdays:HH:MM"))?;
-    let t = ente_core::store::Task { id: format!("t{}", uuid_suffix()), agent_id: b.agent_id, name: b.name.trim().into(), prompt: b.prompt, schedule: b.schedule, tz: b.tz, enabled: true, next_run, last_run: 0, last_status: String::new() };
+    let next_run = kochukunj_core::schedule::next_run(&b.schedule, b.tz, kochukunj_core::store::now_ms()).ok_or_else(|| bad("the schedule must be every:<minutes>, daily:HH:MM or weekdays:HH:MM"))?;
+    let t = kochukunj_core::store::Task { id: format!("t{}", uuid_suffix()), agent_id: b.agent_id, name: b.name.trim().into(), prompt: b.prompt, schedule: b.schedule, tz: b.tz, enabled: true, next_run, last_run: 0, last_status: String::new() };
     rt.store.add_task(&t).map_err(err)?;
     Ok(Json(t))
 }
@@ -263,7 +263,7 @@ async fn create_task(State(rt): State<App>, Json(b): Json<NewTask>) -> Res<Json<
 struct TaskPatch { enabled: bool }
 async fn patch_task(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<TaskPatch>) -> Res<StatusCode> {
     let t = rt.store.task(&id).ok_or((StatusCode::NOT_FOUND, "task not found".to_string()))?;
-    let next = ente_core::schedule::next_run(&t.schedule, t.tz, ente_core::store::now_ms()).unwrap_or(t.next_run);
+    let next = kochukunj_core::schedule::next_run(&t.schedule, t.tz, kochukunj_core::store::now_ms()).unwrap_or(t.next_run);
     rt.store.set_task_enabled(&id, b.enabled, next).map_err(err)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -329,7 +329,7 @@ async fn event_log(State(rt): State<App>, Path(id): Path<String>, axum::extract:
     Ok(Json(rt.store.events(&id, q.limit.unwrap_or(100).min(1000)).map_err(err)?))
 }
 async fn cancel(State(rt): State<App>, Path(id): Path<String>) -> impl IntoResponse {
-    let stopped = if ente_core::teams::is_team(&id) { ente_core::teams::cancel(&rt, &id).await } else { rt.cancel(&id).await };
+    let stopped = if kochukunj_core::teams::is_team(&id) { kochukunj_core::teams::cancel(&rt, &id).await } else { rt.cancel(&id).await };
     if stopped { StatusCode::ACCEPTED } else { StatusCode::CONFLICT }
 }
 #[derive(Deserialize)]
@@ -355,14 +355,14 @@ async fn search(State(rt): State<App>, axum::extract::Query(q): axum::extract::Q
     }).collect::<Vec<_>>()))
 }
 async fn send(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<NewMessage>) -> Res<StatusCode> {
-    if ente_core::teams::is_team(&id) {
-        ente_core::teams::send(&rt, &id, &b.text).await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    if kochukunj_core::teams::is_team(&id) {
+        kochukunj_core::teams::send(&rt, &id, &b.text).await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
         return Ok(StatusCode::ACCEPTED);
     }
     if rt.store.agent(&id).map_err(err)?.is_none() {
         return Err((StatusCode::NOT_FOUND, "agent not found".into()));
     }
-    if ente_core::handoff::ping(&rt, &id, &b.text).await.map_err(err)? { return Ok(StatusCode::ACCEPTED); }
+    if kochukunj_core::handoff::ping(&rt, &id, &b.text).await.map_err(err)? { return Ok(StatusCode::ACCEPTED); }
     rt.send(&id, &b.text).await.map_err(err)?;
     Ok(StatusCode::ACCEPTED)
 }
@@ -370,7 +370,7 @@ async fn send(State(rt): State<App>, Path(id): Path<String>, Json(b): Json<NewMe
 struct Resend { text: Option<String> }
 /// Edit a message of yours (or send it again): it and everything after it are replaced by the new turn.
 async fn resend(State(rt): State<App>, Path((id, mid)): Path<(String, String)>, Json(b): Json<Resend>) -> Res<StatusCode> {
-    if ente_core::teams::is_team(&id) { return Err((StatusCode::CONFLICT, "messages in a group chat cannot be edited".into())); }
+    if kochukunj_core::teams::is_team(&id) { return Err((StatusCode::CONFLICT, "messages in a group chat cannot be edited".into())); }
     let old = rt.rewind(&id, &mid).await.map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
     let text = b.text.filter(|t| !t.trim().is_empty()).unwrap_or(old.text);
     rt.send(&id, &text).await.map_err(err)?;
@@ -459,19 +459,6 @@ pub async fn serve(l: tokio::net::TcpListener, app: axum::Router) {
     let _ = axum::serve(l, app).await;
 }
 
-/// One-time move from the app's old name (Kootu): copy the database, with its WAL files, to the
-/// new location. Does nothing when the new database exists or the old one does not. The old
-/// files stay in place, and agents keep their stored workspace paths.
-pub fn migrate_legacy_db(old: &std::path::Path, new: &std::path::Path) -> std::io::Result<bool> {
-    if new.exists() || !old.exists() { return Ok(false); }
-    if let Some(p) = new.parent() { std::fs::create_dir_all(p)?; }
-    for suffix in ["", "-wal", "-shm"] {
-        let (o, n) = (format!("{}{suffix}", old.display()), format!("{}{suffix}", new.display()));
-        if std::path::Path::new(&o).exists() { std::fs::copy(&o, &n)?; }
-    }
-    Ok(true)
-}
-
 #[derive(Deserialize)]
 struct OpenUrl { url: String }
 
@@ -494,12 +481,12 @@ async fn delete_agent(State(rt): State<App>, Path(id): Path<String>) -> Res<impl
     rt.store.agent(&id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "agent not found".to_string()))?;
     rt.reset(&id).await;
     rt.store.delete_agent(&id).map_err(err)?;
-    ente_core::teams::forget_agent(&rt, &id);
+    kochukunj_core::teams::forget_agent(&rt, &id);
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_rules(State(rt): State<App>) -> impl IntoResponse { Json(rt.broker.rules()) }
-async fn put_rules(State(rt): State<App>, Json(rules): Json<Vec<ente_core::broker::ApprovalRule>>) -> Res<impl IntoResponse> {
+async fn put_rules(State(rt): State<App>, Json(rules): Json<Vec<kochukunj_core::broker::ApprovalRule>>) -> Res<impl IntoResponse> {
     rt.broker.set_rules(&rules).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(rules))
 }
@@ -508,13 +495,13 @@ async fn put_rules(State(rt): State<App>, Json(rules): Json<Vec<ente_core::broke
 async fn list_runs(State(rt): State<App>) -> impl IntoResponse { Json(rt.store.runs(500)) }
 /// The budgets, with what each has spent today.
 async fn get_budgets(State(rt): State<App>) -> impl IntoResponse {
-    let s = ente_core::budget::load(&rt.store);
-    let now = ente_core::store::now_ms();
-    let spent: Vec<f64> = s.budgets.iter().map(|b| ente_core::budget::spent_today(&rt.store, b.agent.as_deref(), s.tz, now)).collect();
+    let s = kochukunj_core::budget::load(&rt.store);
+    let now = kochukunj_core::store::now_ms();
+    let spent: Vec<f64> = s.budgets.iter().map(|b| kochukunj_core::budget::spent_today(&rt.store, b.agent.as_deref(), s.tz, now)).collect();
     Json(serde_json::json!({"budgets": s.budgets, "tz": s.tz, "spent": spent}))
 }
-async fn put_budgets(State(rt): State<App>, Json(s): Json<ente_core::budget::Settings>) -> Res<impl IntoResponse> {
-    ente_core::budget::save(&rt.store, &s).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+async fn put_budgets(State(rt): State<App>, Json(s): Json<kochukunj_core::budget::Settings>) -> Res<impl IntoResponse> {
+    kochukunj_core::budget::save(&rt.store, &s).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     rt.broker.audit_note("budgets_changed", serde_json::json!({"budgets": s.budgets}));
     Ok(StatusCode::NO_CONTENT)
 }
@@ -525,7 +512,7 @@ async fn reset_all(State(rt): State<App>) -> Res<impl IntoResponse> {
     for a in rt.store.agents().map_err(err)? {
         rt.reset(&a.id).await;
         rt.store.delete_agent(&a.id).map_err(err)?;
-        ente_core::teams::forget_agent(&rt, &a.id);
+        kochukunj_core::teams::forget_agent(&rt, &a.id);
     }
     for t in rt.store.teams() { rt.store.delete_team(&t.id).map_err(err)?; }
     for p in rt.store.pages(None) { rt.store.delete_page(&p.id).map_err(err)?; }
@@ -533,7 +520,7 @@ async fn reset_all(State(rt): State<App>) -> Res<impl IntoResponse> {
 }
 
 async fn update_check() -> Res<impl IntoResponse> {
-    ente_core::update::check().await.map(Json).map_err(|e| (StatusCode::BAD_GATEWAY, format!("could not check for updates: {e}")))
+    kochukunj_core::update::check().await.map(Json).map_err(|e| (StatusCode::BAD_GATEWAY, format!("could not check for updates: {e}")))
 }
 
 const MAX_ATTACHMENT: usize = 25 * 1024 * 1024;

@@ -1,10 +1,10 @@
 //! End to end, in private mode, with the transport stood in by Signal's relay:
 //! email sign-in -> register host -> QR pairing -> tickets -> Signal -> mutual auth -> revoke.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_account::{Account, Mailer};
-use ente_remote::auth::*;
-use ente_remote::identity::Identity;
-use ente_remote::ticket::{HostTicketCheck, TicketVerifier};
+use kochukunj_account::{Account, Mailer};
+use kochukunj_remote::auth::*;
+use kochukunj_remote::identity::Identity;
+use kochukunj_remote::ticket::{HostTicketCheck, TicketVerifier};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -14,19 +14,19 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 #[derive(Default)] struct Mail(Mutex<Vec<(String, String)>>);
 impl Mailer for Mail { fn send_code(&self, e: &str, c: &str) { self.0.lock().unwrap().push((e.into(), c.into())); } }
 
-struct Env { signal: ente_signal::App, acct: String, sig: String, account: ente_account::App, mail: Arc<Mail>, http: reqwest::Client, verifier: TicketVerifier }
+struct Env { signal: kochukunj_signal::App, acct: String, sig: String, account: kochukunj_account::App, mail: Arc<Mail>, http: reqwest::Client, verifier: TicketVerifier }
 async fn env() -> Env {
     let mail = Arc::new(Mail::default());
     let account = Account::open(":memory:", mail.clone()).unwrap();
     let verifier = TicketVerifier::from_jwks(&account.jwks()).unwrap();
-    let signal = ente_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
+    let signal = kochukunj_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
     let account2 = account.clone();
     let signal_handle = signal.clone();
     let a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let s = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (acct, sig) = (format!("http://{}", a.local_addr().unwrap()), format!("ws://{}/signal", s.local_addr().unwrap()));
-    tokio::spawn(async move { let _ = axum::serve(a, ente_account::router(account2)).await; });
-    tokio::spawn(async move { let _ = axum::serve(s, ente_signal::router(signal)).await; });
+    tokio::spawn(async move { let _ = axum::serve(a, kochukunj_account::router(account2)).await; });
+    tokio::spawn(async move { let _ = axum::serve(s, kochukunj_signal::router(signal)).await; });
     Env { signal: signal_handle, acct, sig, account, mail, http: reqwest::Client::new(), verifier }
 }
 
@@ -183,8 +183,8 @@ async fn peers_get_turn_credentials_and_fresh_ones_before_they_expire() {
     use hmac::{Hmac, Mac};
     use base64::engine::general_purpose::STANDARD;
     let e = env().await;
-    e.signal.set_turn(Some(ente_signal::turn::Turn::new("shared-secret-123", vec!["turn:turn.example:3478".into()]).with_ttl(std::time::Duration::from_secs(2))));
-    e.signal.set_timing(ente_signal::Timing { ping: std::time::Duration::from_millis(200), idle: std::time::Duration::from_secs(30) });
+    e.signal.set_turn(Some(kochukunj_signal::turn::Turn::new("shared-secret-123", vec!["turn:turn.example:3478".into()]).with_ttl(std::time::Duration::from_secs(2))));
+    e.signal.set_timing(kochukunj_signal::Timing { ping: std::time::Duration::from_millis(200), idle: std::time::Duration::from_secs(30) });
     let p = pair(&e).await;
     let (mut host, r) = join(&e, &ticket(&e, &p.host_session, &p.host_id).await).await;
     assert_eq!(r["type"], "ready");
@@ -193,7 +193,7 @@ async fn peers_get_turn_credentials_and_fresh_ones_before_they_expire() {
     // the credential is what coturn recomputes from the shared secret
     let user = t["username"].as_str().unwrap();
     let exp: u64 = user.split(':').next().unwrap().parse().unwrap();
-    assert!(exp > ente_remote::ticket::now() && exp <= ente_remote::ticket::now() + 3);
+    assert!(exp > kochukunj_remote::ticket::now() && exp <= kochukunj_remote::ticket::now() + 3);
     let mut mac = Hmac::<sha1::Sha1>::new_from_slice(b"shared-secret-123").unwrap();
     mac.update(user.as_bytes());
     assert_eq!(t["credential"].as_str().unwrap(), Engine::encode(&STANDARD, mac.finalize().into_bytes()));

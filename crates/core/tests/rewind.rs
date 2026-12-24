@@ -1,5 +1,5 @@
 //! Editing a message, and searching every chat.
-use ente_core::{provider::Provider, runtime::Runtime, store::Store, Event};
+use kochukunj_core::{provider::Provider, runtime::Runtime, store::Store, Event};
 
 async fn reply(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
@@ -9,7 +9,7 @@ async fn reply(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
 
 #[tokio::test]
 async fn editing_a_message_replaces_it_and_everything_after() {
-    let dir = std::env::temp_dir().join(format!("ente-rw-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-rw-{}", std::process::id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     let a = rt.store.create_agent("rw", "", "default", "", dir.to_str().unwrap()).unwrap();
     let mut rx = rt.events.subscribe();

@@ -13,7 +13,7 @@ pub async fn check() -> anyhow::Result<UpdateInfo> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let page = format!("https://github.com/{REPO}/releases");
     let res = reqwest::Client::new().get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
-        .header("User-Agent", "ente-update-check").header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "kochukunj-update-check").header("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(15)).send().await?;
     if res.status() == reqwest::StatusCode::NOT_FOUND { return Ok(UpdateInfo { current, latest: None, newer: false, url: page, notes: String::new() }); }
     if !res.status().is_success() { anyhow::bail!("GitHub answered {}", res.status()); }

@@ -2,9 +2,9 @@
 mod common;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use common::{Phone, handshake};
-use ente_account::{Account, Mailer};
-use ente_remote::{identity::Identity, ticket::TicketVerifier};
-use ente_remote_host::{Config, LinkStatus, Timing, connect_timed, enroll, new_status, pairing_url, run_timed};
+use kochukunj_account::{Account, Mailer};
+use kochukunj_remote::{identity::Identity, ticket::TicketVerifier};
+use kochukunj_remote_host::{Config, LinkStatus, Timing, connect_timed, enroll, new_status, pairing_url, run_timed};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -16,7 +16,7 @@ impl Mailer for Mail { fn send_code(&self, _: &str, c: &str) { self.0.lock().unw
 
 const FAST: Timing = Timing { ping: Duration::from_millis(100), idle: Duration::from_millis(1500), max_retry: Duration::from_secs(1) };
 
-struct Acct { url: String, account: ente_account::App, cfg: Config, http: reqwest::Client }
+struct Acct { url: String, account: kochukunj_account::App, cfg: Config, http: reqwest::Client }
 
 /// An account service plus a host already signed in; `signal_url` is where that host will connect.
 async fn account(signal_url: &str) -> Acct {
@@ -25,7 +25,7 @@ async fn account(signal_url: &str) -> Acct {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let a2 = account.clone();
-    tokio::spawn(async move { let _ = axum::serve(l, ente_account::router(a2)).await; });
+    tokio::spawn(async move { let _ = axum::serve(l, kochukunj_account::router(a2)).await; });
     let http = reqwest::Client::new();
     http.post(format!("{url}/v1/auth/email/start")).json(&json!({"email": "me@example.com"})).send().await.unwrap();
     let code = mail.0.lock().unwrap()[0].clone();
@@ -34,14 +34,14 @@ async fn account(signal_url: &str) -> Acct {
     Acct { url, account, cfg, http }
 }
 
-fn runtime() -> (Arc<ente_core::runtime::Runtime>, axum::Router) {
+fn runtime() -> (Arc<kochukunj_core::runtime::Runtime>, axum::Router) {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!("ente-recovery-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let dir = std::env::temp_dir().join(format!("kochukunj-recovery-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let rt = entebot_server::open_runtime(&dir.join("ente.db")).unwrap();
+    let rt = kochukunj_server::open_runtime(&dir.join("kochukunj.db")).unwrap();
     rt.store.create_agent("Aria", "x", "default", "", dir.to_str().unwrap()).unwrap();
-    let api = entebot_server::router(rt.clone(), None);
+    let api = kochukunj_server::router(rt.clone(), None);
     (rt, api)
 }
 
@@ -70,11 +70,11 @@ async fn a_relay_that_goes_silent_is_given_up_on() {
 /// Signal on a fixed port, in its own runtime so that dropping it really cuts every connection, like a crash.
 struct SignalProc { rt: Option<tokio::runtime::Runtime> }
 impl SignalProc {
-    fn start(port: u16, verifier: TicketVerifier, epochs: Arc<dyn ente_remote::ticket::EpochSource>) -> Self {
+    fn start(port: u16, verifier: TicketVerifier, epochs: Arc<dyn kochukunj_remote::ticket::EpochSource>) -> Self {
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let signal = ente_signal::Signal::new(verifier, epochs);
-        signal.set_timing(ente_signal::Timing { ping: Duration::from_millis(100), idle: Duration::from_millis(1500) });
-        let app = ente_signal::router(signal);
+        let signal = kochukunj_signal::Signal::new(verifier, epochs);
+        signal.set_timing(kochukunj_signal::Timing { ping: Duration::from_millis(100), idle: Duration::from_millis(1500) });
+        let app = kochukunj_signal::router(signal);
         let l = (0..50).find_map(|_| std::net::TcpListener::bind(("127.0.0.1", port)).ok().or_else(|| { std::thread::sleep(Duration::from_millis(100)); None })).expect("could not bind the port again");
         l.set_nonblocking(true).unwrap();
         rt.spawn(async move { let _ = axum::serve(tokio::net::TcpListener::from_std(l).unwrap(), app).await; });
@@ -84,7 +84,7 @@ impl SignalProc {
 }
 impl Drop for SignalProc { fn drop(&mut self) { self.crash(); } } // a runtime may not be dropped inside async code
 
-async fn wait_for(status: &ente_remote_host::Status, want: fn(&LinkStatus) -> bool, secs: u64) -> bool {
+async fn wait_for(status: &kochukunj_remote_host::Status, want: fn(&LinkStatus) -> bool, secs: u64) -> bool {
     let end = std::time::Instant::now() + Duration::from_secs(secs);
     while std::time::Instant::now() < end { if want(&status.lock().unwrap()) { return true; } tokio::time::sleep(Duration::from_millis(50)).await; }
     false

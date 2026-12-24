@@ -1,6 +1,6 @@
 //! Which server addresses may be used. Tokens (the 30-day account session, tickets) must never cross a
 //! network in the clear, so only loopback may use plain `http`/`ws`, plus anything when
-//! `ENTE_ALLOW_INSECURE_REMOTE=1` is set on purpose (a lab on a trusted network).
+//! `KOCHUKUNJ_ALLOW_INSECURE_REMOTE=1` is set on purpose (a lab on a trusted network).
 use anyhow::{Context, Result, bail};
 
 fn loopback(host: &str) -> bool {
@@ -23,7 +23,7 @@ pub fn check_secure(url: &str, kind: &str) -> Result<()> {
     if scheme == secure { return Ok(()); }
     if scheme != plain { bail!("the address must start with {secure}:// (or {plain}:// for this computer only)"); }
     let host = host_of(url).filter(|h| !h.is_empty()).context("the address has no host")?;
-    if loopback(host) || std::env::var("ENTE_ALLOW_INSECURE_REMOTE").is_ok_and(|v| v == "1") { return Ok(()); }
+    if loopback(host) || std::env::var("KOCHUKUNJ_ALLOW_INSECURE_REMOTE").is_ok_and(|v| v == "1") { return Ok(()); }
     bail!("{plain}:// would send your sign-in and tickets unencrypted. Use {secure}://")
 }
 

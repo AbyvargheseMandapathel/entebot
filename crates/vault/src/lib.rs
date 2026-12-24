@@ -36,7 +36,7 @@ fn derive_kek(password: &str, salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, VaultE
     let mut ikm = Zeroizing::new([0u8; 32]);
     argon2::Argon2::default().hash_password_into(password.as_bytes(), salt, &mut *ikm).map_err(|_| VaultError::Crypto)?;
     let mut kek = Zeroizing::new([0u8; 32]);
-    Hkdf::<Sha256>::new(Some(salt), &*ikm).expand(b"ente-vault-kek-v1", &mut *kek).map_err(|_| VaultError::Crypto)?;
+    Hkdf::<Sha256>::new(Some(salt), &*ikm).expand(b"kochukunj-vault-kek-v1", &mut *kek).map_err(|_| VaultError::Crypto)?;
     Ok(kek)
 }
 fn seal(key: &[u8], aad: &[u8], pt: &[u8]) -> Result<Blob, VaultError> {

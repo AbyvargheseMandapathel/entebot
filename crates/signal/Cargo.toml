@@ -1,12 +1,12 @@
 [package]
-name = "ente-signal"
+name = "kochukunj-signal"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
 description = "KochuKunj signaling server: checks tickets and relays setup messages between a host and its phones. No database."
 
 [dependencies]
-ente-remote = { path = "../remote" }
+kochukunj-remote = { path = "../remote" }
 axum = { version = "0.8.9", features = ["ws"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
 futures-util = "0.3"
@@ -23,8 +23,8 @@ sha1 = "0.10"
 [dev-dependencies]
 hmac = "0.12"
 sha1 = "0.10"
-ente-account = { path = "../account" }
-ente-remote = { path = "../remote" }
+kochukunj-account = { path = "../account" }
+kochukunj-remote = { path = "../remote" }
 tokio-tungstenite = "0.29"
 axum = "0.8.9"
 base64 = "0.22"

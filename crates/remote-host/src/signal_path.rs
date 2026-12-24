@@ -7,8 +7,8 @@ use crate::{Config, LinkStatus, Status, Timing, relay, rtc, session::{Ctx, Msg, 
 use anyhow::{Result, anyhow, bail};
 use axum::Router;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_core::runtime::Runtime;
-use ente_remote::ticket::{Jwks, TicketVerifier};
+use kochukunj_core::runtime::Runtime;
+use kochukunj_remote::ticket::{Jwks, TicketVerifier};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};

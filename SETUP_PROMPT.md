@@ -16,7 +16,7 @@ and stop and show me the error if a step fails: do not work around a failed step
    The installer checks the download's SHA-256 itself. Do not skip or edit that check.
 
 2. **Check it runs.** `GET http://127.0.0.1:8787/api/agents` must answer with JSON (an empty list `[]` is fine).
-   If it does not answer within 30 seconds, start it with `ente serve` and check again.
+   If it does not answer within 30 seconds, start it with `kochukunj serve` and check again.
 
 3. **Choose a model.** Ask me which I want to use:
    - **Ollama (local, free):** check `ollama list`. If Ollama is missing, tell me to install it from ollama.com.

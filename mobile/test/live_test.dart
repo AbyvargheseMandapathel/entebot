@@ -1,12 +1,12 @@
-// Runs the real app code against the real Rust stack. Skipped unless ENTE_LINK is set:
-//   cargo run -p ente-remote-host --example devstack   (copy the PAIR link it prints)
-//   flutter test test/live_test.dart --dart-define=ENTE_LINK="ente://pair?..."
-import 'package:ente_mobile/net/connection.dart';
-import 'package:ente_mobile/net/network.dart';
-import 'package:ente_mobile/net/pairing.dart';
+// Runs the real app code against the real Rust stack. Skipped unless KOCHUKUNJ_LINK is set:
+//   cargo run -p kochukunj-remote-host --example devstack   (copy the PAIR link it prints)
+//   flutter test test/live_test.dart --dart-define=KOCHUKUNJ_LINK="kochukunj://pair?..."
+import 'package:kochukunj_mobile/net/connection.dart';
+import 'package:kochukunj_mobile/net/network.dart';
+import 'package:kochukunj_mobile/net/pairing.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const link = String.fromEnvironment('ENTE_LINK');
+const link = String.fromEnvironment('KOCHUKUNJ_LINK');
 
 void main() {
   test('pair, connect, call the API, get events, refused routes', () async {
@@ -51,7 +51,7 @@ void main() {
     final seen = rel.events.firstWhere((e) => e['type'] == 'message' && e['text'] == 'relayed').timeout(const Duration(seconds: 10));
     expect((await rel.rpc('POST', '/api/agents/$id/messages', {'text': 'relayed'})).status, 202);
     expect((await seen)['role'], 'user');
-  }, skip: link.isEmpty ? 'set ENTE_LINK to run against the Rust dev stack' : null, timeout: const Timeout(Duration(seconds: 60)));
+  }, skip: link.isEmpty ? 'set KOCHUKUNJ_LINK to run against the Rust dev stack' : null, timeout: const Timeout(Duration(seconds: 60)));
 }
 
 Future<void> _until(bool Function() ok, String what) async {

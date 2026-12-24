@@ -6,7 +6,7 @@ use axum::{Json, Router, extract::{State, WebSocketUpgrade, ws::{Message, WebSoc
 pub mod sync;
 pub mod relay;
 pub mod turn;
-use ente_remote::ticket::{EpochSource, Jwks, TicketClaims, TicketVerifier};
+use kochukunj_remote::ticket::{EpochSource, Jwks, TicketClaims, TicketVerifier};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex, RwLock, atomic::{AtomicU64, Ordering}}, time::Duration};
@@ -73,7 +73,7 @@ impl Signal {
     pub fn set_timing(&self, t: Timing) { *self.timing.write().unwrap() = t; }
 
     /// Replace the keys tickets are checked with (the account service published new ones).
-    pub fn set_keys(&self, jwks: &Jwks) -> Result<(), ente_remote::auth::AuthError> {
+    pub fn set_keys(&self, jwks: &Jwks) -> Result<(), kochukunj_remote::auth::AuthError> {
         *self.verifier.write().unwrap() = TicketVerifier::from_jwks(jwks)?;
         Ok(())
     }
@@ -102,7 +102,7 @@ pub fn router(s: App) -> Router {
 #[derive(serde::Deserialize)] struct Revoke { sub: String }
 async fn revoke(State(s): State<App>, h: HeaderMap, Json(b): Json<Revoke>) -> StatusCode {
     let Some(i) = &s.internal else { return StatusCode::NOT_FOUND };
-    if !ente_remote::secret::bearer_matches(h.get("authorization").and_then(|v| v.to_str().ok()), &i.token) { return StatusCode::UNAUTHORIZED; }
+    if !kochukunj_remote::secret::bearer_matches(h.get("authorization").and_then(|v| v.to_str().ok()), &i.token) { return StatusCode::UNAUTHORIZED; }
     if b.sub.is_empty() || b.sub.len() > 128 { return StatusCode::BAD_REQUEST; }
     s.revoke_all([b.sub]);
     StatusCode::NO_CONTENT

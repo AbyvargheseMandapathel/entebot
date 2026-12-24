@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'package:ente_mobile/net/credentials.dart';
-import 'package:ente_mobile/net/push.dart';
+import 'package:kochukunj_mobile/net/credentials.dart';
+import 'package:kochukunj_mobile/net/push.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';

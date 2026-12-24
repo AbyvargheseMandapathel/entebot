@@ -1,5 +1,5 @@
 [package]
-name = "entebot-desktop"
+name = "kochukunj-desktop"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
@@ -10,10 +10,10 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["unstable"] }
-entebot-server = { path = "../server" }
+kochukunj-server = { path = "../server" }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 anyhow = "1"
-ente-core = { version = "0.1.0", path = "../core" }
+kochukunj-core = { version = "0.1.0", path = "../core" }
 async-trait = "0.1"
 serde_json = "1.0.157"
 base64 = "0.22"

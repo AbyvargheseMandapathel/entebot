@@ -9,14 +9,14 @@
 #
 # Options (after `sh -s --` when piped):
 #   --version vX.Y.Z   install that release instead of the latest
-#   --no-service       install only; start it yourself with `ente serve`
+#   --no-service       install only; start it yourself with `kochukunj serve`
 #   --uninstall        stop it and remove the program (your data is kept)
 # Environment:
-#   ENTE_REPO          GitHub owner/repo to download from (default AbyvargheseMandapathel/entebot)
-#   ENTE_DOWNLOAD_URL  folder holding the release files, instead of GitHub (mirrors, testing)
+#   KOCHUKUNJ_REPO          GitHub owner/repo to download from (default AbyvargheseMandapathel/entebot)
+#   KOCHUKUNJ_DOWNLOAD_URL  folder holding the release files, instead of GitHub (mirrors, testing)
 set -eu
 
-REPO="${ENTE_REPO:-AbyvargheseMandapathel/entebot}"
+REPO="${KOCHUKUNJ_REPO:-AbyvargheseMandapathel/entebot}"
 VERSION=latest
 SERVICE=1
 UNINSTALL=0
@@ -34,10 +34,10 @@ say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
 BIN="$HOME/.local/bin"
-SHARE="$HOME/.local/share/ente"
-CONF="$HOME/.config/ente"
-UNIT="$HOME/.config/systemd/user/ente.service"
-PLIST="$HOME/Library/LaunchAgents/com.ente.agent.plist"
+SHARE="$HOME/.local/share/kochukunj"
+CONF="$HOME/.config/kochukunj"
+UNIT="$HOME/.config/systemd/user/kochukunj.service"
+PLIST="$HOME/Library/LaunchAgents/com.kochukunj.agent.plist"
 URL_FILE="http://127.0.0.1:8787"
 
 case "$(uname -s)" in
@@ -54,7 +54,7 @@ esac
 
 stop_service() {
   if [ "$OS" = linux ] && command -v systemctl >/dev/null 2>&1 && [ -f "$UNIT" ]; then
-    systemctl --user disable --now ente >/dev/null 2>&1 || true
+    systemctl --user disable --now kochukunj >/dev/null 2>&1 || true
   fi
   if [ "$OS" = macos ] && [ -f "$PLIST" ]; then
     launchctl bootout "gui/$(id -u)" "$PLIST" >/dev/null 2>&1 || launchctl unload "$PLIST" >/dev/null 2>&1 || true
@@ -64,7 +64,7 @@ stop_service() {
 if [ "$UNINSTALL" = 1 ]; then
   say "Removing KochuKunj"
   stop_service
-  rm -f "$BIN/ente" "$UNIT" "$PLIST"
+  rm -f "$BIN/kochukunj" "$UNIT" "$PLIST"
   rm -rf "$SHARE/web"
   say "Done. Your agents and chats are still in $SHARE (delete that folder to remove them too)."
   exit 0
@@ -79,8 +79,8 @@ if command -v sha256sum >/dev/null 2>&1; then sha() { sha256sum "$1" | cut -d' '
 elif command -v shasum >/dev/null 2>&1; then sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 else die "sha256sum or shasum is needed to check the download"; fi
 
-NAME="ente-$OS-$ARCH"
-if [ -n "${ENTE_DOWNLOAD_URL:-}" ]; then BASE="${ENTE_DOWNLOAD_URL%/}"
+NAME="kochukunj-$OS-$ARCH"
+if [ -n "${KOCHUKUNJ_DOWNLOAD_URL:-}" ]; then BASE="${KOCHUKUNJ_DOWNLOAD_URL%/}"
 elif [ "$VERSION" = latest ]; then BASE="https://github.com/$REPO/releases/latest/download"
 else BASE="https://github.com/$REPO/releases/download/$VERSION"; fi
 
@@ -97,18 +97,18 @@ tar -xzf "$TMP/$NAME.tar.gz" -C "$TMP"
 
 stop_service
 mkdir -p "$BIN" "$SHARE" "$CONF"
-install -m 0755 "$TMP/$NAME/ente" "$BIN/ente"
+install -m 0755 "$TMP/$NAME/kochukunj" "$BIN/kochukunj"
 rm -rf "$SHARE/web"
-cp -R "$TMP/$NAME/web" "$SHARE/web" # ente looks for ../share/ente/web next to ~/.local/bin
-if [ "$OS" = macos ]; then xattr -d com.apple.quarantine "$BIN/ente" 2>/dev/null || true; fi
-say "Installed $BIN/ente"
+cp -R "$TMP/$NAME/web" "$SHARE/web" # kochukunj looks for ../share/kochukunj/web next to ~/.local/bin
+if [ "$OS" = macos ]; then xattr -d com.apple.quarantine "$BIN/kochukunj" 2>/dev/null || true; fi
+say "Installed $BIN/kochukunj"
 
 if [ ! -f "$CONF/env" ]; then
   cat > "$CONF/env" <<'ENV'
-# Settings for the KochuKunj service (one NAME=value per line). See `ente help`.
-#ENTE_BIND=127.0.0.1:8787
-#ENTE_ACCOUNT_URL=https://account.example.com
-#ENTE_SIGNAL_URL=wss://signal.example.com
+# Settings for the KochuKunj service (one NAME=value per line). See `kochukunj help`.
+#KOCHUKUNJ_BIND=127.0.0.1:8787
+#KOCHUKUNJ_ACCOUNT_URL=https://account.example.com
+#KOCHUKUNJ_SIGNAL_URL=wss://signal.example.com
 ENV
   chmod 600 "$CONF/env"
 fi
@@ -122,8 +122,8 @@ Description=KochuKunj agent workspace
 After=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/ente serve
-EnvironmentFile=-%h/.config/ente/env
+ExecStart=%h/.local/bin/kochukunj serve
+EnvironmentFile=-%h/.config/kochukunj/env
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
@@ -133,28 +133,28 @@ PrivateTmp=true
 WantedBy=default.target
 UNITFILE
   systemctl --user daemon-reload
-  systemctl --user enable --now ente >/dev/null
+  systemctl --user enable --now kochukunj >/dev/null
   started=1
-  say "Running as a user service (systemctl --user status ente)"
+  say "Running as a user service (systemctl --user status kochukunj)"
 elif [ "$SERVICE" = 1 ] && [ "$OS" = macos ]; then
   mkdir -p "$(dirname "$PLIST")" "$SHARE"
   cat > "$PLIST" <<PLISTFILE
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>com.ente.agent</string>
-  <key>ProgramArguments</key><array><string>$BIN/ente</string><string>serve</string></array>
+  <key>Label</key><string>com.kochukunj.agent</string>
+  <key>ProgramArguments</key><array><string>$BIN/kochukunj</string><string>serve</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>$SHARE/ente.log</string>
-  <key>StandardErrorPath</key><string>$SHARE/ente.log</string>
+  <key>StandardOutPath</key><string>$SHARE/kochukunj.log</string>
+  <key>StandardErrorPath</key><string>$SHARE/kochukunj.log</string>
 </dict></plist>
 PLISTFILE
   launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
   started=1
-  say "Running as a launchd agent (log: $SHARE/ente.log)"
+  say "Running as a launchd agent (log: $SHARE/kochukunj.log)"
 elif [ "$SERVICE" = 1 ]; then
-  say "No systemd user session here: start KochuKunj yourself with: ente serve"
+  say "No systemd user session here: start KochuKunj yourself with: kochukunj serve"
 fi
 
 if [ "$started" = 1 ]; then
@@ -165,7 +165,7 @@ if [ "$started" = 1 ]; then
   done
 fi
 
-case ":$PATH:" in *":$BIN:"*) ;; *) say "Add $BIN to your PATH to use the ente command: export PATH=\"$BIN:\$PATH\"" ;; esac
+case ":$PATH:" in *":$BIN:"*) ;; *) say "Add $BIN to your PATH to use the kochukunj command: export PATH=\"$BIN:\$PATH\"" ;; esac
 cat <<MSG
 
   KochuKunj is installed. Open $URL_FILE in your browser.

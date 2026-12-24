@@ -1,4 +1,4 @@
 import 'package:flutter/material.dart';
 import 'ui/app.dart';
 
-void main() => runApp(const EnteApp());
+void main() => runApp(const KochuKunjApp());

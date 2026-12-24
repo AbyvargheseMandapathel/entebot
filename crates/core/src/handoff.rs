@@ -43,11 +43,11 @@ pub async fn call(rt: &Arc<Runtime>, from_id: &str, name: &str, args: &Value) ->
     }
     // Same gate as any other tool: "Ask first" agents need the user's approval, and it is audited.
     let access = from.access.as_str();
-    let action = ente_policy::Action {
+    let action = kochukunj_policy::Action {
         agent_id: from_id.into(), tool: "agent.delegate".into(), action: "invoke".into(), resource: to.name.clone(), workspace: from.workspace.clone(),
-        mode: ente_policy::ExecMode::Sandbox, origin: ente_policy::Origin::Agent, risk: ente_policy::Risk::Medium,
+        mode: kochukunj_policy::ExecMode::Sandbox, origin: kochukunj_policy::Origin::Agent, risk: kochukunj_policy::Risk::Medium,
     };
-    let auto = (access == "full" || access == "ask").then_some(ente_policy::Risk::Medium);
+    let auto = (access == "full" || access == "ask").then_some(kochukunj_policy::Risk::Medium);
     if !rt.broker.authorize_tool(action, &format!("{} wants to hand a task to {}", from.name, to.name), auto).await {
         return fail("This handoff was not approved (declined by the user or blocked by policy).");
     }

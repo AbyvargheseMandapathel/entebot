@@ -1,4 +1,4 @@
-package com.ente.ente_mobile
+package com.kochukunj.kochukunj_mobile
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,7 +14,7 @@ class MainActivity : FlutterFragmentActivity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         // The channel the desktop's notifications use (approvals and replies). Creating it again is harmless.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel("ente_alerts", "Agents", NotificationManager.IMPORTANCE_HIGH)
+            val ch = NotificationChannel("kochukunj_alerts", "Agents", NotificationManager.IMPORTANCE_HIGH)
             ch.description = "Approval requests and replies from your agents"
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }

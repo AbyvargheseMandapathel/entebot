@@ -4,8 +4,8 @@
 use crate::App;
 use axum::{Json, Router, extract::{Path, State}, http::StatusCode, routing::{delete, get, post}};
 use base64::Engine as _; // for decoding the stored host key
-use ente_remote::identity::Identity;
-use ente_remote_host::{Config, LinkStatus, Status};
+use kochukunj_remote::identity::Identity;
+use kochukunj_remote_host::{Config, LinkStatus, Status};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -19,7 +19,7 @@ pub struct Remote { rt: App, api: Router, task: Mutex<Option<tokio::task::JoinHa
 impl Remote {
     /// `api` is the local API without these routes: it is what phones are served from.
     pub fn new(rt: App, api: Router) -> Arc<Self> {
-        Arc::new(Remote { rt, api, task: Mutex::new(None), status: ente_remote_host::new_status() })
+        Arc::new(Remote { rt, api, task: Mutex::new(None), status: kochukunj_remote_host::new_status() })
     }
 
     /// Start the bridge if this computer is signed in. Call from inside the async runtime.
@@ -28,7 +28,7 @@ impl Remote {
     fn spawn(&self, cfg: Config) {
         self.stop();
         let (rt, api, status) = (self.rt.clone(), self.api.clone(), self.status.clone());
-        *self.task.lock().unwrap() = Some(tokio::spawn(ente_remote_host::run(cfg, rt, api, status)));
+        *self.task.lock().unwrap() = Some(tokio::spawn(kochukunj_remote_host::run(cfg, rt, api, status)));
     }
     fn stop(&self) {
         if let Some(t) = self.task.lock().unwrap().take() { t.abort(); }
@@ -37,7 +37,7 @@ impl Remote {
 
     fn urls(&self) -> (String, String) {
         let get = |k: &str, env: &str| self.rt.store.setting(k).or_else(|| std::env::var(env).ok()).unwrap_or_default();
-        (get("remote.account_url", "ENTE_ACCOUNT_URL"), get("remote.signal_url", "ENTE_SIGNAL_URL"))
+        (get("remote.account_url", "KOCHUKUNJ_ACCOUNT_URL"), get("remote.signal_url", "KOCHUKUNJ_SIGNAL_URL"))
     }
 
     fn config(&self) -> Option<Config> {
@@ -48,7 +48,7 @@ impl Remote {
             host_id: st.setting("remote.host_id")?,
             session: st.get_internal("remote.session")?,
             identity_secret: st.get_internal("remote.identity")?,
-            rtc: ente_remote_host::rtc::RtcConfig::from_env(),
+            rtc: kochukunj_remote_host::rtc::RtcConfig::from_env(),
         })
     }
 
@@ -89,10 +89,10 @@ async fn status(State(r): R) -> Json<Value> {
 }
 
 #[derive(Deserialize)] struct Start { email: String, account_url: Option<String>, signal_url: Option<String> }
-/// https/wss only, except for this computer itself (see `ente_remote_host::tls`).
+/// https/wss only, except for this computer itself (see `kochukunj_remote_host::tls`).
 fn url_ok(u: &str, kind: &str) -> Result<(), (StatusCode, String)> {
     if u.contains(char::is_whitespace) { return Err((StatusCode::BAD_REQUEST, "The address cannot contain spaces.".into())); }
-    ente_remote_host::tls::check_secure(u, kind).map_err(|e| (StatusCode::BAD_REQUEST, format!("{}: {e}", if kind == "ws" { "Relay address" } else { "Account server address" })))
+    kochukunj_remote_host::tls::check_secure(u, kind).map_err(|e| (StatusCode::BAD_REQUEST, format!("{}: {e}", if kind == "ws" { "Relay address" } else { "Account server address" })))
 }
 
 async fn signin_start(State(r): R, Json(b): Json<Start>) -> Res<StatusCode> {
@@ -107,7 +107,7 @@ async fn signin_start(State(r): R, Json(b): Json<Start>) -> Res<StatusCode> {
     let (account, signal) = r.urls();
     if account.is_empty() || signal.is_empty() { return bad("Enter the account server and relay addresses first."); }
     if !b.email.contains('@') { return bad("Enter a valid email address."); }
-    ente_remote_host::email_start(&account, b.email.trim()).await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("Could not reach the account server: {e}")))?;
+    kochukunj_remote_host::email_start(&account, b.email.trim()).await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("Could not reach the account server: {e}")))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -115,13 +115,13 @@ async fn signin_start(State(r): R, Json(b): Json<Start>) -> Res<StatusCode> {
 async fn signin_verify(State(r): R, Json(b): Json<Verify>) -> Res<StatusCode> {
     let (account, signal) = r.urls();
     if account.is_empty() || signal.is_empty() { return bad("Enter the account server and relay addresses first."); }
-    let session = ente_remote_host::email_verify(&account, b.email.trim(), b.code.trim()).await.map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))?;
+    let session = kochukunj_remote_host::email_verify(&account, b.email.trim(), b.code.trim()).await.map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))?;
     // keep the same host key when signing in again, so already paired phones keep working
     let id = match r.rt.store.get_internal("remote.identity").and_then(|s| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).ok()).and_then(|b| Identity::from_secret(&b).ok()) {
         Some(id) => id,
         None => Identity::generate(),
     };
-    let cfg = ente_remote_host::enroll_as(&account, &signal, &session, id).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let cfg = kochukunj_remote_host::enroll_as(&account, &signal, &session, id).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
     let st = &r.rt.store;
     // secrets only go into the encrypted vault; if there is none, nothing is saved at all
     st.put_internal("remote.session", &cfg.session).map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
@@ -135,7 +135,7 @@ async fn signin_verify(State(r): R, Json(b): Json<Verify>) -> Res<StatusCode> {
 
 async fn pair(State(r): R) -> Res<Json<Value>> {
     let Some(cfg) = r.config() else { return Err((StatusCode::CONFLICT, "Sign in first.".into())) };
-    let url = ente_remote_host::pairing_url(&cfg).await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("Could not get a pairing code: {e}")))?;
+    let url = kochukunj_remote_host::pairing_url(&cfg).await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("Could not get a pairing code: {e}")))?;
     let svg = qrcode::QrCode::new(url.as_bytes()).map_err(ierr)?.render::<qrcode::render::svg::Color>().min_dimensions(240, 240).quiet_zone(true).build();
     r.rt.broker.audit_note("phone_pairing_started", json!({}));
     Ok(Json(json!({"url": url, "svg": svg, "expires_in": 120})))
@@ -143,13 +143,13 @@ async fn pair(State(r): R) -> Res<Json<Value>> {
 
 async fn devices(State(r): R) -> Res<Json<Value>> {
     let Some(cfg) = r.config() else { return Ok(Json(json!([]))) };
-    Ok(Json(ente_remote_host::devices(&cfg).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?))
+    Ok(Json(kochukunj_remote_host::devices(&cfg).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?))
 }
 
 async fn revoke(State(r): R, Path(id): Path<String>) -> Res<StatusCode> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { return bad("bad device id"); }
     let Some(cfg) = r.config() else { return Err((StatusCode::CONFLICT, "Sign in first.".into())) };
-    ente_remote_host::revoke_device(&cfg, &id).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    kochukunj_remote_host::revoke_device(&cfg, &id).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
     r.rt.broker.audit_note("phone_revoked", json!({"device": id}));
     Ok(StatusCode::NO_CONTENT)
 }

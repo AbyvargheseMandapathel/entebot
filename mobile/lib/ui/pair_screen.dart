@@ -53,7 +53,7 @@ class _PairScreenState extends State<PairScreen> {
                   height: 300,
                   child: MobileScanner(
                     onDetect: (cap) {
-                      final v = cap.barcodes.map((b) => b.rawValue).whereType<String>().where((s) => s.startsWith('ente://')).firstOrNull;
+                      final v = cap.barcodes.map((b) => b.rawValue).whereType<String>().where((s) => s.startsWith('kochukunj://')).firstOrNull;
                       if (v != null && !_busy) { setState(() => _scan = false); _go(v); }
                     },
                     errorBuilder: (c, e) => Container(
@@ -81,7 +81,7 @@ class _PairScreenState extends State<PairScreen> {
             const Expanded(child: Divider()),
           ]),
           const SizedBox(height: 14),
-          TextField(controller: _text, decoration: const InputDecoration(hintText: 'ente://pair?…', prefixIcon: Icon(Icons.link_rounded)), minLines: 1, maxLines: 3),
+          TextField(controller: _text, decoration: const InputDecoration(hintText: 'kochukunj://pair?…', prefixIcon: Icon(Icons.link_rounded)), minLines: 1, maxLines: 3),
           const SizedBox(height: 12),
           FilledButton(onPressed: _busy ? null : () => _go(_text.text), child: const Text('Pair')),
         ]),

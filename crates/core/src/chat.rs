@@ -329,7 +329,7 @@ impl ChatDriver {
                 n if n.starts_with("browser_") => {
                     let (Some(url), true) = (&t.mcp_url, t.browser) else { anyhow::bail!("the browser is not enabled for this agent") };
                     let (risk, _, title) = crate::browser::classify(n, args);
-                    if ctx.access == "ask" && !matches!(risk, ente_policy::Risk::Low) && !ask(title).await { return Ok("The user declined this action.".into()); }
+                    if ctx.access == "ask" && !matches!(risk, kochukunj_policy::Risk::Low) && !ask(title).await { return Ok("The user declined this action.".into()); }
                     mcp_call(url, n, args).await
                 }
                 // Connector tools: KochuKunj's MCP endpoint asks the policy engine (and the user) before it runs them.

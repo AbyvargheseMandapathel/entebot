@@ -26,7 +26,7 @@ class Ephemeral {
     final shared = await X25519().sharedSecretKey(keyPair: _pair, remotePublicKey: SimplePublicKey(hostPublic, type: KeyPairType.x25519));
     final secret = await shared.extractBytes();
     if (secret.every((x) => x == 0)) throw SecureException('bad peer key'); // low-order point
-    final info = <int>[...'ente-remote-e2e-v1'.codeUnits, ...publicKey, ...hostPublic];
+    final info = <int>[...'kochukunj-remote-e2e-v1'.codeUnits, ...publicKey, ...hostPublic];
     final okm = await (await Hkdf(hmac: Hmac.sha256(), outputLength: 64).deriveKey(secretKey: shared, nonce: const [], info: info)).extractBytes();
     return SecureChannel._(SecretKey(okm.sublist(0, 32)), SecretKey(okm.sublist(32)));
   }

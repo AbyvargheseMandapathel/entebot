@@ -32,7 +32,7 @@ pub struct RtcConfig {
 impl RtcConfig {
     pub fn from_env() -> Self {
         let list = |k: &str| std::env::var(k).ok().map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-        RtcConfig { bind: list("ENTE_RTC_BIND"), stun: list("ENTE_STUN") }
+        RtcConfig { bind: list("KOCHUKUNJ_RTC_BIND"), stun: list("KOCHUKUNJ_STUN") }
     }
     fn bind_addrs(&self) -> Vec<String> {
         if !self.bind.is_empty() { return self.bind.clone(); }

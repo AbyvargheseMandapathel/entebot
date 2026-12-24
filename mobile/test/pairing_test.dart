@@ -1,20 +1,20 @@
 import 'dart:convert';
-import 'package:ente_mobile/net/pairing.dart';
-import 'package:ente_mobile/protocol/auth.dart';
-import 'package:ente_mobile/protocol/codec.dart';
+import 'package:kochukunj_mobile/net/pairing.dart';
+import 'package:kochukunj_mobile/protocol/auth.dart';
+import 'package:kochukunj_mobile/protocol/codec.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-String link(String f, {String a = 'https://acct.example', String sg = 'wss://sig.example/signal'}) => 'ente://pair?a=${Uri.encodeComponent(a)}&s=${Uri.encodeComponent(sg)}&c=CODE&h=HOST&f=$f';
+String link(String f, {String a = 'https://acct.example', String sg = 'wss://sig.example/signal'}) => 'kochukunj://pair?a=${Uri.encodeComponent(a)}&s=${Uri.encodeComponent(sg)}&c=CODE&h=HOST&f=$f';
 
 void main() {
   final hostPub = List<int>.generate(32, (i) => i + 1);
 
   test('parse rejects anything that is not a complete KochuKunj pairing link', () {
     expect(() => PairingLink.parse('https://evil.example'), throwsA(isA<PairingException>()));
-    expect(() => PairingLink.parse('ente://pair?a=x'), throwsA(isA<PairingException>()));
-    expect(() => PairingLink.parse('ente://pair?a=ftp%3A%2F%2Fx&s=wss%3A%2F%2Fy&c=1&h=2&f=3'), throwsA(isA<PairingException>()));
+    expect(() => PairingLink.parse('kochukunj://pair?a=x'), throwsA(isA<PairingException>()));
+    expect(() => PairingLink.parse('kochukunj://pair?a=ftp%3A%2F%2Fx&s=wss%3A%2F%2Fy&c=1&h=2&f=3'), throwsA(isA<PairingException>()));
     final l = PairingLink.parse(link('FP'));
     expect((l.accountUrl, l.signalUrl, l.code, l.hostId), ('https://acct.example', 'wss://sig.example/signal', 'CODE', 'HOST'));
   });

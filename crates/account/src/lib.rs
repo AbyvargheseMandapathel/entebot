@@ -2,7 +2,7 @@
 //! phones are paired, and signs short tickets. Tokens and codes are stored only as hashes.
 use axum::{Router, extract::{ConnectInfo, FromRequestParts}, http::{HeaderMap, StatusCode, request::Parts}, routing::{delete, get, post}};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_remote::ticket::{EpochSource, Jwks, TICKET_LIFETIME_SECS, TicketClaims, TicketSigner, now as now_u64};
+use kochukunj_remote::ticket::{EpochSource, Jwks, TICKET_LIFETIME_SECS, TicketClaims, TicketSigner, now as now_u64};
 mod limits;
 mod routes;
 use routes::*;
@@ -58,7 +58,7 @@ impl Account {
     fn internal_ok(&self, h: &HeaderMap) -> Res<()> {
         let Some(want) = self.opts.internal_token.as_deref() else { return fail(StatusCode::NOT_FOUND, "not found") };
         let got = h.get("authorization").and_then(|v| v.to_str().ok());
-        if ente_remote::secret::bearer_matches(got, want) { Ok(()) } else { fail(StatusCode::UNAUTHORIZED, "unauthorized") }
+        if kochukunj_remote::secret::bearer_matches(got, want) { Ok(()) } else { fail(StatusCode::UNAUTHORIZED, "unauthorized") }
     }
 }
 

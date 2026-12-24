@@ -6,8 +6,8 @@ use crate::{policy, push};
 use anyhow::{Context, Result, anyhow, bail};
 use axum::{Router, body::{Body, to_bytes}, http::Request};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_core::runtime::Runtime;
-use ente_remote::{
+use kochukunj_core::runtime::Runtime;
+use kochukunj_remote::{
     auth::{Binding, ClientAuth, HostAuth, host_challenge, host_respond},
     ticket::{EpochSource, HostTicketCheck},
     frame::{Channel, Decoder, Frame},

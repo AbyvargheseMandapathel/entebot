@@ -45,7 +45,7 @@ const PLANS: Record<Family, { name: string; provider: string; plans: { id: strin
   grok: { name: "Grok", provider: "xAI", def: "supergrok", plans: [{ id: "supergrok", name: "SuperGrok", usd: 30 }, { id: "supergrok-heavy", name: "SuperGrok Heavy", usd: 300 }] },
 };
 const API_KEY = "api-key";
-const PLAN_KEY = "ente:usage-plans:v1", HIDE_KEY = "ente:usage-savings-hidden:v1";
+const PLAN_KEY = "kochukunj:usage-plans:v1", HIDE_KEY = "kochukunj:usage-savings-hidden:v1";
 const readPlans = (): Partial<Record<Family, string>> => { try { return JSON.parse(localStorage.getItem(PLAN_KEY) ?? "{}"); } catch { return {}; } };
 const planOf = (f: Family, chosen: Partial<Record<Family, string>>) => { const id = chosen[f] ?? PLANS[f].def; return id === API_KEY ? null : PLANS[f].plans.find((p) => p.id === id) ?? null; };
 

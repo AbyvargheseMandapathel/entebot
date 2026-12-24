@@ -1,32 +1,32 @@
 # KochuKunj Remote services behind automatic HTTPS. See README.md in this folder.
 #   cp .env.example .env   (fill it in)
 #   docker compose up -d --build
-name: ente-remote
+name: kochukunj-remote
 services:
   account:
     build: { context: .., dockerfile: deploy/Dockerfile, target: account }
     restart: unless-stopped
     environment:
-      ENTE_INTERNAL_TOKEN: ${ENTE_INTERNAL_TOKEN:?set ENTE_INTERNAL_TOKEN in .env}
+      KOCHUKUNJ_INTERNAL_TOKEN: ${KOCHUKUNJ_INTERNAL_TOKEN:?set KOCHUKUNJ_INTERNAL_TOKEN in .env}
       RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY in .env}
-      ENTE_MAIL_FROM: ${ENTE_MAIL_FROM:?set ENTE_MAIL_FROM in .env}
-      ENTE_SIGNAL_INTERNAL_URL: http://signal:8789
-      ENTE_TRUST_PROXY: "1"            # the only thing in front of it is the Caddy container below
-      ENTE_ALLOW_INSECURE_REMOTE: "1"  # plain http between containers on the private network only
+      KOCHUKUNJ_MAIL_FROM: ${KOCHUKUNJ_MAIL_FROM:?set KOCHUKUNJ_MAIL_FROM in .env}
+      KOCHUKUNJ_SIGNAL_INTERNAL_URL: http://signal:8789
+      KOCHUKUNJ_TRUST_PROXY: "1"            # the only thing in front of it is the Caddy container below
+      KOCHUKUNJ_ALLOW_INSECURE_REMOTE: "1"  # plain http between containers on the private network only
       # Push notifications to phones: the Firebase service account file, inside ./secrets. Empty: push is off.
-      ENTE_FCM_SERVICE_ACCOUNT: ${ENTE_FCM_SERVICE_ACCOUNT:-}
+      KOCHUKUNJ_FCM_SERVICE_ACCOUNT: ${KOCHUKUNJ_FCM_SERVICE_ACCOUNT:-}
     volumes: [account-data:/data, ./secrets:/secrets:ro]
     networks: [internal]
   signal:
     build: { context: .., dockerfile: deploy/Dockerfile, target: signal }
     restart: unless-stopped
     environment:
-      ENTE_INTERNAL_TOKEN: ${ENTE_INTERNAL_TOKEN}
-      ENTE_ACCOUNT_URL: http://account:8788
-      ENTE_ALLOW_INSECURE_REMOTE: "1"
+      KOCHUKUNJ_INTERNAL_TOKEN: ${KOCHUKUNJ_INTERNAL_TOKEN}
+      KOCHUKUNJ_ACCOUNT_URL: http://account:8788
+      KOCHUKUNJ_ALLOW_INSECURE_REMOTE: "1"
       # Hands every phone and computer time-limited TURN credentials. Leave both empty to run without TURN.
-      ENTE_TURN_SECRET: ${ENTE_TURN_SECRET:-}
-      ENTE_TURN_URLS: ${ENTE_TURN_URLS:-}
+      KOCHUKUNJ_TURN_SECRET: ${KOCHUKUNJ_TURN_SECRET:-}
+      KOCHUKUNJ_TURN_URLS: ${KOCHUKUNJ_TURN_URLS:-}
     depends_on: [account]
     networks: [internal]
   # Relays WebRTC when a phone and the computer cannot reach each other directly (most mobile networks).
@@ -38,7 +38,7 @@ services:
     profiles: [turn]
     command: >
       -c /etc/coturn/turnserver.conf
-      --static-auth-secret=${ENTE_TURN_SECRET:?set ENTE_TURN_SECRET in .env}
+      --static-auth-secret=${KOCHUKUNJ_TURN_SECRET:?set KOCHUKUNJ_TURN_SECRET in .env}
       --realm=${TURN_DOMAIN:?set TURN_DOMAIN in .env}
       --external-ip=${TURN_PUBLIC_IP:?set TURN_PUBLIC_IP in .env}
     volumes: [./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro]

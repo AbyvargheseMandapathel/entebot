@@ -94,11 +94,11 @@ pub async fn call(rt: &Arc<Runtime>, agent_id: &str, name: &str, args: &Value) -
     if done.is_empty() { return ok("Nothing to change: those settings are already set."); }
 
     // Same gate as other tools: an "Ask first" agent needs the user's approval, and it is audited.
-    let action = ente_policy::Action {
+    let action = kochukunj_policy::Action {
         agent_id: agent_id.into(), tool: "agent.settings".into(), action: "update".into(), resource: done.join(", "), workspace: a.workspace.clone(),
-        mode: ente_policy::ExecMode::Sandbox, origin: ente_policy::Origin::Agent, risk: ente_policy::Risk::Medium,
+        mode: kochukunj_policy::ExecMode::Sandbox, origin: kochukunj_policy::Origin::Agent, risk: kochukunj_policy::Risk::Medium,
     };
-    let auto = matches!(a.access.as_str(), "full" | "ask").then_some(ente_policy::Risk::Medium);
+    let auto = matches!(a.access.as_str(), "full" | "ask").then_some(kochukunj_policy::Risk::Medium);
     if !rt.broker.authorize_tool(action, &format!("{} wants to change its settings: {}", a.name, done.join(", ")), auto).await {
         return fail("The change was not approved (declined by the user or blocked by policy).");
     }

@@ -12,9 +12,9 @@ flutter build apk      # build/app/outputs/flutter-apk/app-release.apk
 
 ## Pair
 
-1. On the computer, sign in to KochuKunj Remote: in the desktop app, Menu, then *Pair phone*. On a Linux server, run `ente signin --email EMAIL`.
-2. Show a pairing code: the same dialog on the desktop, or `ente pair` on Linux.
-3. In the app, scan the QR code or paste the `ente://pair?…` link.
+1. On the computer, sign in to KochuKunj Remote: in the desktop app, Menu, then *Pair phone*. On a Linux server, run `kochukunj signin --email EMAIL`.
+2. Show a pairing code: the same dialog on the desktop, or `kochukunj pair` on Linux.
+3. In the app, scan the QR code or paste the `kochukunj://pair?…` link.
 
 The link is end-to-end encrypted. It goes directly to the computer when it can, and otherwise through the relay; the
 app bar shows which (Direct, Relay or Server). Removing the phone on the computer unpairs it here too.

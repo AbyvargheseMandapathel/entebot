@@ -60,7 +60,7 @@ pub struct HostAuth { pub host_pub: String, pub sig: String }
 pub struct Binding { pub client: [u8; 32], pub host: [u8; 32] }
 
 fn transcript(side: Side, nonce: &[u8], ticket: &str, b: &Binding) -> Vec<u8> {
-    let mut t = b"ente-remote-auth-v1".to_vec();
+    let mut t = b"kochukunj-remote-auth-v1".to_vec();
     t.push(side as u8); // a signature for one side can never be replayed as the other
     t.extend_from_slice(nonce);
     t.extend_from_slice(&Sha256::digest(ticket.as_bytes()));

@@ -1,10 +1,10 @@
-//! `ente`: KochuKunj without a window, for Linux servers and VMs. Agents run here; you drive them from the
+//! `kochukunj`: KochuKunj without a window, for Linux servers and VMs. Agents run here; you drive them from the
 //! phone app (KochuKunj Remote) or, through an SSH tunnel, from a browser.
 //!
-//!   ente serve                 run the service (what systemd starts)
-//!   ente signin --email you@x  sign this machine in to KochuKunj Remote (asks for the emailed code)
-//!   ente pair                  show a QR code in the terminal for the phone to scan
-//!   ente status | devices | revoke <id> | signout
+//!   kochukunj serve                 run the service (what systemd starts)
+//!   kochukunj signin --email you@x  sign this machine in to KochuKunj Remote (asks for the emailed code)
+//!   kochukunj pair                  show a QR code in the terminal for the phone to scan
+//!   kochukunj status | devices | revoke <id> | signout
 //!
 //! Every command but `serve` talks to the running service over its loopback API.
 use std::{io::Write as _, path::PathBuf};
@@ -18,7 +18,7 @@ fn main() {
         _ => ("serve", args.clone()),
     };
     if let Err(e) = run(cmd, Opts(rest)) {
-        eprintln!("ente: {e:#}");
+        eprintln!("kochukunj: {e:#}");
         std::process::exit(1);
     }
 }
@@ -26,33 +26,33 @@ fn main() {
 fn run(cmd: &str, o: Opts) -> anyhow::Result<()> {
     match cmd {
         "help" | "-h" | "--help" => { print!("{}", HELP); Ok(()) }
-        "version" | "--version" => { println!("ente {}", env!("CARGO_PKG_VERSION")); Ok(()) }
+        "version" | "--version" => { println!("kochukunj {}", env!("CARGO_PKG_VERSION")); Ok(()) }
         "serve" => serve(o),
         "status" | "signin" | "pair" | "devices" | "revoke" | "signout" => {
             tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(client(cmd, o))
         }
-        other => anyhow::bail!("unknown command `{other}`. Run `ente help`."),
+        other => anyhow::bail!("unknown command `{other}`. Run `kochukunj help`."),
     }
 }
 
 const HELP: &str = "\
-ente: KochuKunj without a window, controlled from your phone.
+kochukunj: KochuKunj without a window, controlled from your phone.
 
 Usage:
-  ente serve [--bind ADDR] [--data DIR] [--web DIR]
-  ente signin --email EMAIL [--account-url URL] [--signal-url URL] [--no-wait | --code CODE]
-  ente pair [--light]       QR for the phone (--light: for terminals with a light background)
-  ente status
-  ente devices
-  ente revoke DEVICE_ID
-  ente signout
+  kochukunj serve [--bind ADDR] [--data DIR] [--web DIR]
+  kochukunj signin --email EMAIL [--account-url URL] [--signal-url URL] [--no-wait | --code CODE]
+  kochukunj pair [--light]       QR for the phone (--light: for terminals with a light background)
+  kochukunj status
+  kochukunj devices
+  kochukunj revoke DEVICE_ID
+  kochukunj signout
 
 Environment:
-  ENTE_DATA_DIR    data folder (default: $XDG_DATA_HOME/ente or ~/.local/share/ente; on Windows %LOCALAPPDATA%\\Ente\\data)
-  ENTE_BIND        listen address for `serve` (default 127.0.0.1:8787)
-  ENTE_URL         where the other commands find the service (default http://127.0.0.1:8787)
-  ENTE_MASTER_KEY  vault secret; without it one is kept in DATA/master.key (mode 0600)
-  ENTE_ACCOUNT_URL, ENTE_SIGNAL_URL  KochuKunj Remote servers
+  KOCHUKUNJ_DATA_DIR    data folder (default: $XDG_DATA_HOME/kochukunj or ~/.local/share/kochukunj; on Windows %LOCALAPPDATA%\\KochuKunj\\data)
+  KOCHUKUNJ_BIND        listen address for `serve` (default 127.0.0.1:8787)
+  KOCHUKUNJ_URL         where the other commands find the service (default http://127.0.0.1:8787)
+  KOCHUKUNJ_MASTER_KEY  vault secret; without it one is kept in DATA/master.key (mode 0600)
+  KOCHUKUNJ_ACCOUNT_URL, KOCHUKUNJ_SIGNAL_URL  KochuKunj Remote servers
 ";
 
 struct Opts(Vec<String>);
@@ -74,30 +74,30 @@ impl Opts {
 // ---------- serve ----------
 
 fn data_dir(o: &Opts) -> anyhow::Result<PathBuf> {
-    if let Some(d) = o.get("data").or_else(|| std::env::var("ENTE_DATA_DIR").ok()) { return Ok(PathBuf::from(d)); }
-    if let Some(x) = std::env::var_os("XDG_DATA_HOME").filter(|x| !x.is_empty()) { return Ok(PathBuf::from(x).join("ente")); }
-    // Windows has no HOME as a rule: keep data under %LOCALAPPDATA%\Ente, beside where the installer puts KochuKunj.
-    if cfg!(windows) { if let Some(x) = std::env::var_os("LOCALAPPDATA").filter(|x| !x.is_empty()) { return Ok(PathBuf::from(x).join("Ente").join("data")); } }
+    if let Some(d) = o.get("data").or_else(|| std::env::var("KOCHUKUNJ_DATA_DIR").ok()) { return Ok(PathBuf::from(d)); }
+    if let Some(x) = std::env::var_os("XDG_DATA_HOME").filter(|x| !x.is_empty()) { return Ok(PathBuf::from(x).join("kochukunj")); }
+    // Windows has no HOME as a rule: keep data under %LOCALAPPDATA%\KochuKunj, beside where the installer puts KochuKunj.
+    if cfg!(windows) { if let Some(x) = std::env::var_os("LOCALAPPDATA").filter(|x| !x.is_empty()) { return Ok(PathBuf::from(x).join("KochuKunj").join("data")); } }
     let home = std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME is not set; pass --data DIR"))?;
-    Ok(PathBuf::from(home).join(".local/share/ente"))
+    Ok(PathBuf::from(home).join(".local/share/kochukunj"))
 }
 
 /// The web UI, if one is installed. Without it the service still serves the phone.
 fn web_dir(o: &Opts) -> Option<PathBuf> {
-    let mut c: Vec<PathBuf> = o.get("web").or_else(|| std::env::var("ENTE_WEB_DIR").ok()).map(PathBuf::from).into_iter().collect();
+    let mut c: Vec<PathBuf> = o.get("web").or_else(|| std::env::var("KOCHUKUNJ_WEB_DIR").ok()).map(PathBuf::from).into_iter().collect();
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         c.push(dir.join("web"));
-        c.push(dir.join("../share/ente/web")); // ~/.local/bin -> ~/.local/share/ente/web (install.sh)
+        c.push(dir.join("../share/kochukunj/web")); // ~/.local/bin -> ~/.local/share/kochukunj/web (install.sh)
     }
-    c.push(PathBuf::from("/usr/share/ente/web"));
+    c.push(PathBuf::from("/usr/share/kochukunj/web"));
     c.push(PathBuf::from("web/dist"));
     c.into_iter().find(|d| d.join("index.html").exists())
 }
 
 /// A VM rarely has a desktop keyring (Secret Service), so the vault secret is kept in a file only this
-/// user can read, beside the database but separate from it. ENTE_MASTER_KEY overrides it.
+/// user can read, beside the database but separate from it. KOCHUKUNJ_MASTER_KEY overrides it.
 fn ensure_master_key(data: &std::path::Path) -> anyhow::Result<()> {
-    if std::env::var("ENTE_MASTER_KEY").is_ok_and(|k| !k.is_empty()) { return Ok(()); }
+    if std::env::var("KOCHUKUNJ_MASTER_KEY").is_ok_and(|k| !k.is_empty()) { return Ok(()); }
     let file = data.join("master.key");
     let key = match std::fs::read_to_string(&file) {
         Ok(k) if !k.trim().is_empty() => k.trim().to_string(),
@@ -112,7 +112,7 @@ fn ensure_master_key(data: &std::path::Path) -> anyhow::Result<()> {
         }
     };
     // Safe: nothing else runs yet; the async runtime is started after this.
-    unsafe { std::env::set_var("ENTE_MASTER_KEY", key) };
+    unsafe { std::env::set_var("KOCHUKUNJ_MASTER_KEY", key) };
     Ok(())
 }
 
@@ -120,19 +120,19 @@ fn serve(o: Opts) -> anyhow::Result<()> {
     let data = data_dir(&o)?;
     std::fs::create_dir_all(&data)?;
     ensure_master_key(&data)?;
-    let bind = o.get("bind").or_else(|| std::env::var("ENTE_BIND").ok()).unwrap_or_else(|| DEFAULT_BIND.into());
+    let bind = o.get("bind").or_else(|| std::env::var("KOCHUKUNJ_BIND").ok()).unwrap_or_else(|| DEFAULT_BIND.into());
     let web = web_dir(&o);
 
     tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async move {
-        let rt = entebot_server::open_runtime(&data.join("entebot.db"))?;
-        let (router, remote) = entebot_server::router_and_remote(rt.clone(), web.clone());
+        let rt = kochukunj_server::open_runtime(&data.join("kochukunj.db"))?;
+        let (router, remote) = kochukunj_server::router_and_remote(rt.clone(), web.clone());
         let listener = tokio::net::TcpListener::bind(&bind).await.map_err(|e| anyhow::anyhow!("could not listen on {bind}: {e}"))?;
         let addr = listener.local_addr()?;
         rt.set_mcp_base(format!("http://127.0.0.1:{}", addr.port()));
         rt.start_scheduler();
         remote.start(); // reconnects phones if this machine is signed in to KochuKunj Remote
 
-        println!("ente {} running", env!("CARGO_PKG_VERSION"));
+        println!("kochukunj {} running", env!("CARGO_PKG_VERSION"));
         println!("  data   {}", data.display());
         println!("  api    http://{addr}");
         match &web {
@@ -143,11 +143,11 @@ fn serve(o: Opts) -> anyhow::Result<()> {
             println!("  WARNING: listening on {addr}. The local API has no login: anyone who can reach this port controls your agents.");
             println!("           Prefer the default 127.0.0.1 and an SSH tunnel: ssh -L 8787:127.0.0.1:8787 this-vm");
         }
-        println!("Next: `ente signin --email you@example.com`, then `ente pair` and scan the code with the KochuKunj app.");
+        println!("Next: `kochukunj signin --email you@example.com`, then `kochukunj pair` and scan the code with the KochuKunj app.");
 
         tokio::select! {
-            _ = entebot_server::serve(listener, router) => {}
-            _ = shutdown() => println!("ente: stopping"),
+            _ = kochukunj_server::serve(listener, router) => {}
+            _ = shutdown() => println!("kochukunj: stopping"),
         }
         Ok(())
     })
@@ -169,13 +169,13 @@ struct Api { base: String, http: reqwest::Client }
 
 impl Api {
     fn new(o: &Opts) -> Self {
-        let base = o.get("url").or_else(|| std::env::var("ENTE_URL").ok()).unwrap_or_else(|| format!("http://{DEFAULT_BIND}"));
+        let base = o.get("url").or_else(|| std::env::var("KOCHUKUNJ_URL").ok()).unwrap_or_else(|| format!("http://{DEFAULT_BIND}"));
         Api { base: base.trim_end_matches('/').to_string(), http: reqwest::Client::new() }
     }
     async fn call(&self, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> anyhow::Result<serde_json::Value> {
         let mut req = self.http.request(method, format!("{}{path}", self.base));
         if let Some(b) = body { req = req.json(&b); }
-        let res = req.send().await.map_err(|_| anyhow::anyhow!("the KochuKunj service is not running at {} (start it with `ente serve` or `systemctl --user start ente`)", self.base))?;
+        let res = req.send().await.map_err(|_| anyhow::anyhow!("the KochuKunj service is not running at {} (start it with `kochukunj serve` or `systemctl --user start kochukunj`)", self.base))?;
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
         if !status.is_success() { anyhow::bail!("{}", if text.is_empty() { status.to_string() } else { text }); }
@@ -192,7 +192,7 @@ async fn client(cmd: &str, o: Opts) -> anyhow::Result<()> {
             let s = api.get("/api/remote/status").await?;
             let str_of = |k: &str| s.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
             println!("service     running at {}", api.base);
-            println!("remote      {}", if s["configured"] == true { "configured" } else { "not configured (set ENTE_ACCOUNT_URL and ENTE_SIGNAL_URL, or pass them to signin)" });
+            println!("remote      {}", if s["configured"] == true { "configured" } else { "not configured (set KOCHUKUNJ_ACCOUNT_URL and KOCHUKUNJ_SIGNAL_URL, or pass them to signin)" });
             println!("signed in   {}", if s["signed_in"] == true { format!("yes ({})", str_of("email")) } else { "no".into() });
             println!("vault       {}", if s["can_store"] == true { "encrypted" } else { "unavailable" });
             let link = &s["link"];
@@ -201,7 +201,7 @@ async fn client(cmd: &str, o: Opts) -> anyhow::Result<()> {
             println!("phone link  {state}{}", err.map(|e| format!(" ({e})")).unwrap_or_default());
         }
         "signin" => {
-            let email = o.get("email").ok_or_else(|| anyhow::anyhow!("usage: ente signin --email you@example.com"))?;
+            let email = o.get("email").ok_or_else(|| anyhow::anyhow!("usage: kochukunj signin --email you@example.com"))?;
             // Two steps for scripts and remote shells with no keyboard: `--no-wait` only sends the code,
             // `--code CODE` only checks it. Without either, it does both and asks for the code here.
             let given = o.get("code");
@@ -209,7 +209,7 @@ async fn client(cmd: &str, o: Opts) -> anyhow::Result<()> {
                 api.post("/api/remote/signin/start", serde_json::json!({
                     "email": email, "account_url": o.get("account-url"), "signal_url": o.get("signal-url"),
                 })).await?;
-                if o.has("no-wait") { println!("We emailed a code to {email}. Finish with: ente signin --email {email} --code CODE"); return Ok(()); }
+                if o.has("no-wait") { println!("We emailed a code to {email}. Finish with: kochukunj signin --email {email} --code CODE"); return Ok(()); }
             }
             let code = match given {
                 Some(c) => c,
@@ -222,7 +222,7 @@ async fn client(cmd: &str, o: Opts) -> anyhow::Result<()> {
                 }
             };
             api.post("/api/remote/signin/verify", serde_json::json!({"email": email, "code": code.trim()})).await?;
-            println!("Signed in. Run `ente pair` to connect your phone.");
+            println!("Signed in. Run `kochukunj pair` to connect your phone.");
         }
         "pair" => {
             let r = api.post("/api/remote/pair", serde_json::json!({})).await?;
@@ -241,7 +241,7 @@ async fn client(cmd: &str, o: Opts) -> anyhow::Result<()> {
             }
         }
         "revoke" => {
-            let id = o.positional().ok_or_else(|| anyhow::anyhow!("usage: ente revoke DEVICE_ID (see `ente devices`)"))?;
+            let id = o.positional().ok_or_else(|| anyhow::anyhow!("usage: kochukunj revoke DEVICE_ID (see `kochukunj devices`)"))?;
             api.call(reqwest::Method::DELETE, &format!("/api/remote/devices/{id}"), None).await?;
             println!("Removed {id}.");
         }

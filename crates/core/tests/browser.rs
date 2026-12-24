@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use ente_core::{browser::{handle_mcp, Browser, SingleBrowser}, provider::Provider, runtime::Runtime, store::Store};
+use kochukunj_core::{browser::{handle_mcp, Browser, SingleBrowser}, provider::Provider, runtime::Runtime, store::Store};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -10,18 +10,18 @@ impl Browser for Fake {
     async fn navigate(&self, url: &str) -> anyhow::Result<()> { self.log.lock().unwrap().push(format!("nav {url}")); Ok(()) }
     async fn eval(&self, js: &str) -> anyhow::Result<Value> {
         self.log.lock().unwrap().push("eval".into());
-        Ok(if js == "document.readyState" { json!("complete") } else if js.contains("data-ente-ref") && js.contains("click()") { json!("Clicked [3].") } else { json!("https://example.com/ | Example") })
+        Ok(if js == "document.readyState" { json!("complete") } else if js.contains("data-kochukunj-ref") && js.contains("click()") { json!("Clicked [3].") } else { json!("https://example.com/ | Example") })
     }
     async fn screenshot(&self) -> anyhow::Result<Vec<u8>> { Ok(vec![0x89, b'P', b'N', b'G']) }
     async fn show(&self) -> anyhow::Result<()> { self.log.lock().unwrap().push("show".into()); Ok(()) }
 }
 
 fn rt() -> Arc<Runtime> {
-    let dir = std::env::temp_dir().join(format!("ente-browser-test-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-browser-test-{}", uuid::Uuid::new_v4()));
     Runtime::new(Store::open(":memory:").unwrap(), Provider::from_env(), dir.join("workspaces"))
 }
 /// An agent with the browser switched on, as every agent that reaches the browser tools has.
-fn browser_agent(rt: &Runtime, name: &str, instructions: &str, backend: &str, command: &str, ws: &str) -> ente_core::Agent {
+fn browser_agent(rt: &Runtime, name: &str, instructions: &str, backend: &str, command: &str, ws: &str) -> kochukunj_core::Agent {
     let mut a = rt.store.create_agent(name, instructions, backend, command, ws).unwrap();
     a.browser = true;
     rt.store.update_agent(&a).unwrap();
@@ -35,7 +35,7 @@ async fn tools_listed_and_calls_reach_the_browser() {
     let fake = Arc::new(Fake::default());
     rt.set_browser(Arc::new(SingleBrowser(fake.clone())));
     let init = handle_mcp(&rt, "a", json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-03-26"}})).await.unwrap();
-    assert_eq!(init["result"]["serverInfo"]["name"], "ente-browser");
+    assert_eq!(init["result"]["serverInfo"]["name"], "kochukunj-browser");
     let list = handle_mcp(&rt, "a", json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await.unwrap();
     assert!(list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "browser_click"));
     assert!(handle_mcp(&rt, "a", json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await.is_none());
@@ -80,7 +80,7 @@ async fn without_a_browser_calls_fail_politely_and_agents_get_no_endpoint() {
     assert!(rt.mcp_url_for(&a).is_none(), "browser stays opt-in");
 }
 
-async fn pending_one(rt: &Arc<Runtime>, agent: &str) -> ente_core::broker::PendingPermission {
+async fn pending_one(rt: &Arc<Runtime>, agent: &str) -> kochukunj_core::broker::PendingPermission {
     for _ in 0..100 {
         if let Some(p) = rt.broker.pending(agent).into_iter().next() { return p; }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -150,7 +150,7 @@ async fn emergency_stop_blocks_browser_calls() {
 }
 
 struct PerAgent(Mutex<std::collections::HashMap<String, Arc<Fake>>>);
-impl ente_core::browser::BrowserHost for PerAgent {
+impl kochukunj_core::browser::BrowserHost for PerAgent {
     fn for_agent(&self, agent_id: &str, name: &str) -> Arc<dyn Browser> {
         self.0.lock().unwrap().entry(format!("{agent_id}/{name}")).or_default().clone()
     }
@@ -175,7 +175,7 @@ async fn each_agent_drives_its_own_browser() {
 async fn a_screenshot_is_posted_to_the_chat_so_the_user_sees_it() {
     let rt = rt();
     rt.set_browser(Arc::new(SingleBrowser(Arc::new(Fake::default()))));
-    let ws = std::env::temp_dir().join(format!("ente-shot-{}", uuid::Uuid::new_v4()));
+    let ws = std::env::temp_dir().join(format!("kochukunj-shot-{}", uuid::Uuid::new_v4()));
     let a = browser_agent(&rt, "shots", "", "opencode", "", ws.to_str().unwrap());
     let r = handle_mcp(&rt, &a.id, call("browser_screenshot", json!({}))).await.unwrap();
     assert_eq!(r["result"]["content"][0]["type"], "image");

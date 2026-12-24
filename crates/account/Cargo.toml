@@ -1,12 +1,12 @@
 [package]
-name = "ente-account"
+name = "kochukunj-account"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
 description = "KochuKunj account service: email sign-in, host directory, QR pairing, devices, ticket signing"
 
 [dependencies]
-ente-remote = { path = "../remote" }
+kochukunj-remote = { path = "../remote" }
 axum = "0.8.9"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }

@@ -1,11 +1,11 @@
 //! Memory: the agent remembers and forgets its own facts (each with a line in its chat), they reach its
 //! instructions, secrets are refused, and one agent cannot forget another's.
-use ente_core::{memory, provider::Provider, runtime::Runtime, store::Store};
+use kochukunj_core::{memory, provider::Provider, runtime::Runtime, store::Store};
 use serde_json::json;
 
 #[tokio::test]
 async fn remember_and_forget() {
-    let dir = std::env::temp_dir().join(format!("ente-mem-{}", ente_core::store::new_id()));
+    let dir = std::env::temp_dir().join(format!("kochukunj-mem-{}", kochukunj_core::store::new_id()));
     let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
     let a = rt.store.create_agent("Ada", "", "default", "", dir.join("a").to_str().unwrap()).unwrap();
     let b = rt.store.create_agent("Bob", "", "default", "", dir.join("b").to_str().unwrap()).unwrap();

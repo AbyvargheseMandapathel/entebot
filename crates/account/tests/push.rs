@@ -2,7 +2,7 @@
 //! tokens are forgotten, and that the FCM client talks to Google as documented (against a local fake).
 use axum::{Json, Router, body::{Body, to_bytes}, extract::State, http::{HeaderMap, Request, StatusCode}, routing::post};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_account::{Account, Mailer, Options, push::{Fcm, Fut, Kind, Pusher, Sent}};
+use kochukunj_account::{Account, Mailer, Options, push::{Fcm, Fut, Kind, Pusher, Sent}};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
@@ -52,7 +52,7 @@ async fn settle() { for _ in 0..20 { tokio::task::yield_now().await; } tokio::ti
 #[tokio::test]
 async fn phones_register_tokens_and_the_desktop_pushes_to_its_own_phones_only() {
     let (mail, fake) = (Arc::new(Mail::default()), Fake::default());
-    let app = ente_account::router(Account::open_with(":memory:", mail.clone(), Options { pusher: Some(Arc::new(fake.clone())), ..Default::default() }).unwrap());
+    let app = kochukunj_account::router(Account::open_with(":memory:", mail.clone(), Options { pusher: Some(Arc::new(fake.clone())), ..Default::default() }).unwrap());
     let (host_s, host, phones) = setup(&app, &mail, "me@example.com", 10).await;
     let (other_s, other_host, other_phones) = setup(&app, &mail, "you@example.com", 40).await;
 
@@ -83,7 +83,7 @@ async fn phones_register_tokens_and_the_desktop_pushes_to_its_own_phones_only() 
 #[tokio::test]
 async fn uninstalled_and_revoked_phones_get_nothing() {
     let (mail, fake) = (Arc::new(Mail::default()), Fake::default());
-    let app = ente_account::router(Account::open_with(":memory:", mail.clone(), Options { pusher: Some(Arc::new(fake.clone())), ..Default::default() }).unwrap());
+    let app = kochukunj_account::router(Account::open_with(":memory:", mail.clone(), Options { pusher: Some(Arc::new(fake.clone())), ..Default::default() }).unwrap());
     let (host_s, host, phones) = setup(&app, &mail, "me@example.com", 10).await;
     call(&app, "PUT", "/v1/push/token", Some(&phones[0].0), json!({"token": "gone-1"})).await;
     call(&app, "PUT", "/v1/push/token", Some(&phones[1].0), json!({"token": "tok-b"})).await;
@@ -100,7 +100,7 @@ async fn uninstalled_and_revoked_phones_get_nothing() {
 #[tokio::test]
 async fn without_a_pusher_the_desktop_is_told_push_is_off() {
     let mail = Arc::new(Mail::default());
-    let app = ente_account::router(Account::open(":memory:", mail.clone()).unwrap());
+    let app = kochukunj_account::router(Account::open(":memory:", mail.clone()).unwrap());
     let (host_s, host, phones) = setup(&app, &mail, "me@example.com", 10).await;
     assert_eq!(call(&app, "PUT", "/v1/push/token", Some(&phones[0].0), json!({"token": "t"})).await.0, 204, "phones can still register");
     assert_eq!(call(&app, "POST", "/v1/push", Some(&host_s), json!({"host_id": host, "kind": "reply"})).await.0, 404);
@@ -108,7 +108,7 @@ async fn without_a_pusher_the_desktop_is_told_push_is_off() {
 
 #[tokio::test]
 async fn opening_an_old_database_adds_the_token_column() {
-    let p = std::env::temp_dir().join(format!("ente-account-push-migrate-{}", std::process::id()));
+    let p = std::env::temp_dir().join(format!("kochukunj-account-push-migrate-{}", std::process::id()));
     let _ = std::fs::remove_file(&p);
     {
         let db = rusqlite::Connection::open(&p).unwrap();
@@ -151,12 +151,12 @@ async fn fcm_send(State(g): State<Arc<Google>>, h: HeaderMap, Json(v): Json<Valu
 #[tokio::test]
 async fn fcm_client_signs_in_once_and_sends_content_free_notifications() {
     let g = Arc::new(Google::default());
-    let router = Router::new().route("/token", post(google_token)).route("/v1/projects/ente-test/messages:send", post(fcm_send)).with_state(g.clone());
+    let router = Router::new().route("/token", post(google_token)).route("/v1/projects/kochukunj-test/messages:send", post(fcm_send)).with_state(g.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, router).await.unwrap() });
 
-    let sa = json!({"type": "service_account", "project_id": "ente-test", "client_email": "push@test.iam.gserviceaccount.com",
+    let sa = json!({"type": "service_account", "project_id": "kochukunj-test", "client_email": "push@test.iam.gserviceaccount.com",
         "private_key": include_str!("fixtures/test-only-rsa.pem"), "token_uri": format!("{base}/token")}).to_string();
     let fcm = Fcm::with_base(&sa, &base).unwrap();
     assert_eq!(fcm.send("phone-1".into(), Kind::Permission).await, Sent::Ok);
@@ -170,7 +170,7 @@ async fn fcm_client_signs_in_once_and_sends_content_free_notifications() {
     let m = &sends[0].1["message"];
     assert_eq!(m["data"]["kind"], "permission");
     assert_eq!(m["android"]["notification"]["title"], "Approval needed");
-    assert_eq!(m["android"]["notification"]["channel_id"], "ente_alerts");
+    assert_eq!(m["android"]["notification"]["channel_id"], "kochukunj_alerts");
     assert_eq!(sends[1].1["message"]["android"]["notification"]["tag"], "reply");
 
     assert!(Fcm::from_service_account("{}").is_err());

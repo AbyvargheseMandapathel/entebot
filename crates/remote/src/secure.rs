@@ -39,7 +39,7 @@ impl Ephemeral {
     pub fn establish(self, peer: &[u8; 32], client_pub: &[u8; 32], host_pub: &[u8; 32], is_client: bool) -> Result<Channel, SecureError> {
         let shared = self.secret.diffie_hellman(&PublicKey::from(*peer));
         if !shared.was_contributory() { return Err(SecureError::BadKey); } // low-order point
-        let mut info = b"ente-remote-e2e-v1".to_vec();
+        let mut info = b"kochukunj-remote-e2e-v1".to_vec();
         info.extend_from_slice(client_pub);
         info.extend_from_slice(host_pub);
         let mut okm = [0u8; 64];

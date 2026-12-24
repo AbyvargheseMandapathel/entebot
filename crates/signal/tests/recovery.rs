@@ -1,8 +1,8 @@
 //! What Signal does when peers vanish or the host reconnects.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use ente_account::{Account, Mailer};
-use ente_remote::ticket::TicketVerifier;
-use ente_signal::Timing;
+use kochukunj_account::{Account, Mailer};
+use kochukunj_remote::ticket::TicketVerifier;
+use kochukunj_signal::Timing;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{sync::{Arc, Mutex}, time::Duration};
@@ -19,15 +19,15 @@ struct Env { acct: String, sig: String, mail: Arc<Mail>, http: reqwest::Client, 
 async fn env() -> Env {
     let mail = Arc::new(Mail::default());
     let account = Account::open(":memory:", mail.clone()).unwrap();
-    let signal = ente_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
+    let signal = kochukunj_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
     // Short enough to test quickly, long enough that a busy CI machine (debug build, tests in parallel) never
     // stalls a live peer past the idle limit.
     signal.set_timing(Timing { ping: PING, idle: IDLE });
     let (a, s) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
     let (acct, sig) = (format!("http://{}", a.local_addr().unwrap()), format!("ws://{}/signal", s.local_addr().unwrap()));
     let acc2 = account.clone();
-    tokio::spawn(async move { let _ = axum::serve(a, ente_account::router(acc2)).await; });
-    tokio::spawn(async move { let _ = axum::serve(s, ente_signal::router(signal)).await; });
+    tokio::spawn(async move { let _ = axum::serve(a, kochukunj_account::router(acc2)).await; });
+    tokio::spawn(async move { let _ = axum::serve(s, kochukunj_signal::router(signal)).await; });
     let http = reqwest::Client::new();
     let post = |path: &str, tok: Option<&str>, body: Value| {
         let (http, url, tok) = (http.clone(), format!("{acct}{path}"), tok.map(String::from));

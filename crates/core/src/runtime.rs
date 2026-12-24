@@ -251,11 +251,11 @@ impl Runtime {
             let risk = crate::mcp::risk(tool);
             // An ACP agent at "Ask first" asks the user itself; the others leave asking to KochuKunj.
             let acp = backends::BACKENDS.iter().any(|b| b.id == agent.backend && b.protocol == "acp");
-            let auto = if agent.access == "full" || (agent.access == "ask" && acp) { ente_policy::Risk::Medium } else { ente_policy::Risk::Low };
+            let auto = if agent.access == "full" || (agent.access == "ask" && acp) { kochukunj_policy::Risk::Medium } else { kochukunj_policy::Risk::Low };
             let preview: String = args.to_string().chars().take(200).collect();
-            let action = ente_policy::Action {
+            let action = kochukunj_policy::Action {
                 agent_id: agent_id.into(), tool: format!("mcp.{}", crate::mcp::slug(&k.name)), action: real.clone(), resource: k.name.clone(),
-                workspace: agent.workspace.clone(), mode: ente_policy::ExecMode::Sandbox, origin: ente_policy::Origin::Agent, risk,
+                workspace: agent.workspace.clone(), mode: kochukunj_policy::ExecMode::Sandbox, origin: kochukunj_policy::Origin::Agent, risk,
             };
             if !self.broker.authorize_tool(action, &format!("Use {}: {} {}", k.name, real, preview), Some(auto)).await {
                 return Some(fail("This action was not approved (declined by the user or blocked by policy).".into()));
@@ -615,7 +615,7 @@ impl Runtime {
         }
         self.sync_skills(agent);
         let mcp: Vec<serde_json::Value> = self.mcp_url_for(agent).into_iter()
-            .map(|url| serde_json::json!({"type": "http", "name": "ente-browser", "url": url, "headers": []}))
+            .map(|url| serde_json::json!({"type": "http", "name": "kochukunj-browser", "url": url, "headers": []}))
             .collect();
         let driver: Arc<dyn Driver> = Arc::new(AcpClient::start_with(&cmd, &ws, resume, mcp).await?);
         self.finish_driver(agent, key, driver).await

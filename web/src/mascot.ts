@@ -14,10 +14,19 @@ export const COLORS = {
 } as const satisfies Record<string, readonly [string, string]>;
 export const EXPRESSIONS = ["happy", "grin", "wink", "sleepy", "surprised", "smug", "focus", "love", "sad", "curious"] as const;
 
+/** The characters, in the order they sit on /avatars.png: 7 per row, 256px each, bodies first and then heads (made by web/art/build-avatars.py). */
+export const PEOPLE = [
+  "KochuKunj", "Moosakka", "Chettan", "Chechi", "Ammachi", "Appooppan", "Monu",
+  "Molu", "Maveli", "Kochunni", "Unniyarcha", "Aashaan", "Pappan", "Dasan",
+  "Vijayan", "Ramanan", "Georgekutty", "Sethu", "Balan", "Clara", "Ganga",
+] as const;
+const SHEET = { url: "/avatars.png", cols: 7, cell: 256 };
+
+export type Person = (typeof PEOPLE)[number];
 export type Shape = (typeof SHAPES)[number];
 export type ColorId = keyof typeof COLORS;
 export type Expression = (typeof EXPRESSIONS)[number];
-export interface Avatar { shape: Shape; color: ColorId; expression: Expression }
+export interface Avatar { shape: Shape; color: ColorId; expression: Expression; /** Drawn instead of the mascot when set. */ person?: Person }
 
 const NS = "http://www.w3.org/2000/svg";
 const INK = "#16201c";
@@ -49,6 +58,7 @@ export function parseAvatar(saved: string, name: string): Avatar {
       shape: (SHAPES as readonly unknown[]).includes(o.shape) ? (o.shape as Shape) : seed.shape,
       color: typeof o.color === "string" && o.color in COLORS ? (o.color as ColorId) : seed.color,
       expression: (EXPRESSIONS as readonly unknown[]).includes(o.expression) ? (o.expression as Expression) : seed.expression,
+      ...((PEOPLE as readonly unknown[]).includes(o.person) ? { person: o.person as Person } : {}),
     };
   } catch {
     return seed;
@@ -168,7 +178,7 @@ function face(expr: Expression, [ax, ay]: [number, number]): SVGElement {
       mouth.append(el("path", { d: `M${ax - 4} ${my + 1} h8`, ...stroke }));
       break;
   }
-  return el("g", {}, eyes, mouth);
+  return el("g", { class: "faceg" }, eyes, mouth);
 }
 
 let uid = 0;
@@ -192,8 +202,30 @@ addEventListener("pointermove", (e) => {
   });
 }, { passive: true });
 
-/** Draw a puffy 3D-style mascot. `working` makes it look focused and bob while its agent is busy. */
+/** One character: its body and head from the sheet, with live eyes so it blinks, looks around and turns its head. */
+function person(p: Person, size: number, working: boolean): SVGSVGElement {
+  const { url, cols, cell } = SHEET, i = PEOPLE.indexOf(p), rows = Math.ceil(PEOPLE.length / cols);
+  const id = `mp${uid++}`;
+  const layer = (row: number) =>
+    el("svg", { x: 4, y: 4, width: 92, height: 92, viewBox: `${(i % cols) * cell} ${row * cell} ${cell} ${cell}`, overflow: "hidden" },
+      el("image", { href: url, width: cols * cell, height: 2 * rows * cell }));
+  const row = Math.floor(i / cols);
+  // Every face shares one layout; the Kathakali make-up sits a touch lower.
+  const [ey, r] = p === "Aashaan" ? [47.9, 2.45] : [46.6, 2.3];
+  const eye = (x: number) => el("circle", { cx: x, cy: ey, r, fill: INK, class: "pupil" });
+  const head = el("g", { class: "headg" }, layer(row + rows), el("g", { class: "eyes" }, eye(42), eye(58)));
+  const svg = el("svg", { viewBox: "0 0 100 100", width: size, height: size, role: "img", "aria-hidden": "true" },
+    el("defs", {}, el("clipPath", { id }, el("circle", { cx: 50, cy: 50, r: 46 }))),
+    el("g", { class: "bodyg" }, layer(row), el("g", { "clip-path": `url(#${id})` }, head)));
+  svg.setAttribute("class", `mascot person${working ? " work" : ""}`);
+  svg.style.setProperty("--d", `${(-Math.random() * 6).toFixed(2)}s`);
+  alive.add(svg);
+  return svg;
+}
+
+/** Draw an agent's face: its character if it has one, otherwise a puffy 3D-style mascot. `working` makes it look focused and bob while its agent is busy. */
 export function mascot(a: Avatar, size: number, opts: { working?: boolean } = {}): SVGSVGElement {
+  if (a.person) return person(a.person, size, !!opts.working);
   const id = `mg${uid++}`;
   const [c1, c2] = COLORS[a.color];
   const stop = (o: number, c: string, op = 1) => el("stop", { offset: o, "stop-color": c, "stop-opacity": op });

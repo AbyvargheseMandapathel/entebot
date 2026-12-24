@@ -12,21 +12,21 @@
 # Needs the Instabox CLI signed in (`npx instabox@latest sh`, or INSTABOX_API_KEY set for no browser).
 # Options (after `sh -s --` when piped):
 #   --email EMAIL        your KochuKunj Remote account (required unless --remove)
-#   --account-url URL    your account server  (or ENTE_ACCOUNT_URL)
-#   --signal-url URL     your Signal server   (or ENTE_SIGNAL_URL)
-#   --name NAME          machine name (default ente)
+#   --account-url URL    your account server  (or KOCHUKUNJ_ACCOUNT_URL)
+#   --signal-url URL     your Signal server   (or KOCHUKUNJ_SIGNAL_URL)
+#   --name NAME          machine name (default kochukunj)
 #   --version vX.Y.Z     KochuKunj release to install (default latest)
 #   --pair               only show a new pairing QR code for an existing machine
 #   --remove             delete the machine
 set -eu
 
-NAME=ente
+NAME=kochukunj
 VERSION=latest
 EMAIL=""
-ACCOUNT_URL="${ENTE_ACCOUNT_URL:-}"
-SIGNAL_URL="${ENTE_SIGNAL_URL:-}"
+ACCOUNT_URL="${KOCHUKUNJ_ACCOUNT_URL:-}"
+SIGNAL_URL="${KOCHUKUNJ_SIGNAL_URL:-}"
 MODE=deploy
-REPO="${ENTE_REPO:-AbyvargheseMandapathel/entebot}"
+REPO="${KOCHUKUNJ_REPO:-AbyvargheseMandapathel/entebot}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --email) EMAIL="$2"; shift 2 ;;
@@ -46,12 +46,12 @@ die() { printf 'deploy-instabox.sh: %s\n' "$*" >&2; exit 1; }
 if command -v instabox >/dev/null 2>&1; then IB="instabox"
 elif command -v npx >/dev/null 2>&1; then IB="npx -y instabox@latest"
 else die "the Instabox CLI is needed: npm install -g instabox (Node.js), then sign in: npx instabox@latest sh"; fi
-ENTE='$HOME/.local/bin/ente'
+KOCHUKUNJ='$HOME/.local/bin/kochukunj'
 on_box() { $IB exec "$NAME" -- sh -lc "$1"; }
 
 pair() {
   say "Pairing code for your phone (open the KochuKunj app → Pair, and scan it):"
-  on_box "$ENTE pair --light"
+  on_box "$KOCHUKUNJ pair --light"
 }
 
 case "$MODE" in
@@ -68,17 +68,17 @@ trap 'rm -f "$SETUP"' EXIT
 cat > "$SETUP" <<SETUPFILE
 #!/bin/sh
 set -eu
-mkdir -p "\$HOME/.config/ente"
-printf 'ENTE_ACCOUNT_URL=%s\nENTE_SIGNAL_URL=%s\n' '$ACCOUNT_URL' '$SIGNAL_URL' > "\$HOME/.config/ente/env"
-chmod 600 "\$HOME/.config/ente/env"
-curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | ENTE_REPO=$REPO sh -s -- --version $VERSION
+mkdir -p "\$HOME/.config/kochukunj"
+printf 'KOCHUKUNJ_ACCOUNT_URL=%s\nKOCHUKUNJ_SIGNAL_URL=%s\n' '$ACCOUNT_URL' '$SIGNAL_URL' > "\$HOME/.config/kochukunj/env"
+chmod 600 "\$HOME/.config/kochukunj/env"
+curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | KOCHUKUNJ_REPO=$REPO sh -s -- --version $VERSION
 # Keep the user service running without a login session, and after the machine restarts.
 sudo loginctl enable-linger "\$(id -un)" 2>/dev/null || true
 if ! curl -fsS http://127.0.0.1:8787/api/agents >/dev/null 2>&1; then
   # No systemd user session here: run it in the background, and again at every boot.
-  set -a; . "\$HOME/.config/ente/env"; set +a
-  nohup "\$HOME/.local/bin/ente" serve >"\$HOME/ente.log" 2>&1 &
-  (crontab -l 2>/dev/null; echo "@reboot set -a; . \$HOME/.config/ente/env; \$HOME/.local/bin/ente serve >>\$HOME/ente.log 2>&1") | crontab - 2>/dev/null || true
+  set -a; . "\$HOME/.config/kochukunj/env"; set +a
+  nohup "\$HOME/.local/bin/kochukunj" serve >"\$HOME/kochukunj.log" 2>&1 &
+  (crontab -l 2>/dev/null; echo "@reboot set -a; . \$HOME/.config/kochukunj/env; \$HOME/.local/bin/kochukunj serve >>\$HOME/kochukunj.log 2>&1") | crontab - 2>/dev/null || true
 fi
 SETUPFILE
 
@@ -88,15 +88,15 @@ $IB create --name "$NAME" --setup-file "$SETUP"
 say "Waiting for KochuKunj to start on the machine"
 i=0
 until on_box "curl -fsS http://127.0.0.1:8787/api/agents" >/dev/null 2>&1; do
-  i=$((i + 1)); [ "$i" -ge 30 ] && die "KochuKunj did not start. Its log: $IB exec $NAME -- sh -lc 'cat ~/ente.log; journalctl --user -u ente -n 50'"
+  i=$((i + 1)); [ "$i" -ge 30 ] && die "KochuKunj did not start. Its log: $IB exec $NAME -- sh -lc 'cat ~/kochukunj.log; journalctl --user -u kochukunj -n 50'"
   sleep 2
 done
 
 say "Signing the machine in to KochuKunj Remote as $EMAIL"
-on_box "$ENTE signin --email '$EMAIL' --account-url '$ACCOUNT_URL' --signal-url '$SIGNAL_URL' --no-wait"
+on_box "$KOCHUKUNJ signin --email '$EMAIL' --account-url '$ACCOUNT_URL' --signal-url '$SIGNAL_URL' --no-wait"
 printf 'Code from the email: '
 read -r CODE </dev/tty || die "no code typed"
-on_box "$ENTE signin --email '$EMAIL' --code '$CODE'"
+on_box "$KOCHUKUNJ signin --email '$EMAIL' --code '$CODE'"
 
 pair
 

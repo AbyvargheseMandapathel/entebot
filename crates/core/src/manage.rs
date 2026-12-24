@@ -43,9 +43,9 @@ pub fn tools() -> Vec<Value> {
 
 /// Always the user's call: `None` means no access level approves it automatically.
 async fn approve(rt: &Arc<Runtime>, from: &crate::Agent, action: &str, what: &str) -> bool {
-    let a = ente_policy::Action {
+    let a = kochukunj_policy::Action {
         agent_id: from.id.clone(), tool: format!("agent.{action}"), action: "invoke".into(), resource: what.into(), workspace: from.workspace.clone(),
-        mode: ente_policy::ExecMode::Sandbox, origin: ente_policy::Origin::Agent, risk: ente_policy::Risk::High,
+        mode: kochukunj_policy::ExecMode::Sandbox, origin: kochukunj_policy::Origin::Agent, risk: kochukunj_policy::Risk::High,
     };
     rt.broker.authorize_tool(a, &format!("{} wants to {what}", from.name), None).await
 }
