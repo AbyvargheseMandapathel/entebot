@@ -43,6 +43,10 @@ pub struct Runtime {
     inbox: std::sync::Mutex<HashMap<String, std::collections::VecDeque<String>>>,
     /// Per agent, aligned with `inbox`: Some when the message is a task another agent handed over.
     marks: std::sync::Mutex<HashMap<String, std::collections::VecDeque<Option<Handoff>>>>,
+    /// Beside each queued message: the scheduled-task run it belongs to, if any (for run history).
+    run_tags: std::sync::Mutex<HashMap<String, std::collections::VecDeque<Option<String>>>>,
+    /// (agent, day start) pairs where the user chose to keep going past a budget that asks.
+    budget_ok: std::sync::Mutex<std::collections::HashSet<(String, i64)>>,
     /// The handoff chain an agent is serving right now (empty for the user's own messages).
     serving: std::sync::Mutex<HashMap<String, Vec<String>>>,
     /// Agents whose next turn runs without a provider session (after an edit): it gets the conversation as context.
@@ -86,6 +90,8 @@ impl Runtime {
             mcp_tokens: Default::default(),
             inbox: Default::default(),
             marks: Default::default(),
+            run_tags: Default::default(),
+            budget_ok: Default::default(),
             serving: Default::default(),
             rehydrate: Default::default(),
             busy: Default::default(),
@@ -284,10 +290,15 @@ impl Runtime {
     async fn send_as(self: &Arc<Self>, agent_id: &str, shown: &str, actual: &str) -> anyhow::Result<()> { self.send_marked(agent_id, shown, actual, None).await }
 
     pub(crate) async fn send_marked(self: &Arc<Self>, agent_id: &str, shown: &str, actual: &str, mark: Option<Handoff>) -> anyhow::Result<()> {
+        self.enqueue(agent_id, shown, actual, mark, None).await
+    }
+
+    async fn enqueue(self: &Arc<Self>, agent_id: &str, shown: &str, actual: &str, mark: Option<Handoff>, run: Option<String>) -> anyhow::Result<()> {
         self.broker.clear_untrusted(agent_id); // the user is steering again
         let m = self.store.add_message(agent_id, "user", shown)?;
         self.inbox.lock().unwrap().entry(agent_id.to_string()).or_default().push_back(actual.to_string());
         self.marks.lock().unwrap().entry(agent_id.to_string()).or_default().push_back(mark);
+        self.run_tags.lock().unwrap().entry(agent_id.to_string()).or_default().push_back(run);
         let _ = self.events.send(Event::Message(m));
         let mut qs = self.queues.lock().await;
         let tx = qs.entry(agent_id.to_string()).or_insert_with(|| self.spawn_worker(agent_id.to_string()));
@@ -298,6 +309,7 @@ impl Runtime {
     /// Check for due tasks every 5 seconds while the app is open. A task that came due while the app was closed
     /// runs once when it starts.
     pub fn start_scheduler(self: &Arc<Self>) {
+        self.store.close_stale_runs();
         let rt = self.clone();
         tokio::spawn(async move {
             loop {
@@ -330,10 +342,15 @@ impl Runtime {
         let once = t.schedule.starts_with("once:");
         let next = crate::schedule::next_run(&t.schedule, t.tz, now).unwrap_or(now + 86_400_000);
         let names = crate::schedule::placeholders(&t.prompt);
+        let run_id = format!("r{:x}{:x}", now, rand_u16());
+        let run = crate::store::Run { id: run_id.clone(), task_id: t.id.clone(), task_name: t.name.clone(), agent_id: t.agent_id.clone(),
+            started: now, finished: 0, status: "running".into(), input: 0, output: 0, cost: None };
+        let _ = self.store.add_run(&run);
         let result = match crate::schedule::resolve(&t.prompt, |n| self.store.get_vault(n)) {
             Err(missing) => Err(anyhow::anyhow!("the secret `{missing}` is not in the vault")),
-            Ok(actual) => self.send_as(&t.agent_id, &t.prompt, &actual).await,
+            Ok(actual) => self.enqueue(&t.agent_id, &t.prompt, &actual, None, Some(run_id.clone())).await,
         };
+        if let Err(e) = &result { let _ = self.store.finish_run(&run_id, crate::store::now_ms(), &e.to_string(), 0, 0, None); }
         // Names only: the audit log never sees a value.
         self.broker.audit_note("task_run", serde_json::json!({"task": t.name, "agent": t.agent_id, "secrets": names, "ok": result.is_ok()}));
         let status = match &result { Ok(()) => "ok".to_string(), Err(e) => e.to_string() };
@@ -364,6 +381,31 @@ impl Runtime {
         Ok(m)
     }
 
+    /// Before a turn: has this agent reached a daily budget? "stop" refuses the turn; "ask" asks the user
+    /// once per day (a permission request, so the phone is notified too).
+    async fn check_budget(&self, agent_id: &str) -> anyhow::Result<()> {
+        let now = crate::store::now_ms();
+        let Some((b, spent)) = crate::budget::reached(&self.store, agent_id, now) else { return Ok(()) };
+        let tz = crate::budget::load(&self.store).tz;
+        let day = (agent_id.to_string(), crate::budget::day_start(now, tz));
+        if self.budget_ok.lock().unwrap().contains(&day) { return Ok(()); }
+        let whose = if b.agent.is_some() { "this agent's" } else { "the all-agents" };
+        let line = format!("Budget reached: ${spent:.2} spent today against {whose} limit of ${:.2} a day", b.daily);
+        self.broker.audit_note("budget_reached", serde_json::json!({"agent": agent_id, "spent": spent, "daily": b.daily, "action": b.action}));
+        if b.action == "ask" {
+            let opts = vec![
+                crate::broker::PermissionOption { id: "allow".into(), name: "Keep going today".into(), kind: "allow_once".into() },
+                crate::broker::PermissionOption { id: "reject".into(), name: "Stop".into(), kind: "reject_once".into() },
+            ];
+            // A real question even for agents with full access: "ask" access level makes the policy park it.
+            if self.broker.request(agent_id, "ask", &format!("{line}. Keep going?"), opts).await.as_deref() == Some("allow") {
+                self.budget_ok.lock().unwrap().insert(day);
+                return Ok(());
+            }
+        }
+        anyhow::bail!("{line}. Raise or remove the limit in Budgets to continue.")
+    }
+
     fn spawn_worker(self: &Arc<Self>, agent_id: String) -> mpsc::UnboundedSender<()> {
         let (tx, mut rx) = mpsc::unbounded_channel::<()>();
         let rt = self.clone();
@@ -373,10 +415,20 @@ impl Runtime {
                 let _ = rt.events.send(Event::Thinking { agent_id: agent_id.clone(), on: true });
                 rt.busy.lock().unwrap().insert(agent_id.clone());
                 let mark = rt.marks.lock().unwrap().get_mut(&agent_id).and_then(|q| q.pop_front()).flatten();
+                let run = rt.run_tags.lock().unwrap().get_mut(&agent_id).and_then(|q| q.pop_front()).flatten();
+                let started = crate::store::now_ms();
                 match &mark { Some(h) => { rt.serving.lock().unwrap().insert(agent_id.clone(), h.chain.clone()); } None => { rt.serving.lock().unwrap().remove(&agent_id); } }
                 let team = mark.as_ref().and_then(|h| h.team.clone());
                 if let Some(t) = &team { rt.team_turn(&agent_id, t, true); }
                 let res = rt.turn(&agent_id).await;
+                if let Some(run) = &run {
+                    // The run's tokens and cost: every model call this agent made during the turn (fallbacks too).
+                    let calls: Vec<_> = rt.store.usage_since(started).into_iter().filter(|u| u.agent_id == agent_id).collect();
+                    let cost = calls.iter().filter_map(|u| u.cost).fold(None, |a: Option<f64>, c| Some(a.unwrap_or(0.0) + c));
+                    let status = match &res { Ok(()) => "ok".to_string(), Err(e) => e.to_string() };
+                    let _ = rt.store.finish_run(run, crate::store::now_ms(), &status,
+                        calls.iter().map(|u| u.input + u.cached + u.cache_write).sum(), calls.iter().map(|u| u.output).sum(), cost);
+                }
                 rt.busy.lock().unwrap().remove(&agent_id);
                 rt.serving.lock().unwrap().remove(&agent_id);
                 if let Some(t) = &team { rt.team_turn(&agent_id, t, false); }
@@ -594,6 +646,7 @@ impl Runtime {
 
     async fn turn(&self, agent_id: &str) -> anyhow::Result<()> {
         let mut agent = self.store.agent(agent_id)?.ok_or_else(|| anyhow::anyhow!("agent not found"))?;
+        self.check_budget(agent_id).await?;
         self.ensure_workspace(&mut agent)?;
         // The provider session holds the conversation, so send only this turn's message: the oldest queued
         // one (first in, first out). After a restart the queue is empty: use the last user message.
@@ -722,3 +775,5 @@ impl Runtime {
         Ok(reply)
     }
 }
+
+fn rand_u16() -> u16 { (uuid::Uuid::new_v4().as_u128() & 0xffff) as u16 }

@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { AuditDialog } from "./audit-dialog";
 import { RulesDialog } from "./rules-dialog";
+import { RunsDialog } from "./runs-dialog";
+import { BudgetsDialog } from "./budgets-dialog";
 import { ConnectorsDialog } from "./connectors-dialog";
 import { SkillsDialog } from "./skills-dialog";
 import { UsageDialog } from "./usage-dialog";
@@ -21,14 +23,16 @@ import { Sidebar } from "./sidebar";
 
 /** React islands: the rest of the app is plain TypeScript, so screens move over one at a time.
  *  They open through these functions and share nothing else with it. */
-type Open = { keys: boolean; tasks: boolean; audit: boolean; rules: boolean; update: boolean; remote: boolean; connectors: boolean; skills: boolean; usage: boolean; pages: boolean; page: string; team: Agent | null | undefined };
-let state: Open = { keys: false, tasks: false, audit: false, rules: false, update: false, remote: false, connectors: false, skills: false, usage: false, pages: false, page: "", team: undefined };
+type Open = { keys: boolean; tasks: boolean; audit: boolean; rules: boolean; runs: boolean; budgets: boolean; update: boolean; remote: boolean; connectors: boolean; skills: boolean; usage: boolean; pages: boolean; page: string; team: Agent | null | undefined };
+let state: Open = { keys: false, tasks: false, audit: false, rules: false, runs: false, budgets: false, update: false, remote: false, connectors: false, skills: false, usage: false, pages: false, page: "", team: undefined };
 const subs = new Set<() => void>();
 const set = (p: Partial<Open>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
 export const openKeys = () => set({ keys: true });
 export const openTasks = () => set({ tasks: true });
 export const openAudit = () => set({ audit: true });
 export const openRules = () => set({ rules: true });
+export const openRuns = () => set({ runs: true });
+export const openBudgets = () => set({ budgets: true });
 export const openUpdate = () => set({ update: true });
 export const openRemote = () => set({ remote: true });
 export const openConnectors = () => set({ connectors: true });
@@ -50,6 +54,8 @@ function App() {
       <TasksDialog open={s.tasks} onOpenChange={(tasks) => set({ tasks })} />
       <AuditDialog open={s.audit} onOpenChange={(audit) => set({ audit })} />
       <RulesDialog open={s.rules} onOpenChange={(rules) => set({ rules })} />
+      <RunsDialog open={s.runs} onOpenChange={(runs) => set({ runs })} />
+      <BudgetsDialog open={s.budgets} onOpenChange={(budgets) => set({ budgets })} />
       <RemoteDialog open={s.remote} onOpenChange={(remote) => set({ remote })} />
       <UpdateDialog open={s.update} onOpenChange={(update) => set({ update })} />
       <ConnectorsDialog open={s.connectors} onOpenChange={(connectors) => set({ connectors })} />

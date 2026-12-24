@@ -1,13 +1,13 @@
 import * as CM from "@radix-ui/react-context-menu";
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { Activity, BadgeCheck, BarChart3, CalendarClock, ChevronDown, Copy, FileText, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Search, Settings2, ShieldCheck, Smartphone, Sparkles, Square, Trash2, Users, X } from "lucide-react";
+import { Activity, BadgeCheck, BarChart3, History, Wallet, CalendarClock, ChevronDown, Copy, FileText, FolderInput, FolderPlus, KeyRound, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Search, Settings2, ShieldCheck, Smartphone, Sparkles, Square, Trash2, Users, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Agent } from "../types";
 import { cn } from "./cn";
 import { Button } from "./components/button";
 import { ConfirmDialog, NameDialog } from "./components/prompts";
-import { openAudit, openRules, openConnectors, openKeys, openRemote, openPages, openSettings, openSkills, openTasks, openTeam, openUpdate, openUsage } from "./mount";
+import { openAudit, openRules, openRuns, openBudgets, openConnectors, openKeys, openRemote, openPages, openSettings, openSkills, openTasks, openTeam, openUpdate, openUsage } from "./mount";
 import { AgentFace } from "./team";
 import { markSeen, getPrefs, setGroup, setPrefs, toggleCollapsed, togglePin, usePrefs } from "./prefs";
 import { actions, getState, openPanel, useUi } from "./store";
@@ -239,7 +239,9 @@ export function Sidebar() {
           <Entry icon={<Plug size={16} />} tint="bg-sky-400/15 text-sky-400" title="Connectors" sub="MCP servers that add tools" onSelect={openConnectors} />
           <Entry icon={<Sparkles size={16} />} tint="bg-violet-400/15 text-violet-400" title="Skills and instructions" sub="Know-how and rules for every agent" onSelect={openSkills} />
           <Entry icon={<CalendarClock size={16} />} tint="bg-emerald-400/15 text-emerald-400" title="Scheduled tasks" sub="Prompts that run on a schedule" onSelect={openTasks} />
+          <Entry icon={<History size={16} />} tint="bg-indigo-400/15 text-indigo-400" title="Run history" sub="Each scheduled run, its status and cost" onSelect={openRuns} />
           <Entry icon={<BarChart3 size={16} />} tint="bg-blue-400/15 text-blue-400" title="Usage" sub="Tokens and calls by agent and model" onSelect={openUsage} />
+          <Entry icon={<Wallet size={16} />} tint="bg-yellow-400/15 text-yellow-500" title="Budgets" sub="Daily spending limits" onSelect={openBudgets} />
           <DM.Separator className={sep} />
           <Heading>Devices and safety</Heading>
           <Entry icon={<Smartphone size={16} />} tint="bg-pink-400/15 text-pink-400" title="Pair phone" sub="Use your agents from Android" onSelect={openRemote} />

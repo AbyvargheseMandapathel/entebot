@@ -3,6 +3,17 @@ use crate::{Agent, Message};
 use rusqlite::{params, Connection};
 use std::sync::Mutex;
 
+/// One run of a scheduled task: when, how it went, and the tokens and cost of its turn.
+#[derive(Clone, Debug, serde::Serialize, PartialEq)]
+pub struct Run {
+    pub id: String, pub task_id: String, pub task_name: String, pub agent_id: String,
+    /// ms since the epoch; `finished` is 0 while the run is queued or working.
+    pub started: i64, pub finished: i64,
+    /// "running", "ok" or the error.
+    pub status: String,
+    pub input: u64, pub output: u64, pub cost: Option<f64>,
+}
+
 /// A prompt an agent runs on a schedule. The prompt may hold `{{secret:NAME}}` placeholders, never values.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Task {
@@ -97,6 +108,11 @@ impl Store {
                backend TEXT NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL,
                cost REAL, ms INTEGER NOT NULL, ok INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
+             CREATE TABLE IF NOT EXISTS runs(
+               id TEXT PRIMARY KEY, task_id TEXT NOT NULL, task_name TEXT NOT NULL, agent_id TEXT NOT NULL,
+               started INTEGER NOT NULL, finished INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
+               input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, cost REAL);
+             CREATE INDEX IF NOT EXISTS runs_started ON runs(started);
              CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
              CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;",
         )?;
@@ -264,6 +280,29 @@ impl Store {
         self.0.lock().unwrap().execute("UPDATE tasks SET last_run=?2, next_run=?3, last_status=?4 WHERE id=?1", params![id, ran, next_run, status])?;
         Ok(())
     }
+    pub fn add_run(&self, r: &Run) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO runs(id,task_id,task_name,agent_id,started,finished,status,input,output,cost) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![r.id, r.task_id, r.task_name, r.agent_id, r.started, r.finished, r.status, r.input as i64, r.output as i64, r.cost])?;
+        Ok(())
+    }
+    pub fn finish_run(&self, id: &str, finished: i64, status: &str, input: u64, output: u64, cost: Option<f64>) -> anyhow::Result<()> {
+        self.0.lock().unwrap().execute("UPDATE runs SET finished=?2, status=?3, input=?4, output=?5, cost=?6 WHERE id=?1",
+            params![id, finished, status, input as i64, output as i64, cost])?;
+        Ok(())
+    }
+    /// The newest runs first, at most `limit`.
+    pub fn runs(&self, limit: usize) -> Vec<Run> {
+        let c = self.0.lock().unwrap();
+        let Ok(mut s) = c.prepare("SELECT id,task_id,task_name,agent_id,started,finished,status,input,output,cost FROM runs ORDER BY started DESC LIMIT ?1") else { return vec![] };
+        s.query_map([limit as i64], |r| Ok(Run { id: r.get(0)?, task_id: r.get(1)?, task_name: r.get(2)?, agent_id: r.get(3)?, started: r.get(4)?, finished: r.get(5)?,
+            status: r.get(6)?, input: r.get::<_, i64>(7)? as u64, output: r.get::<_, i64>(8)? as u64, cost: r.get(9)? }))
+            .map(|i| i.flatten().collect()).unwrap_or_default()
+    }
+    /// A run left "running" when the app closed never finished.
+    pub fn close_stale_runs(&self) {
+        let _ = self.0.lock().unwrap().execute("UPDATE runs SET status='interrupted: the app closed', finished=started WHERE finished=0", []);
+    }
     pub fn delete_task(&self, id: &str) -> anyhow::Result<()> {
         self.0.lock().unwrap().execute("DELETE FROM tasks WHERE id=?1", params![id])?;
         Ok(())
@@ -341,6 +380,7 @@ impl Store {
         tx.execute("DELETE FROM messages WHERE agent_id=?1", params![id])?;
         tx.execute("DELETE FROM events WHERE agent_id=?1", params![id])?;
         tx.execute("DELETE FROM tasks WHERE agent_id=?1", params![id])?;
+        tx.execute("DELETE FROM runs WHERE agent_id=?1", params![id])?;
         tx.execute("DELETE FROM memories WHERE agent_id=?1", params![id])?;
         tx.execute("DELETE FROM agents WHERE id=?1", params![id])?;
         tx.commit()?;

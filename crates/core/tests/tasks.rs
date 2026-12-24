@@ -93,3 +93,41 @@ async fn an_at_mention_pings_that_agent_and_shows_its_answer_here() {
     assert_eq!(rt.store.messages(&me.id, 10).unwrap().len(), 2, "my own agent did not answer; only the user message and the pinged answer");
     assert!(rt.store.messages(&other.id, 10).unwrap()[0].text.starts_with("[Task from me]"));
 }
+
+#[tokio::test]
+async fn each_run_is_kept_in_run_history() {
+    let dir = std::env::temp_dir().join(format!("ente-task-runs-{}", std::process::id()));
+    let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
+    let a = rt.store.create_agent("t", "", "default", "", dir.to_str().unwrap()).unwrap();
+    rt.store.add_task(&task(&a.id, "hello")).unwrap();
+    let mut rx = rt.events.subscribe();
+    rt.run_task("t1").await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop { if let Event::Thinking { on: false, .. } = rx.recv().await.unwrap() { return; } }
+    }).await.expect("the turn ends");
+    let runs = rt.store.runs(10);
+    assert_eq!(runs.len(), 1);
+    assert_eq!((runs[0].task_name.as_str(), runs[0].status.as_str()), ("morning", "ok"));
+    assert!(runs[0].finished >= runs[0].started && runs[0].finished > 0);
+    // A missing secret is a failed run too.
+    rt.store.add_task(&Task { id: "t2".into(), ..task(&a.id, "use {{secret:nope}}") }).unwrap();
+    assert!(rt.run_task("t2").await.is_err());
+    assert!(rt.store.runs(10).iter().any(|r| r.task_id == "t2" && r.status.contains("nope") && r.finished > 0));
+}
+
+#[tokio::test]
+async fn a_budget_that_stops_refuses_the_turn() {
+    let dir = std::env::temp_dir().join(format!("ente-budget-{}", std::process::id()));
+    let rt = Runtime::new(Store::open(":memory:").unwrap(), Provider::Echo, dir.clone());
+    let a = rt.store.create_agent("t", "", "default", "", dir.to_str().unwrap()).unwrap();
+    rt.store.add_usage(&ente_core::store::UsageRow { ts: ente_core::store::now_ms(), agent_id: a.id.clone(), backend: "b".into(), model: "m".into(),
+        input: 1, cached: 0, cache_write: 0, output: 1, cost: Some(2.0), priced: true, reported: true, ms: 1, ok: true, skills: vec![] }).unwrap();
+    ente_core::budget::save(&rt.store, &ente_core::budget::Settings { budgets: vec![ente_core::budget::Budget { agent: Some(a.id.clone()), daily: 1.0, action: "stop".into() }], tz: 0 }).unwrap();
+    let mut rx = rt.events.subscribe();
+    rt.send(&a.id, "hi").await.unwrap();
+    let err = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop { if let Event::Error { error, .. } = rx.recv().await.unwrap() { return error; } }
+    }).await.expect("an error");
+    assert!(err.starts_with("Budget reached: $2.00"), "{err}");
+    assert!(!rt.store.messages(&a.id, 10).unwrap().iter().any(|m| m.role == "assistant"), "no reply");
+}

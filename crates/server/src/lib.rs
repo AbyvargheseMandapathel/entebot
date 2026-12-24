@@ -395,6 +395,8 @@ pub fn router_and_remote(rt: App, web_dir: Option<std::path::PathBuf>) -> (Route
         .route("/api/agents/{id}", axum::routing::patch(edit_agent).delete(delete_agent))
         .route("/api/reset", axum::routing::post(reset_all))
         .route("/api/approval-rules", get(get_rules).put(put_rules))
+        .route("/api/runs", get(list_runs))
+        .route("/api/budgets", get(get_budgets).put(put_budgets))
         .route("/api/update-check", get(update_check))
         .route("/api/agents/{id}/messages", get(history).post(send))
         .route("/api/agents/{id}/messages/{mid}/resend", axum::routing::post(resend))
@@ -500,6 +502,21 @@ async fn get_rules(State(rt): State<App>) -> impl IntoResponse { Json(rt.broker.
 async fn put_rules(State(rt): State<App>, Json(rules): Json<Vec<ente_core::broker::ApprovalRule>>) -> Res<impl IntoResponse> {
     rt.broker.set_rules(&rules).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(rules))
+}
+
+/// Scheduled-task runs, newest first.
+async fn list_runs(State(rt): State<App>) -> impl IntoResponse { Json(rt.store.runs(500)) }
+/// The budgets, with what each has spent today.
+async fn get_budgets(State(rt): State<App>) -> impl IntoResponse {
+    let s = ente_core::budget::load(&rt.store);
+    let now = ente_core::store::now_ms();
+    let spent: Vec<f64> = s.budgets.iter().map(|b| ente_core::budget::spent_today(&rt.store, b.agent.as_deref(), s.tz, now)).collect();
+    Json(serde_json::json!({"budgets": s.budgets, "tz": s.tz, "spent": spent}))
+}
+async fn put_budgets(State(rt): State<App>, Json(s): Json<ente_core::budget::Settings>) -> Res<impl IntoResponse> {
+    ente_core::budget::save(&rt.store, &s).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    rt.broker.audit_note("budgets_changed", serde_json::json!({"budgets": s.budgets}));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Delete every agent (with its chats, memory and tasks), every group chat and every page.

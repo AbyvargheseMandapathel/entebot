@@ -181,7 +181,8 @@ impl Broker {
             Verdict::RequireApproval { .. } => {}
         }
         let key = Self::always_key(&action, title);
-        match self.rule_for(&key.0, &key.1).as_deref() {
+        let rule = if title.starts_with("Budget reached") { None } else { self.rule_for(&key.0, &key.1) };
+        match rule.as_deref() {
             Some("allow") => {
                 self.record("permission_resolved", serde_json::json!({"agent": agent_id, "digest": digest, "option": "rule_allow", "kind": key.1}));
                 return Self::least_permanent_allow(&options);
@@ -194,7 +195,9 @@ impl Broker {
         }
         let mut options = options;
         let once = Self::least_permanent_allow(&options);
-        if once.is_some() && !options.iter().any(|o| o.id == "always" || o.kind == "allow_always") {
+        // A budget question is about money, not a kind of action: it is never made permanent.
+        let budget = title.starts_with("Budget reached");
+        if once.is_some() && !budget && !options.iter().any(|o| o.id == "always" || o.kind == "allow_always") {
             options.insert(1, PermissionOption { id: "always".into(), name: "Always allow".into(), kind: "allow_always_kind".into() });
         }
         let request_id = uuid::Uuid::new_v4().to_string();
