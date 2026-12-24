@@ -1,3 +1,4 @@
+import { ClockCounterClockwise as TitleIcon } from "@phosphor-icons/react";
 import { CheckCircle2, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { getJson } from "./api";
@@ -29,7 +30,7 @@ export function RunsDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   const failed = shown.filter((r) => r.finished && r.status !== "ok").length;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Run history" description="Every scheduled task run: when it ran, how it went, and its tokens and cost." className="w-[min(820px,94vw)]">
+    <Dialog open={open} onOpenChange={onOpenChange} icon={TitleIcon} title="Run history" description="Every scheduled task run: when it ran, how it went, and its tokens and cost." className="w-[min(820px,94vw)]">
       <div className="flex flex-wrap items-center gap-3 border-b border-hair px-5 py-3 text-[13px]">
         <select aria-label="Agent" value={agent} onChange={(e) => setAgent(e.target.value)} className="h-8 rounded-lg border border-hair bg-transparent px-2 text-[13px]">
           <option value="">All agents</option>

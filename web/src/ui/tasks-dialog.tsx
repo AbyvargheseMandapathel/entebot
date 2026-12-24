@@ -1,3 +1,4 @@
+import { CalendarCheck as TitleIcon } from "@phosphor-icons/react";
 import { Play, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { getJson, send } from "./api";
@@ -36,7 +37,7 @@ export function TasksDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const schedule = f.kind === "every" ? `every:${f.mins}` : `${f.kind}:${f.time}`;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Scheduled tasks" description="Prompts an agent runs on a schedule while KochuKunj is open.">
+    <Dialog open={open} onOpenChange={onOpenChange} icon={TitleIcon} title="Scheduled tasks" description="Prompts an agent runs on a schedule while KochuKunj is open.">
       <div className="space-y-5 px-5 py-4">
         {err && <p className="text-[13px] text-danger">{err}</p>}
         <section className="space-y-1.5">

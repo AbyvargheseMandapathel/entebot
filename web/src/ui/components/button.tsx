@@ -10,6 +10,8 @@ const button = cva(
         primary: "bg-accent text-app hover:opacity-90",
         secondary: "border border-hair hover:bg-raised",
         ghost: "hover:bg-raised",
+        /** Cream cloth, for the one thing to do on a screen. */
+        mundu: "bg-mundu text-[#2a2118] font-semibold shadow-mundu hover:brightness-95",
         danger: "text-danger hover:bg-danger/10",
       },
       size: { sm: "h-8 px-3 text-[13px]", md: "h-9 px-4", icon: "size-9" },

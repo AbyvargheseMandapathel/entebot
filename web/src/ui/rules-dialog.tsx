@@ -1,3 +1,4 @@
+import { SealCheck as TitleIcon } from "@phosphor-icons/react";
 import { Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { getJson, sendJson } from "./api";
@@ -48,7 +49,7 @@ export function RulesDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const agentName = (id: string | null) => (id === null ? "All agents" : agents.find((a) => a.id === id)?.name ?? "Deleted agent");
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Approval rules"
+    <Dialog open={open} onOpenChange={onOpenChange} icon={TitleIcon} title="Approval rules"
       description="Actions that are always allowed or never allowed, instead of asking each time. Pressing Always allow on a request adds a rule here. Blocked actions and the emergency stop still win."
       className="w-[min(640px,92vw)]">
       <div className="flex flex-col gap-4 p-5">

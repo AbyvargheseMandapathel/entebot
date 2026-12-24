@@ -1,3 +1,4 @@
+import { ChartDonut as TitleIcon } from "@phosphor-icons/react";
 import { ChevronDown, ChevronUp, Cpu, HardDrive, MemoryStick, RefreshCw, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getJson } from "./api";
@@ -227,7 +228,7 @@ export function UsageDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const sel = "h-8 rounded-lg border border-hair bg-inset px-2.5 text-[12.5px] outline-none focus:border-accent";
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Usage" className="w-[min(1040px,96vw)] max-h-[90vh]">
+    <Dialog open={open} onOpenChange={onOpenChange} icon={TitleIcon} title="Usage" className="w-[min(1040px,96vw)] max-h-[90vh]">
       <div className="space-y-5 px-5 py-4">
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="Usage agents" value={agent} onChange={(e) => setAgent(e.target.value)} className={sel}>

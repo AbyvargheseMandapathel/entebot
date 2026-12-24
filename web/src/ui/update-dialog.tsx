@@ -1,3 +1,4 @@
+import { ArrowsClockwise as TitleIcon } from "@phosphor-icons/react";
 import { ExternalLink, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "./components/button";
@@ -21,7 +22,7 @@ export function UpdateDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   useEffect(() => { if (open) void check(); }, [open]);
   const openUrl = (url: string) => void fetch("/api/open-url", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) });
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Check for updates" className="w-[min(460px,92vw)]">
+    <Dialog open={open} onOpenChange={onOpenChange} icon={TitleIcon} title="Check for updates" className="w-[min(460px,92vw)]">
       <div className="flex flex-col gap-4 p-5 text-[14px]">
         {busy && !info && <p className="text-ink2">Checking…</p>}
         {err && <p className="text-danger [overflow-wrap:anywhere]">{err}</p>}

@@ -1,3 +1,4 @@
+import { Key as TitleIcon } from "@phosphor-icons/react";
 import * as R from "@radix-ui/react-radio-group";
 import { Check, KeyRound, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
@@ -72,7 +73,7 @@ export function KeysDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Providers and keys" description="Connect the models your agents run on.">
+    <Dialog open={open} onOpenChange={onOpenChange} icon={TitleIcon} title="Providers and keys" description="Connect the models your agents run on.">
       {error && <p className="px-5 pt-4 text-[13px] text-danger">Could not load: {error}</p>}
       {data && (
         <>

@@ -1,3 +1,4 @@
+import { PlugsConnected as TitleIcon } from "@phosphor-icons/react";
 import { ExternalLink, LogIn, LogOut, Loader2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getJson, send } from "./api";
@@ -128,7 +129,7 @@ export function ConnectorsDialog({ open, onOpenChange }: { open: boolean; onOpen
   }, [q, cat]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} className="w-[min(760px,94vw)]" title="Connectors"
+    <Dialog open={open} onOpenChange={onOpenChange} className="w-[min(760px,94vw)]" icon={TitleIcon} title="Connectors"
       description="MCP servers that give agents more tools. Add one here, then switch it on for an agent in its settings.">
       <div className="px-5 py-4">
         {err && <p className="mb-3 whitespace-pre-wrap text-[13px] text-danger">{err}</p>}

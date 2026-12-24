@@ -1,3 +1,4 @@
+import { Wallet as TitleIcon } from "@phosphor-icons/react";
 import { Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { getJson, send } from "./api";
@@ -39,7 +40,7 @@ export function BudgetsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const name = (id: string | null) => (id === null ? "All agents together" : agents.find((a) => a.id === id)?.name ?? "Deleted agent");
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Budgets"
+    <Dialog open={open} onOpenChange={onOpenChange} icon={TitleIcon} title="Budgets"
       description="A daily spending limit, by the usage cost estimates. When it is reached the agent stops, or asks you first (your phone is notified). Days start at your local midnight."
       className="w-[min(640px,92vw)]">
       <div className="flex flex-col gap-4 p-5">

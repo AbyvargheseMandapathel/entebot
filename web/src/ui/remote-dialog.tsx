@@ -1,3 +1,4 @@
+import { DeviceMobile as TitleIcon } from "@phosphor-icons/react";
 import { Smartphone, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, send } from "./api";
@@ -64,7 +65,7 @@ export function RemoteDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const signal = f.signal || st?.signal_url || "";
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Pair phone" description="Use your agents from the KochuKunj app on Android. Everything stays on this computer; the phone connects to it through an encrypted link.">
+    <Dialog open={open} onOpenChange={onOpenChange} icon={TitleIcon} title="Pair phone" description="Use your agents from the KochuKunj app on Android. Everything stays on this computer; the phone connects to it through an encrypted link.">
       <div className="space-y-5 px-5 py-4">
         {err && <p role="alert" className="text-[13px] text-danger">{err}</p>}
         {!st && <p className="text-[13px] text-ink3">Loading…</p>}

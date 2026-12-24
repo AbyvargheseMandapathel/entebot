@@ -1,3 +1,4 @@
+import { UsersThree as TitleIcon } from "@phosphor-icons/react";
 import { Check, Crown, Loader2, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Agent } from "../types";
@@ -62,7 +63,7 @@ export function TeamDialog({ open, team, onOpenChange }: { open: boolean; team: 
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={team ? "Group chat" : "New group chat"}
+    <Dialog open={open} onOpenChange={onOpenChange} icon={TitleIcon} title={team ? "Group chat" : "New group chat"}
       description="Several agents in one thread. Messages go to the lead, who splits the work and has members check each other; @mention a member to ask it directly.">
       <div className="space-y-4 px-5 py-4">
         <label className="flex flex-col gap-1.5 text-[13px] text-ink2">Name

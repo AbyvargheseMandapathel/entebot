@@ -1,3 +1,4 @@
+import { ShieldCheck as TitleIcon } from "@phosphor-icons/react";
 import { RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { getJson } from "./api";
@@ -19,7 +20,7 @@ export function AuditDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   useEffect(() => { if (open) void load(); }, [open, load]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Audit log" description="Every permission decision, newest first, in a tamper-evident chain." className="w-[min(780px,92vw)]">
+    <Dialog open={open} onOpenChange={onOpenChange} icon={TitleIcon} title="Audit log" description="Every permission decision, newest first, in a tamper-evident chain." className="w-[min(780px,92vw)]">
       <div className="flex items-center gap-3 border-b border-hair px-5 py-3">
         {a && (
           <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12.5px] font-medium", a.intact ? "bg-ok/12 text-ok" : "bg-danger/12 text-danger")}>
