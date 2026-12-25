@@ -41,6 +41,9 @@ class RemoteConnection extends ChangeNotifier {
   /// Use the encrypted relay after this many failed attempts in a row over Signal's own path.
   final int relayAfter;
 
+  /// How long in the background before the connection is let go.
+  final Duration awayAfter;
+
   /// Always use the relay (tests, or a user who knows their network blocks the other path).
   final bool forceRelay;
 
@@ -58,6 +61,7 @@ class RemoteConnection extends ChangeNotifier {
     this.netDebounce = const Duration(milliseconds: 700),
     this.pingEvery = const Duration(seconds: 20),
     this.relayAfter = 2,
+    this.awayAfter = const Duration(minutes: 1),
     this.forceRelay = false,
     this.directDialer,
     this.directTimeout = const Duration(seconds: 4),
@@ -105,7 +109,7 @@ class RemoteConnection extends ChangeNotifier {
       // Wi-Fi to mobile data fires several events in a row; act once, after things settle.
       _netTimer?.cancel();
       _netTimer = Timer(netDebounce, () {
-        if (_closed) return;
+        if (_closed || _away) return;
         if (online) {
           reconnectNow();
         } else {
@@ -128,10 +132,34 @@ class RemoteConnection extends ChangeNotifier {
     _endSession(); // ends the read loop, which makes the main loop connect again
   }
 
+  // Out of sight for a while: no connection and no attempts, until the app comes back.
+  bool _away = false;
+  Timer? _awayTimer;
+
+  /// The app went to the background. After a minute the connection is closed: notifications arrive without it, and
+  /// a hosted server can only go to sleep (and stay asleep) when no phone keeps calling it.
+  void onPaused() {
+    if (_closed || _away || _awayTimer != null) return;
+    _awayTimer = Timer(awayAfter, () {
+      _awayTimer = null;
+      _away = true;
+      _endSession();
+      final w = _wake;
+      if (w != null && !w.isCompleted) w.complete();
+    });
+  }
+
   /// The app came back to the front. A connection can have died while the phone slept without anyone
   /// noticing, so check it with a tiny request; if it does not answer, replace it.
   Future<void> onResumed() async {
     if (_closed) return;
+    _awayTimer?.cancel();
+    _awayTimer = null;
+    if (_away) {
+      _away = false;
+      reconnectNow();
+      return;
+    }
     if (state != LinkState.online) {
       reconnectNow();
       return;
@@ -161,6 +189,12 @@ class RemoteConnection extends ChangeNotifier {
 
   Future<void> _loop() async {
     while (!_closed) {
+      if (_away) {
+        lastError = null;
+        _set(LinkState.offline);
+        await _sleep(const Duration(hours: 1)); // onResumed ends this wait
+        continue;
+      }
       if (!await _net.isOnline()) {
         // nothing to try until a network appears; the change listener wakes us
         lastError = 'No network connection.';
@@ -182,6 +216,7 @@ class RemoteConnection extends ChangeNotifier {
         }
       }
       _teardown();
+      if (_away) continue;
       if (_closed || state == LinkState.unpaired) return;
       _set(LinkState.offline);
       if (DateTime.now().difference(t0).inSeconds > 60) _backoff.reset(); // it was healthy for a while
@@ -355,6 +390,7 @@ class RemoteConnection extends ChangeNotifier {
   Future<void> close() async {
     _closed = true;
     _netTimer?.cancel();
+    _awayTimer?.cancel();
     await _netSub?.cancel();
     final w = _wake;
     if (w != null && !w.isCompleted) w.complete();

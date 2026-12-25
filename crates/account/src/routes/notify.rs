@@ -20,7 +20,9 @@ pub(crate) async fn push_token(State(a): State<App>, h: HeaderMap, Json(b): Json
 #[derive(Deserialize)] pub(crate) struct PushReq { host_id: String, kind: String }
 /// The signed-in desktop asks for its phones to be notified. The request says only what kind of thing happened.
 pub(crate) async fn push_send(State(a): State<App>, h: HeaderMap, Json(b): Json<PushReq>) -> Res<Json<Value>> {
-    let acct = user_session(&a, &h)?;
+    let s = owner_session(&a, &h)?;
+    s.may_use(&b.host_id)?;
+    let acct = s.account;
     let Some(pusher) = a.opts.pusher.clone() else { return fail(StatusCode::NOT_FOUND, "push is not set up on this server") };
     let kind = push::Kind::parse(&b.kind).ok_or((StatusCode::BAD_REQUEST, "bad kind".to_string()))?;
     a.limit(&format!("push:{}", b.host_id), 60, 600)?;

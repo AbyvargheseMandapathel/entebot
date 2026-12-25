@@ -1,0 +1,61 @@
+//! The KochuKunj hosting service. Configuration comes from the environment; it listens on plain HTTP behind a
+//! TLS-terminating proxy, on the machine whose Docker runs the servers. See deploy/hosting/README.md.
+use anyhow::{Context, Result, bail};
+use kochukunj_hosting::{Config, Hosting, docker::{Containers, Docker}, plans, store::Store, stripe::Stripe};
+use std::{sync::Arc, time::Duration};
+
+fn env(k: &str) -> Option<String> { std::env::var(k).ok().filter(|v| !v.is_empty()) }
+fn need(k: &str) -> Result<String> { env(k).with_context(|| format!("{k} is required (see deploy/hosting/README.md)")) }
+fn number(k: &str, default: i64, min: i64) -> Result<i64> {
+    let n = env(k).map(|v| v.parse::<i64>().with_context(|| format!("{k} must be a number"))).transpose()?.unwrap_or(default);
+    if n < min { bail!("{k} must be at least {min}"); }
+    Ok(n)
+}
+fn url(k: &str, kind: &str) -> Result<String> {
+    let u = need(k)?.trim_end_matches('/').to_string();
+    kochukunj_remote::transport::check_secure(&u, kind).with_context(|| k.to_string())?;
+    Ok(u)
+}
+
+fn main() -> Result<()> {
+    let token = need("KOCHUKUNJ_HOSTING_TOKEN")?;
+    if token.len() < 32 { bail!("KOCHUKUNJ_HOSTING_TOKEN must be at least 32 characters"); }
+    let plans_file = need("KOCHUKUNJ_HOSTING_PLANS")?;
+    let plans = plans(&std::fs::read_to_string(&plans_file).with_context(|| format!("cannot read {plans_file}"))?)?;
+    let (account_url, signal_url) = (url("KOCHUKUNJ_ACCOUNT_URL", "http")?, url("KOCHUKUNJ_SIGNAL_URL", "ws")?);
+    let account_internal_url = if env("KOCHUKUNJ_ACCOUNT_INTERNAL_URL").is_some() { url("KOCHUKUNJ_ACCOUNT_INTERNAL_URL", "http")? } else { account_url.clone() };
+    let capacity_mb = number("KOCHUKUNJ_HOSTING_CAPACITY_MB", 0, 0)? as u64;
+    if capacity_mb == 0 { bail!("KOCHUKUNJ_HOSTING_CAPACITY_MB is required: the memory this machine has for servers"); }
+    let stripe = Stripe::new(&need("STRIPE_SECRET_KEY")?, &need("STRIPE_WEBHOOK_SECRET")?);
+    let docker = Docker { image: env("KOCHUKUNJ_HOSTING_IMAGE").unwrap_or_else(|| "kochukunj:latest".into()), network: env("KOCHUKUNJ_HOSTING_NETWORK").unwrap_or_else(|| "kochukunj-hosted".into()),
+        account_url: account_url.clone(), signal_url: signal_url.clone(), runtime: env("KOCHUKUNJ_HOSTING_RUNTIME"), disk_quota: env("KOCHUKUNJ_HOSTING_DISK_QUOTA").as_deref() != Some("0") };
+    if !docker.disk_quota { eprintln!("hosting: WARNING: disk limits are off; one customer can fill the disk for everyone"); }
+    let cfg = Config { plans, public_url: url("KOCHUKUNJ_HOSTING_PUBLIC_URL", "http")?, account_url, signal_url, account_internal_url, token, capacity_mb,
+        max_per_account: number("KOCHUKUNJ_HOSTING_MAX_PER_ACCOUNT", 5, 1)? as usize, idle: number("KOCHUKUNJ_HOSTING_IDLE_MINUTES", 15, 5)? * 60, keep: number("KOCHUKUNJ_HOSTING_KEEP_DAYS", 14, 1)? * 86400 };
+    let db = env("KOCHUKUNJ_HOSTING_DB").unwrap_or_else(|| "hosting.db".into());
+    let bind = env("KOCHUKUNJ_HOSTING_BIND").unwrap_or_else(|| "127.0.0.1:8790".into());
+
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async move {
+        // `kochukunj-hosting check`: what setup.sh runs last.
+        let check = docker.check_network().await;
+        if std::env::args().nth(1).as_deref() == Some("check") { check?; println!("The network rules work."); return Ok(()); }
+        // Not fatal: customers can still see their servers and pay. Nothing starts until it works.
+        match check { Ok(()) => eprintln!("hosting: the network rules work"), Err(e) => eprintln!("hosting: ERROR: servers will not start: {e:#}") }
+        let h = Hosting::new(cfg, Store::open(&db)?, Arc::new(docker), stripe);
+        let listener = tokio::net::TcpListener::bind(&bind).await?;
+        eprintln!("hosting: listening on {bind}, database {db}");
+        tokio::spawn(h.clone().run(Duration::from_secs(10)));
+        axum::serve(listener, kochukunj_hosting::router(h)).with_graceful_shutdown(shutdown()).await?;
+        Ok(())
+    })
+}
+
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+        tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
+}

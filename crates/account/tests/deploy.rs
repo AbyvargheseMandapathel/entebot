@@ -145,7 +145,7 @@ async fn revoking_a_phone_tells_signal_with_the_shared_secret() {
     let (url, got) = capture().await;
     let token = "t".repeat(40);
     let mail = Arc::new(Mail::default());
-    let app = kochukunj_account::router(Account::open_with(":memory:", mail.clone(), Options { internal_token: Some(token.clone()), signal_url: Some(url), trust_proxy: false, pusher: None }).unwrap());
+    let app = kochukunj_account::router(Account::open_with(":memory:", mail.clone(), Options { internal_token: Some(token.clone()), signal_url: Some(url), ..Default::default() }).unwrap());
     let (s, dev) = pair_one(&app, &mail).await;
     call(&app, "DELETE", &format!("/v1/devices/{dev}"), Some(&s), json!(null)).await;
     let req = tokio::time::timeout(std::time::Duration::from_secs(5), got).await.unwrap().unwrap();

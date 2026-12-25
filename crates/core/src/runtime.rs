@@ -331,6 +331,12 @@ impl Runtime {
     }
     /// The handoff chain `agent_id` is serving right now.
     pub(crate) fn serving_chain(&self, agent_id: &str) -> Vec<String> { self.serving.lock().unwrap().get(agent_id).cloned().unwrap_or_default() }
+    /// Whether any agent is working or has a message waiting. A hosted server sleeps only when this is false.
+    pub fn active(&self) -> bool {
+        !self.busy.lock().unwrap().is_empty() || self.inbox.lock().unwrap().values().any(|q| !q.is_empty())
+    }
+    /// When the next scheduled task is due (ms since the epoch).
+    pub fn next_task(&self) -> Option<i64> { self.store.tasks().into_iter().filter(|t| t.enabled).map(|t| t.next_run).min() }
     pub async fn run_due_tasks(self: &Arc<Self>) {
         let now = crate::store::now_ms();
         for t in self.store.tasks().into_iter().filter(|t| t.enabled && t.next_run <= now) { let _ = self.run_task(&t.id).await; }

@@ -141,6 +141,8 @@ cargo run -p kochukunj-server      # browser at http://127.0.0.1:8787
 ```
 **Linux server or VM (no screen):** `sh deploy/linux/install.sh` installs `kochukunj` as a systemd user service; pair the phone with `kochukunj pair`. See [deploy/linux](deploy/linux/README.md).
 
+**Rent out servers:** [deploy/hosting](deploy/hosting/README.md) runs one isolated container per customer, with Stripe billing, and servers that sleep when idle.
+
 **Phone app:** `cd mobile && flutter run` (Flutter, Android). See [mobile/README.md](mobile/README.md).
 
 For UI development run the server and `cd web && npm run dev`. Run the tests with `cargo test --workspace`.

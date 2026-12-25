@@ -27,5 +27,5 @@ jobs:
       - run: cd web && npm ci && npm run build
       - run: cargo test -p kochukunj-core -p kochukunj-server
       # phone access: account service, Signal, the desktop's link and the shared protocol
-      - run: cargo test -p kochukunj-remote -p kochukunj-account -p kochukunj-signal -p kochukunj-remote-host
+      - run: cargo test -p kochukunj-remote -p kochukunj-account -p kochukunj-signal -p kochukunj-remote-host -p kochukunj-hosting
       - run: cargo build -p kochukunj-headless && ./target/debug/kochukunj help

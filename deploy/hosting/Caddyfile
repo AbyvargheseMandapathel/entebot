@@ -1,0 +1,3 @@
+{$HOSTING_DOMAIN} {
+	reverse_proxy hosting:8790
+}

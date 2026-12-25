@@ -1,0 +1,21 @@
+:root { color-scheme: light dark; --bg: #faf9f6; --card: #fff; --ink: #22211f; --dim: #6b6862; --line: #e2dfd8; --go: #1f6f54; --on-go: #fff; --bad: #a8322a; }
+@media (prefers-color-scheme: dark) { :root { --bg: #171614; --card: #211f1c; --ink: #eeebe4; --dim: #a5a097; --line: #37342f; --go: #6fc7a5; --on-go: #10231c; --bad: #f0897f; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+header, main { max-width: 44rem; margin: 0 auto; padding: 1rem; }
+header { display: flex; justify-content: space-between; align-items: center; }
+h1 { font-size: 1.5rem; line-height: 1.25; margin: 1rem 0 .25rem; } h2 { font-size: 1.1rem; margin: 0; }
+section, form.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin: 1rem 0; }
+label { display: block; margin: .75rem 0; } label > span { display: block; margin-bottom: .25rem; }
+input:not([type=radio]), select { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .55rem .65rem; }
+fieldset { border: 0; margin: .75rem 0; padding: 0; }
+.plan { display: flex; gap: .6rem; align-items: baseline; border: 1px solid var(--line); border-radius: 6px; padding: .6rem .75rem; margin: .4rem 0; } .plan > span { margin: 0; } .plan b:last-child { margin-left: auto; text-align: right; }
+button { font: inherit; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; padding: .5rem .85rem; cursor: pointer; }
+button.go { background: var(--go); border-color: var(--go); color: var(--on-go); } button.quiet { border-color: transparent; color: var(--dim); } button.bad { color: var(--bad); }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .85rem; } .top { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }
+.dim { color: var(--dim); } .err { color: var(--bad); }
+.qr { display: block; width: 240px; max-width: 100%; background: #fff; margin: .5rem 0; } .link { overflow-wrap: anywhere; font-size: .85rem; }
+#notice { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); width: max-content; max-width: calc(100% - 2rem); margin: 0; background: var(--ink); color: var(--bg); padding: .6rem 1rem; border-radius: 6px; }
+[hidden] { display: none !important; }

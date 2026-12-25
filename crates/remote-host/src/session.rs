@@ -25,6 +25,13 @@ pub enum Msg { Text(String), Binary(Vec<u8>) }
 
 pub struct Ctx { pub device: String, pub host_id: String, pub identity: Identity, pub verifier: Arc<TicketVerifier>, pub rt: Arc<Runtime>, pub api: Router }
 
+static PHONES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// How many phones have an authenticated session right now, on any path.
+pub fn phones_connected() -> usize { PHONES.load(std::sync::atomic::Ordering::Relaxed) }
+struct Counted;
+impl Counted { fn new() -> Self { PHONES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); Counted } }
+impl Drop for Counted { fn drop(&mut self) { PHONES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed); } }
+
 const STEP: Duration = Duration::from_secs(10);
 
 fn text(v: Value) -> Msg { Msg::Text(v.to_string()) }
@@ -50,6 +57,7 @@ pub async fn run_session(c: Ctx, mut inbox: mpsc::Receiver<Msg>, out: mpsc::Send
         Err(e) => { let _ = out.send(text(json!({"t": "refused"}))).await; bail!("phone {} refused: {e}", c.device); }
     };
 
+    let _counted = Counted::new(); // until this session ends, however it ends
     let mut events = c.rt.events.subscribe();
     let (tx, mut rx) = mpsc::unbounded_channel::<RpcResponse>();
     let mut seq = 0u64;

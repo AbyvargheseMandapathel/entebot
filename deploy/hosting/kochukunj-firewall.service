@@ -1,0 +1,13 @@
+[Unit]
+Description=Network rules for KochuKunj customer containers
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/kochukunj-firewall
+
+[Install]
+WantedBy=docker.service

@@ -118,6 +118,31 @@ void main() {
       expect(gaps.every((g) => g < 700), true, reason: 'capped: $gaps');
     });
 
+    test('in the background it stops calling, and coming back connects at once', () async {
+      var calls = 0;
+      final net = FakeNetwork();
+      final conn = RemoteConnection(cred, network: net, netDebounce: const Duration(milliseconds: 10), awayAfter: const Duration(milliseconds: 200),
+          backoff: Backoff(min: const Duration(milliseconds: 50), max: const Duration(milliseconds: 50), jitter: 0),
+          client: MockClient((r) async { calls++; return http.Response('{}', 500); }));
+      addTearDown(conn.close);
+      conn.start();
+      conn.onPaused();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await conn.onResumed(); // only a moment away
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final before = calls;
+      expect(before, greaterThan(2), reason: 'a short absence changes nothing');
+      conn.onPaused();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final away = calls;
+      net.emit(true); // a network change must not wake a hosted server either
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(calls, away, reason: 'nothing while away');
+      await conn.onResumed();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(calls, greaterThan(away));
+    });
+
     test('a revoked phone stops trying and says so', () async {
       var calls = 0;
       final conn = RemoteConnection(cred, network: FakeNetwork(), backoff: Backoff(min: const Duration(milliseconds: 50), max: const Duration(milliseconds: 50), jitter: 0),

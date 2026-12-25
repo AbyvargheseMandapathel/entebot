@@ -17,13 +17,15 @@ pub(crate) async fn register_host(State(a): State<App>, h: HeaderMap, Json(b): J
         return Ok(Json(json!({"host_id": id, "host_fp": fp})));
     }
     let id = token(16);
-    db.execute("INSERT INTO hosts VALUES(?1,?2,?3,?4)", params![id, acct, b.host_pub, fp]).map_err(ierr)?;
+    db.execute("INSERT INTO hosts(id,account_id,pub,fp) VALUES(?1,?2,?3,?4)", params![id, acct, b.host_pub, fp]).map_err(ierr)?;
     Ok(Json(json!({"host_id": id, "host_fp": fp})))
 }
 
 #[derive(Deserialize)] pub(crate) struct PairReq { host_id: String }
 pub(crate) async fn pair_code(State(a): State<App>, h: HeaderMap, Json(b): Json<PairReq>) -> Res<Json<Value>> {
-    let acct = user_session(&a, &h)?;
+    let s = owner_session(&a, &h)?;
+    s.may_use(&b.host_id)?;
+    let acct = s.account;
     let db = a.db.lock().map_err(ierr)?;
     let fp = db.query_row("SELECT fp FROM hosts WHERE id=?1 AND account_id=?2", params![b.host_id, acct], |r| r.get::<_, String>(0)).optional().map_err(ierr)?;
     let Some(fp) = fp else { return fail(StatusCode::NOT_FOUND, "no such host") };
@@ -56,16 +58,18 @@ pub(crate) async fn pair_redeem(State(a): State<App>, Client(ip): Client, Json(b
 
 pub(crate) async fn ticket(State(a): State<App>, h: HeaderMap, Json(b): Json<PairReq>) -> Res<Json<Value>> {
     let s = session(&a, &h)?;
+    s.may_use(&b.host_id)?;
     a.limit(&format!("ticket:{}", s.device.as_deref().unwrap_or(&s.account)), 120, 60)?;
     let db = a.db.lock().map_err(ierr)?;
-    let host_fp = db.query_row("SELECT fp FROM hosts WHERE id=?1 AND account_id=?2", params![b.host_id, s.account], |r| r.get::<_, String>(0)).optional().map_err(ierr)?;
-    let Some(host_fp) = host_fp else { return fail(StatusCode::NOT_FOUND, "no such host") };
+    let host_fp = db.query_row("SELECT fp, hosted FROM hosts WHERE id=?1 AND account_id=?2", params![b.host_id, s.account], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0))).optional().map_err(ierr)?;
+    let Some((host_fp, hosted)) = host_fp else { return fail(StatusCode::NOT_FOUND, "no such host") };
     let iat = now_u64();
     let claims = match s.device {
         None => TicketClaims { sub: b.host_id.clone(), host: b.host_id, role: "host".into(), epoch: 0, dev: host_fp, iat, exp: iat + TICKET_LIFETIME_SECS },
         Some(d) => {
             let row = db.query_row("SELECT fp, epoch, revoked FROM devices WHERE id=?1", [&d], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))).map_err(ierr)?;
             if row.2 != 0 { return fail(StatusCode::UNAUTHORIZED, "revoked"); }
+            if hosted { hosting::wake(&a, &b.host_id); }
             TicketClaims { sub: d, host: b.host_id, role: "full".into(), epoch: row.1 as u64, dev: row.0, iat, exp: iat + TICKET_LIFETIME_SECS }
         }
     };

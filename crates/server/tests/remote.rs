@@ -125,3 +125,44 @@ async fn signing_in_again_keeps_the_same_host_so_paired_phones_survive() {
     t.sign_in().await;
     assert_eq!(t.rt.store.setting("remote.host_id").unwrap(), first);
 }
+
+/// A hosted server has nobody to type a code: it signs in with the claim the hosting service gave it.
+#[tokio::test]
+async fn a_hosted_server_signs_itself_in_with_its_claim() {
+    let token = "h".repeat(40);
+    let mail = Arc::new(Mail::default());
+    let account = Account::open_with(":memory:", mail.clone(), kochukunj_account::Options { hosting_token: Some(token.clone()), ..Default::default() }).unwrap();
+    let signal = kochukunj_signal::Signal::new(TicketVerifier::from_jwks(&account.jwks()).unwrap(), account.clone());
+    let (a, s) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+    let (acct, sig) = (format!("http://{}", a.local_addr().unwrap()), format!("ws://{}/signal", s.local_addr().unwrap()));
+    tokio::spawn(async move { let _ = axum::serve(a, kochukunj_account::router(account)).await; });
+    tokio::spawn(async move { let _ = axum::serve(s, kochukunj_signal::router(signal)).await; });
+    let rt = kochukunj_server::open_runtime(std::path::Path::new(":memory:")).unwrap();
+    let (app, remote) = kochukunj_server::router_and_remote(rt.clone(), None);
+    let t = T { app, rt, mail, acct: acct.clone(), sig: sig.clone() };
+    t.rt.store.set_setting("remote.account_url", &acct).unwrap();
+    t.rt.store.set_setting("remote.signal_url", &sig).unwrap();
+
+    remote.claim("not a claim").await;
+    assert_eq!(t.call("GET", "/api/remote/activity", json!(null)).await.1["signed_in"], false);
+
+    // the account exists because the customer signed in on the hosting page
+    let http = reqwest::Client::new();
+    let post = |path: &str, bearer: &str, b: Value| http.post(format!("{acct}{path}")).bearer_auth(bearer).json(&b).send();
+    post("/v1/auth/email/start", "", json!({"email": "me@example.com"})).await.unwrap();
+    let code = t.mail.0.lock().unwrap().last().unwrap().clone();
+    let me = post("/v1/auth/email/verify", "", json!({"email": "me@example.com", "code": code})).await.unwrap().json::<Value>().await.unwrap()["session"].as_str().unwrap().to_string();
+    let who: Value = post("/internal/hosting/whoami", &token, json!({"session": me})).await.unwrap().json().await.unwrap();
+    let c: Value = post("/internal/hosting/claim", &token, json!({"account_id": who["account_id"]})).await.unwrap().json().await.unwrap();
+
+    remote.claim(c["claim"].as_str().unwrap()).await;
+    t.wait_online().await;
+    let (_, s) = t.call("GET", "/api/remote/status", json!(null)).await;
+    assert_eq!((s["signed_in"].as_bool(), s["email"].as_str()), (Some(true), Some("me@example.com")));
+    assert_eq!(t.rt.store.setting("remote.host_id").as_deref(), c["host_id"].as_str(), "the id the hosting service already knows");
+    let (_, a) = t.call("GET", "/api/remote/activity", json!(null)).await;
+    assert_eq!((a["signed_in"].as_bool(), a["busy"].as_bool(), a["next_run"].is_null()), (Some(true), Some(false), true), "{a}");
+    // its session is enough for everything the server does itself
+    assert_eq!(t.call("POST", "/api/remote/pair", json!({})).await.0, 200);
+    assert_eq!(t.call("GET", "/api/remote/devices", json!(null)).await.0, 200);
+}

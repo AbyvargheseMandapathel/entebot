@@ -28,7 +28,7 @@ fn run(cmd: &str, o: Opts) -> anyhow::Result<()> {
         "help" | "-h" | "--help" => { print!("{}", HELP); Ok(()) }
         "version" | "--version" => { println!("kochukunj {}", env!("CARGO_PKG_VERSION")); Ok(()) }
         "serve" => serve(o),
-        "status" | "signin" | "pair" | "devices" | "revoke" | "signout" => {
+        "status" | "activity" | "setup" | "signin" | "pair" | "devices" | "revoke" | "signout" => {
             tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(client(cmd, o))
         }
         other => anyhow::bail!("unknown command `{other}`. Run `kochukunj help`."),
@@ -43,6 +43,8 @@ Usage:
   kochukunj signin --email EMAIL [--account-url URL] [--signal-url URL] [--no-wait | --code CODE]
   kochukunj pair [--light]       QR for the phone (--light: for terminals with a light background)
   kochukunj status
+  kochukunj activity              what is going on, as JSON (for the hosting service)
+  kochukunj setup --provider ID   save an API key read from standard input; makes a first agent if there is none
   kochukunj devices
   kochukunj revoke DEVICE_ID
   kochukunj signout
@@ -53,6 +55,7 @@ Environment:
   KOCHUKUNJ_URL         where the other commands find the service (default http://127.0.0.1:8787)
   KOCHUKUNJ_MASTER_KEY  vault secret; without it one is kept in DATA/master.key (mode 0600)
   KOCHUKUNJ_ACCOUNT_URL, KOCHUKUNJ_SIGNAL_URL  KochuKunj Remote servers
+  KOCHUKUNJ_CLAIM       one-use sign-in for a hosted server, set by the hosting service
 ";
 
 struct Opts(Vec<String>);
@@ -199,6 +202,21 @@ async fn client(cmd: &str, o: Opts) -> anyhow::Result<()> {
             let state = link.get("state").and_then(|v| v.as_str()).or_else(|| link.as_object().and_then(|m| m.keys().next().map(|k| k.as_str()))).unwrap_or("unknown");
             let err = link.get("error").and_then(|v| v.as_str()).filter(|e| !e.is_empty());
             println!("phone link  {state}{}", err.map(|e| format!(" ({e})")).unwrap_or_default());
+        }
+        "activity" => println!("{}", api.get("/api/remote/activity").await?),
+        "setup" => {
+            let provider = o.get("provider").filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).ok_or_else(|| anyhow::anyhow!("usage: kochukunj setup --provider ID < key"))?;
+            // From standard input, so the key is never on a command line where other processes can see it.
+            let mut key = String::new();
+            std::io::stdin().read_line(&mut key)?;
+            if key.trim().is_empty() { anyhow::bail!("no key on standard input"); }
+            api.call(reqwest::Method::PUT, &format!("/api/credentials/{provider}"), Some(serde_json::json!({"key": key.trim()}))).await?;
+            println!("Saved the {provider} key.");
+            if api.get("/api/agents").await?.as_array().is_some_and(|a| a.is_empty()) {
+                let (backend, command) = if provider == "anthropic" { ("anthropic", "") } else { ("openai-compat", provider.as_str()) };
+                api.post("/api/agents", serde_json::json!({"name": "Assistant", "instructions": "You are a helpful assistant.", "backend": backend, "command": command})).await?;
+                println!("Made your first agent, Assistant.");
+            }
         }
         "signin" => {
             let email = o.get("email").ok_or_else(|| anyhow::anyhow!("usage: kochukunj signin --email you@example.com"))?;

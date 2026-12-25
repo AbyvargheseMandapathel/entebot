@@ -33,6 +33,13 @@ pub struct Options {
     pub trust_proxy: bool,
     /// Sends push notifications to phones. Without one, `/v1/push` answers 404 and hosts stop asking for a while.
     pub pusher: Option<Arc<dyn push::Pusher>>,
+    /// Shared secret of the hosting service (crates/hosting), separate from `internal_token`. Without it the
+    /// `/internal/hosting` routes answer 404.
+    pub hosting_token: Option<String>,
+    /// Where the hosting service listens for `/internal/wake`.
+    pub hosting_url: Option<String>,
+    /// The one web origin that may sign people in from a browser: the hosting page, e.g. `https://cloud.example.com`.
+    pub web_origin: Option<String>,
 }
 
 pub struct Account { db: Mutex<Connection>, signer: TicketSigner, mailer: Arc<dyn Mailer>, opts: Options, limits: RateLimiter, http: reqwest::Client }
@@ -55,8 +62,10 @@ impl Account {
     fn limit(&self, key: &str, max: usize, secs: u64) -> Res<()> {
         self.limits.hit(key, max, std::time::Duration::from_secs(secs)).map_err(|wait| (StatusCode::TOO_MANY_REQUESTS, format!("Too many attempts. Try again in {wait} seconds.")))
     }
-    fn internal_ok(&self, h: &HeaderMap) -> Res<()> {
-        let Some(want) = self.opts.internal_token.as_deref() else { return fail(StatusCode::NOT_FOUND, "not found") };
+    fn internal_ok(&self, h: &HeaderMap) -> Res<()> { Self::secret_ok(self.opts.internal_token.as_deref(), h) }
+    fn hosting_ok(&self, h: &HeaderMap) -> Res<()> { Self::secret_ok(self.opts.hosting_token.as_deref(), h) }
+    fn secret_ok(want: Option<&str>, h: &HeaderMap) -> Res<()> {
+        let Some(want) = want else { return fail(StatusCode::NOT_FOUND, "not found") };
         let got = h.get("authorization").and_then(|v| v.to_str().ok());
         if kochukunj_remote::secret::bearer_matches(got, want) { Ok(()) } else { fail(StatusCode::UNAUTHORIZED, "unauthorized") }
     }
@@ -99,6 +108,10 @@ impl Account {
         ")?;
         // Added later: databases from before push notifications get the column on first start.
         if db.prepare("SELECT push_token FROM devices LIMIT 0").is_err() { db.execute_batch("ALTER TABLE devices ADD COLUMN push_token TEXT")?; }
+        // Added later: hosted servers. Their sessions name the one host they may act for.
+        if db.prepare("SELECT host_id FROM sessions LIMIT 0").is_err() { db.execute_batch("ALTER TABLE sessions ADD COLUMN host_id TEXT")?; }
+        if db.prepare("SELECT hosted FROM hosts LIMIT 0").is_err() { db.execute_batch("ALTER TABLE hosts ADD COLUMN hosted INTEGER NOT NULL DEFAULT 0")?; }
+        db.execute_batch("CREATE TABLE IF NOT EXISTS host_claims(hash TEXT PRIMARY KEY, host_id TEXT NOT NULL, account_id TEXT NOT NULL, exp INTEGER NOT NULL, used_fp TEXT)")?;
         // The signing key is created once and kept, so a restart does not invalidate every ticket.
         let saved = db.query_row("SELECT value FROM kv WHERE key='ticket_signing_key'", [], |r| r.get::<_, String>(0)).optional()?
             .and_then(|v| B64.decode(v).ok()).and_then(|b| TicketSigner::from_secret(&b).ok());
@@ -126,22 +139,53 @@ impl EpochSource for Account {
     }
 }
 
-struct Sess { account: String, device: Option<String> }
+struct Sess { account: String, device: Option<String>, host: Option<String> }
+impl Sess {
+    /// A hosted server's session reaches its own host only, not the owner's other computers.
+    fn may_use(&self, host_id: &str) -> Res<()> {
+        if self.host.as_deref().is_some_and(|h| h != host_id) { return fail(StatusCode::NOT_FOUND, "no such host"); }
+        Ok(())
+    }
+}
 fn session(a: &Account, h: &HeaderMap) -> Res<Sess> {
     let t = h.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).ok_or((StatusCode::UNAUTHORIZED, "sign in".to_string()))?;
+    session_of(a, t)
+}
+fn session_of(a: &Account, t: &str) -> Res<Sess> {
     let db = a.db.lock().map_err(ierr)?;
-    let r = db.query_row("SELECT account_id, device_id, exp FROM sessions WHERE hash=?1", [digest(t)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?))).optional().map_err(ierr)?;
-    match r { Some((account, device, exp)) if exp > clock() => Ok(Sess { account, device }), _ => fail(StatusCode::UNAUTHORIZED, "sign in") }
+    let r = db.query_row("SELECT account_id, device_id, exp, host_id FROM sessions WHERE hash=?1", [digest(t)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?, r.get::<_, Option<String>>(3)?))).optional().map_err(ierr)?;
+    match r { Some((account, device, exp, host)) if exp > clock() => Ok(Sess { account, device, host }), _ => fail(StatusCode::UNAUTHORIZED, "sign in") }
+}
+/// The signed-in owner, or a hosted server acting for its own host (check it with `may_use`).
+fn owner_session(a: &Account, h: &HeaderMap) -> Res<Sess> {
+    let s = session(a, h)?;
+    if s.device.is_some() { return fail(StatusCode::FORBIDDEN, "a paired phone cannot do this"); }
+    Ok(s)
 }
 fn user_session(a: &Account, h: &HeaderMap) -> Res<String> {
     let s = session(a, h)?;
     if s.device.is_some() { return fail(StatusCode::FORBIDDEN, "a paired phone cannot do this"); }
+    if s.host.is_some() { return fail(StatusCode::FORBIDDEN, "a hosted server cannot do this"); }
     Ok(s.account)
 }
 fn new_session(db: &Connection, account: &str, device: Option<&str>) -> Res<String> {
     let t = token(32);
-    db.execute("INSERT INTO sessions VALUES(?1,?2,?3,?4)", params![digest(&t), account, device, clock() + SESSION_TTL]).map_err(ierr)?;
+    db.execute("INSERT INTO sessions(hash,account_id,device_id,exp) VALUES(?1,?2,?3,?4)", params![digest(&t), account, device, clock() + SESSION_TTL]).map_err(ierr)?;
     Ok(t)
+}
+
+/// Lets the hosting page, and no other site, call the sign-in routes from a browser. Nothing here uses cookies.
+async fn cors(axum::extract::State(a): axum::extract::State<App>, req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::{http::{HeaderValue, Method, header}, response::IntoResponse};
+    let ok = req.uri().path().starts_with("/v1/auth/") && a.opts.web_origin.is_some() && req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) == a.opts.web_origin.as_deref();
+    if !ok { return next.run(req).await; }
+    let mut res = if req.method() == Method::OPTIONS { StatusCode::NO_CONTENT.into_response() } else { next.run(req).await };
+    let h = res.headers_mut();
+    if let Some(v) = a.opts.web_origin.as_deref().and_then(|o| HeaderValue::from_str(o).ok()) { h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v); }
+    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("POST"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("content-type"));
+    h.insert(header::VARY, HeaderValue::from_static("origin"));
+    res
 }
 
 pub fn router(a: App) -> Router {
@@ -157,7 +201,12 @@ pub fn router(a: App) -> Router {
         .route("/v1/push/token", axum::routing::put(notify::push_token))
         .route("/v1/push", post(notify::push_send))
         .route("/.well-known/jwks.json", get(internal::jwks))
+        .route("/v1/hosts/claim", post(hosting::redeem_claim))
+        .route("/internal/hosting/whoami", post(hosting::whoami))
+        .route("/internal/hosting/claim", post(hosting::new_claim))
+        .route("/internal/hosting/remove", post(hosting::remove_host))
         .route("/internal/revoked", get(internal::internal_revoked))
         .route("/healthz", get(|| async { "ok" }))
+        .layer(axum::middleware::from_fn_with_state(a.clone(), cors))
         .with_state(a)
 }

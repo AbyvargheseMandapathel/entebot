@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/policy", "crates/vault", "crates/remote", "crates/account", "crates/signal", "crates/remote-host", "crates/audit", "crates/core", "crates/server", "crates/desktop", "crates/headless"]
+members = ["crates/policy", "crates/vault", "crates/remote", "crates/account", "crates/signal", "crates/hosting", "crates/remote-host", "crates/audit", "crates/core", "crates/server", "crates/desktop", "crates/headless"]
 
 [workspace.package]
 license = "AGPL-3.0-only"

@@ -1,0 +1,5 @@
+[
+  { "id": "starter",  "name": "Starter",  "price": "price_REPLACE_starter",  "price_label": "$12 a month", "cpus": 1, "memory_mb": 2048, "disk_gb": 20 },
+  { "id": "standard", "name": "Standard", "price": "price_REPLACE_standard", "price_label": "$24 a month", "cpus": 2, "memory_mb": 4096, "disk_gb": 50 },
+  { "id": "pro",      "name": "Pro",      "price": "price_REPLACE_pro",      "price_label": "$48 a month", "cpus": 4, "memory_mb": 8192, "disk_gb": 100 }
+]

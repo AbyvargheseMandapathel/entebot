@@ -69,6 +69,19 @@ pub async fn enroll_as(account_url: &str, signal_url: &str, session: &str, id: I
         host_id: r["host_id"].as_str().context("no host_id")?.into(), identity_secret: B64.encode(id.secret_bytes()), rtc: rtc::RtcConfig::from_env() })
 }
 
+/// A hosted server's first start: trade the one-use claim for a session that reaches only this host.
+/// Returns the settings and the owner's email. `None` means the claim is not (or no longer) valid.
+pub async fn redeem_claim(account_url: &str, signal_url: &str, claim: &str, id: &Identity) -> Result<Option<(Config, String)>> {
+    tls::check_secure(account_url, "http")?;
+    tls::check_secure(signal_url, "ws")?;
+    let r = http_client().post(format!("{account_url}/v1/hosts/claim")).json(&json!({"claim": claim, "host_pub": B64.encode(id.public_bytes())})).send().await?;
+    if matches!(r.status().as_u16(), 401 | 409) { return Ok(None); }
+    let r: Value = r.error_for_status()?.json().await?;
+    let cfg = Config { account_url: account_url.into(), signal_url: signal_url.into(), session: r["session"].as_str().context("no session")?.into(),
+        host_id: r["host_id"].as_str().context("no host_id")?.into(), identity_secret: B64.encode(id.secret_bytes()), rtc: rtc::RtcConfig::from_env() };
+    Ok(Some((cfg, r["email"].as_str().unwrap_or_default().into())))
+}
+
 /// Percent-encodes everything but unreserved characters, for query values and path segments.
 fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()

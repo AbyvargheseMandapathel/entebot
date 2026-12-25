@@ -2446,6 +2446,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "kochukunj-hosting"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "hmac",
+ "kochukunj-account",
+ "kochukunj-remote",
+ "qrcode",
+ "rand 0.8.8",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "kochukunj-policy"
 version = "0.1.0"
 dependencies = [

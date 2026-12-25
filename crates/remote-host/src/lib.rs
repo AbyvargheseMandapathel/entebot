@@ -16,9 +16,9 @@ mod session;
 mod signal_path;
 pub mod tls;
 
-pub use account::{Config, devices, email_start, email_verify, enroll, enroll_as, pairing_url, pairing_url_as, revoke_device};
+pub use account::{Config, devices, email_start, email_verify, enroll, enroll_as, pairing_url, pairing_url_as, redeem_claim, revoke_device};
 pub(crate) use account::http_client;
-pub use session::dispatch;
+pub use session::{dispatch, phones_connected};
 
 use axum::Router;
 use kochukunj_core::runtime::Runtime;

@@ -37,6 +37,10 @@ Messaging, so you need a (free) Firebase project:
 3. `docker compose up -d`. The account service log no longer says "push notifications are off".
 Protect the service account file like a password: it can send notifications to every phone of your app.
 
+## Renting out servers (optional)
+[hosting/](hosting/README.md) sells people a KochuKunj server that is always reachable: one container per customer,
+paid with Stripe. It runs on a machine of its own and works with the services here.
+
 ## What each setting does
 | Variable | Service | Meaning |
 |---|---|---|
@@ -45,6 +49,7 @@ Protect the service account file like a password: it can send notifications to e
 | `KOCHUKUNJ_SIGNAL_INTERNAL_URL` | account | Where to tell Signal about revocations. |
 | `KOCHUKUNJ_ACCOUNT_URL` | signal | Where to fetch the signing keys and the revoked list. |
 | `KOCHUKUNJ_FCM_SERVICE_ACCOUNT` | account | Path to a Firebase service account file. Turns on push notifications. |
+| `KOCHUKUNJ_HOSTING_TOKEN`, `KOCHUKUNJ_HOSTING_URL` | account | Secret shared with the hosting service, and its public address: where to wake a sleeping server, and the only web page that may sign people in. |
 | `KOCHUKUNJ_TRUST_PROXY=1` | account | Take the client address from the proxy's `X-Forwarded-For`, for rate limits. Set it only when a proxy you control is in front. |
 | `KOCHUKUNJ_ALLOW_INSECURE_REMOTE=1` | both | Allows plain `http` between the containers on the private Docker network. Never set it for addresses on the internet. |
 | `KOCHUKUNJ_TURN_SECRET`, `KOCHUKUNJ_TURN_URLS` | signal | Turns on TURN credentials. The secret is shared with coturn; the URLs are what apps are told to use. |

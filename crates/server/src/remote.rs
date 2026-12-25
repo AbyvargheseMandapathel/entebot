@@ -23,7 +23,52 @@ impl Remote {
     }
 
     /// Start the bridge if this computer is signed in. Call from inside the async runtime.
-    pub fn start(self: &Arc<Self>) { if let Some(cfg) = self.config() { self.spawn(cfg); } }
+    /// A hosted server's first start has a one-use claim in `KOCHUKUNJ_CLAIM` instead of a person to sign it in.
+    pub fn start(self: &Arc<Self>) {
+        if let Some(cfg) = self.config() { self.spawn(cfg); return; }
+        let Some(claim) = std::env::var("KOCHUKUNJ_CLAIM").ok().filter(|c| !c.is_empty()) else { return };
+        let r = self.clone();
+        tokio::spawn(async move { r.claim(&claim).await });
+    }
+
+    /// Redeem the claim, retrying while the account service cannot be reached.
+    pub async fn claim(&self, claim: &str) {
+        let (account, signal) = self.urls();
+        // Saved before it is used: if the answer gets lost, the retry (or a restart) presents the same key.
+        let id = self.identity();
+        if let Err(e) = self.rt.store.put_internal("remote.identity", &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(id.secret_bytes())) { eprintln!("remote: cannot store the host key: {e}"); return; }
+        let mut wait = 1;
+        loop {
+            match kochukunj_remote_host::redeem_claim(&account, &signal, claim, &id).await {
+                Ok(Some((cfg, email))) => {
+                    if let Err((_, e)) = self.save(&cfg, &email) { eprintln!("remote: could not save the sign-in: {e}"); return; }
+                    self.spawn(cfg);
+                    return;
+                }
+                Ok(None) => { eprintln!("remote: this server's claim is not valid any more"); return; }
+                Err(e) => eprintln!("remote: could not claim this server: {e:#}"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            wait = (wait * 2).min(30);
+        }
+    }
+
+    /// The stored host key, or a new one. Signing in again keeps the key, so already paired phones keep working.
+    fn identity(&self) -> Identity {
+        self.rt.store.get_internal("remote.identity").and_then(|s| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).ok())
+            .and_then(|b| Identity::from_secret(&b).ok()).unwrap_or_else(Identity::generate)
+    }
+
+    fn save(&self, cfg: &Config, email: &str) -> Res<()> {
+        let st = &self.rt.store;
+        // secrets only go into the encrypted vault; if there is none, nothing is saved at all
+        st.put_internal("remote.session", &cfg.session).map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
+        st.put_internal("remote.identity", &cfg.identity_secret).map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
+        st.set_setting("remote.host_id", &cfg.host_id).map_err(ierr)?;
+        st.set_setting("remote.email", email).map_err(ierr)?;
+        self.rt.broker.audit_note("remote_signin", json!({"email": email}));
+        Ok(())
+    }
 
     fn spawn(&self, cfg: Config) {
         self.stop();
@@ -63,6 +108,7 @@ impl Remote {
     pub fn routes(self: Arc<Self>) -> Router {
         Router::new()
             .route("/api/remote/status", get(status))
+            .route("/api/remote/activity", get(activity))
             .route("/api/remote/signin/start", post(signin_start))
             .route("/api/remote/signin/verify", post(signin_verify))
             .route("/api/remote/pair", post(pair))
@@ -86,6 +132,11 @@ async fn status(State(r): R) -> Json<Value> {
         "can_store": r.rt.store.encrypted(),
         "link": link,
     }))
+}
+
+/// What the hosting service asks before it puts a server to sleep.
+async fn activity(State(r): R) -> Json<Value> {
+    Json(json!({"signed_in": r.config().is_some(), "busy": r.rt.active(), "phones": kochukunj_remote_host::phones_connected(), "next_run": r.rt.next_task()}))
 }
 
 #[derive(Deserialize)] struct Start { email: String, account_url: Option<String>, signal_url: Option<String> }
@@ -116,19 +167,8 @@ async fn signin_verify(State(r): R, Json(b): Json<Verify>) -> Res<StatusCode> {
     let (account, signal) = r.urls();
     if account.is_empty() || signal.is_empty() { return bad("Enter the account server and relay addresses first."); }
     let session = kochukunj_remote_host::email_verify(&account, b.email.trim(), b.code.trim()).await.map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))?;
-    // keep the same host key when signing in again, so already paired phones keep working
-    let id = match r.rt.store.get_internal("remote.identity").and_then(|s| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).ok()).and_then(|b| Identity::from_secret(&b).ok()) {
-        Some(id) => id,
-        None => Identity::generate(),
-    };
-    let cfg = kochukunj_remote_host::enroll_as(&account, &signal, &session, id).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
-    let st = &r.rt.store;
-    // secrets only go into the encrypted vault; if there is none, nothing is saved at all
-    st.put_internal("remote.session", &cfg.session).map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
-    st.put_internal("remote.identity", &cfg.identity_secret).map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
-    st.set_setting("remote.host_id", &cfg.host_id).map_err(ierr)?;
-    st.set_setting("remote.email", b.email.trim()).map_err(ierr)?;
-    r.rt.broker.audit_note("remote_signin", json!({"email": b.email.trim()}));
+    let cfg = kochukunj_remote_host::enroll_as(&account, &signal, &session, r.identity()).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    r.save(&cfg, b.email.trim())?;
     r.spawn(cfg);
     Ok(StatusCode::NO_CONTENT)
 }

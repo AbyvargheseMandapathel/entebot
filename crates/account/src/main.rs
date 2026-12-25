@@ -30,7 +30,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         None => { eprintln!("account: push notifications are off (set KOCHUKUNJ_FCM_SERVICE_ACCOUNT to turn them on)"); None }
     };
-    let opts = Options { internal_token: token, signal_url, trust_proxy: env("KOCHUKUNJ_TRUST_PROXY").as_deref() == Some("1"), pusher };
+    // Optional: the hosting service (one container per customer). Its secret, its address, and its page's origin.
+    let hosting_token = env("KOCHUKUNJ_HOSTING_TOKEN");
+    if hosting_token.as_ref().is_some_and(|t| t.len() < 32) { return Err("KOCHUKUNJ_HOSTING_TOKEN must be at least 32 characters".into()); }
+    if hosting_token.is_some() && hosting_token == token { return Err("KOCHUKUNJ_HOSTING_TOKEN must differ from KOCHUKUNJ_INTERNAL_TOKEN".into()); }
+    let hosting_url = env("KOCHUKUNJ_HOSTING_URL").map(|u| u.trim_end_matches('/').to_string());
+    if let Some(u) = &hosting_url { kochukunj_remote::transport::check_secure(u, "http").map_err(|e| format!("KOCHUKUNJ_HOSTING_URL: {e}"))?; }
+    let web_origin = env("KOCHUKUNJ_WEB_ORIGIN").or_else(|| hosting_url.clone()).map(|u| u.trim_end_matches('/').to_string());
+    let opts = Options { internal_token: token, signal_url, trust_proxy: env("KOCHUKUNJ_TRUST_PROXY").as_deref() == Some("1"), pusher, hosting_token, hosting_url, web_origin };
     let db = env("KOCHUKUNJ_ACCOUNT_DB").unwrap_or_else(|| "account.db".into());
     let bind = env("KOCHUKUNJ_ACCOUNT_BIND").unwrap_or_else(|| "127.0.0.1:8788".into());
 

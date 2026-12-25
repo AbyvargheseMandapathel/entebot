@@ -79,10 +79,11 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
-  // Back in the foreground: the link may have died while the phone slept, so check it.
+  // Back in the foreground: the link may have died while the phone slept, so check it. In the background: let it go.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _conn?.onResumed();
+    if (state == AppLifecycleState.paused) _conn?.onPaused();
   }
 
   @override

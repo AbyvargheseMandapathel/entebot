@@ -1,0 +1,36 @@
+# The hosting service behind automatic HTTPS. See README.md in this folder.
+#   cp .env.example .env && cp plans.example.json plans.json   (fill both in)
+#   sudo sh setup.sh && docker compose up -d --build
+name: kochukunj-hosting
+services:
+  hosting:
+    build: { context: ../.., dockerfile: deploy/Dockerfile, target: hosting }
+    restart: unless-stopped
+    userns_mode: host # it must reach the Docker socket, also with userns-remap on
+    environment:
+      KOCHUKUNJ_HOSTING_TOKEN: ${KOCHUKUNJ_HOSTING_TOKEN:?set KOCHUKUNJ_HOSTING_TOKEN in .env}
+      KOCHUKUNJ_HOSTING_PUBLIC_URL: https://${HOSTING_DOMAIN:?set HOSTING_DOMAIN in .env}
+      KOCHUKUNJ_ACCOUNT_URL: ${KOCHUKUNJ_ACCOUNT_URL:?set KOCHUKUNJ_ACCOUNT_URL in .env}
+      KOCHUKUNJ_SIGNAL_URL: ${KOCHUKUNJ_SIGNAL_URL:?set KOCHUKUNJ_SIGNAL_URL in .env}
+      KOCHUKUNJ_HOSTING_PLANS: /etc/kochukunj/plans.json
+      KOCHUKUNJ_HOSTING_CAPACITY_MB: ${KOCHUKUNJ_HOSTING_CAPACITY_MB:?set KOCHUKUNJ_HOSTING_CAPACITY_MB in .env}
+      KOCHUKUNJ_HOSTING_IDLE_MINUTES: ${KOCHUKUNJ_HOSTING_IDLE_MINUTES:-}
+      KOCHUKUNJ_HOSTING_KEEP_DAYS: ${KOCHUKUNJ_HOSTING_KEEP_DAYS:-}
+      KOCHUKUNJ_HOSTING_MAX_PER_ACCOUNT: ${KOCHUKUNJ_HOSTING_MAX_PER_ACCOUNT:-}
+      KOCHUKUNJ_HOSTING_IMAGE: ${KOCHUKUNJ_HOSTING_IMAGE:-}
+      KOCHUKUNJ_HOSTING_RUNTIME: ${KOCHUKUNJ_HOSTING_RUNTIME:-}
+      KOCHUKUNJ_HOSTING_DISK_QUOTA: ${KOCHUKUNJ_HOSTING_DISK_QUOTA:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?set STRIPE_SECRET_KEY in .env}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?set STRIPE_WEBHOOK_SECRET in .env}
+    volumes: [hosting-data:/data, ./plans.json:/etc/kochukunj/plans.json:ro, /var/run/docker.sock:/var/run/docker.sock]
+    networks: [internal]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { HOSTING_DOMAIN: "${HOSTING_DOMAIN}" }
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, caddy-data:/data, caddy-config:/config]
+    depends_on: [hosting]
+    networks: [internal]
+volumes: { hosting-data: {}, caddy-data: {}, caddy-config: {} }
+networks: { internal: {} }

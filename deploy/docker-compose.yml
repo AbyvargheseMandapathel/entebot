@@ -15,6 +15,9 @@ services:
       KOCHUKUNJ_ALLOW_INSECURE_REMOTE: "1"  # plain http between containers on the private network only
       # Push notifications to phones: the Firebase service account file, inside ./secrets. Empty: push is off.
       KOCHUKUNJ_FCM_SERVICE_ACCOUNT: ${KOCHUKUNJ_FCM_SERVICE_ACCOUNT:-}
+      # The hosting service (deploy/hosting), if you run one. Empty: off.
+      KOCHUKUNJ_HOSTING_TOKEN: ${KOCHUKUNJ_HOSTING_TOKEN:-}
+      KOCHUKUNJ_HOSTING_URL: ${KOCHUKUNJ_HOSTING_URL:-}
     volumes: [account-data:/data, ./secrets:/secrets:ro]
     networks: [internal]
   signal:
