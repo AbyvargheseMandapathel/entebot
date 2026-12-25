@@ -3,7 +3,7 @@
   "$schema": "https://unpkg.com/wrangler/config-schema.json",
   "name": "kochukunj-site",
   "compatibility_date": "2026-12-01",
-  "workers_dev": true,
+  "workers_dev": false,
   "assets": { "directory": "." },
   // kochukunj.com is a zone in the same Cloudflare account; Cloudflare makes the DNS records and certificates.
   "routes": [
