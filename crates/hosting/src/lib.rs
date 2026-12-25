@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 
 pub fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
 
+pub(crate) fn new_id() -> String { use rand::RngCore; let mut b = [0u8; 8]; rand::rngs::OsRng.fill_bytes(&mut b); stripe::hex(&b) }
+
 /// What can be bought. Read from a JSON file (deploy/hosting/plans.example.json).
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +41,14 @@ pub fn plans(json: &str) -> Result<Vec<Plan>> {
     Ok(p)
 }
 
+/// An email address or an https page, as a link.
+pub fn contact_link(s: &str) -> Result<String> {
+    let s = s.trim();
+    if s.starts_with("https://") && !s.contains(char::is_whitespace) { return Ok(s.into()); }
+    if s.contains('@') && s.chars().all(|c| c.is_ascii_alphanumeric() || "@.-_+".contains(c)) { return Ok(format!("mailto:{s}")); }
+    bail!("the contact must be an email address or an https:// page")
+}
+
 pub struct Config {
     pub plans: Vec<Plan>,
     /// This service's own address, for links back from Stripe.
@@ -50,6 +60,8 @@ pub struct Config {
     pub token: String,
     /// Memory this machine has for servers. Sales stop when the plans sold would need more.
     pub capacity_mb: u64,
+    /// Where customers write while payments are off: a `mailto:` or `https:` link.
+    pub contact: Option<String>,
     pub max_per_account: usize,
     /// Sleep after this long without use.
     pub idle: i64,
@@ -97,6 +109,12 @@ impl AccountApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn contact_is_an_email_or_a_page() {
+        assert_eq!(contact_link("hi@example.com").unwrap(), "mailto:hi@example.com");
+        assert_eq!(contact_link("https://example.com/contact").unwrap(), "https://example.com/contact");
+        for bad in ["", "javascript:alert(1)//@x", "http://example.com", "a b@example.com"] { assert!(contact_link(bad).is_err(), "{bad}"); }
+    }
     #[test]
     fn plans_are_checked() {
         let one = r#"{"id":"s","name":"S","price":"price_1","price_label":"x","cpus":1,"memory_mb":1024,"disk_gb":10}"#;

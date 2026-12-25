@@ -32,6 +32,41 @@ impl Hosting {
     }
     pub fn plan(&self, id: &str) -> Option<&Plan> { self.cfg.plans.iter().find(|p| p.id == id) }
 
+    /// Whether the plans sold so far leave memory for one more of this plan.
+    pub fn has_room(&self, plan: &Plan) -> Result<bool> {
+        let sold: u64 = self.db.all()?.iter().filter_map(|s| self.plan(&s.plan)).map(|p| p.memory_mb).sum();
+        Ok(sold + plan.memory_mb <= self.cfg.capacity_mb)
+    }
+
+    /// The operator gives somebody a server without Stripe. It starts when they first sign in with this email.
+    pub fn grant(&self, email: &str, plan: &str, name: &str) -> Result<String> {
+        let (email, name) = (email.trim().to_lowercase(), name.trim());
+        if !email.contains('@') || name.is_empty() || name.chars().count() > 40 { bail!("give an email address and a name of up to 40 characters"); }
+        let plan = self.plan(plan).with_context(|| format!("no plan called `{plan}`; there are: {}", self.cfg.plans.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(", ")))?;
+        if !self.has_room(plan)? { bail!("no room: the servers would need more than KOCHUKUNJ_HOSTING_CAPACITY_MB"); }
+        let id = crate::new_id();
+        self.db.exec("INSERT INTO servers(id,account_id,email,name,plan,created,billing) VALUES(?1,'',?2,?3,?4,?5,'active')", params![id, email, name, plan.id, now()])?;
+        Ok(id)
+    }
+
+    /// Ends a server given with `grant`: it stops, and its data is erased later, as for a cancelled subscription.
+    pub fn end(&self, id: &str) -> Result<()> {
+        let s = self.db.get(id)?.context("no such server")?;
+        if !s.subscription.is_empty() { bail!("this server is paid with Stripe; cancel its subscription there"); }
+        if s.account_id.is_empty() { self.db.exec("DELETE FROM servers WHERE id=?1", [id])?; return Ok(()); } // never picked up
+        self.db.exec("UPDATE servers SET billing='suspended', awake=0, suspended_at=?2 WHERE id=?1 AND billing!='suspended'", params![id, now()])?;
+        Ok(())
+    }
+
+    /// Servers given to this email become this account's. Signing in proved that the address is theirs.
+    pub fn adopt(self: &Arc<Self>, who: &crate::Person) -> Result<()> {
+        for s in self.db.of_account("")?.into_iter().filter(|s| s.email == who.email && !s.deleting) {
+            let n = self.db.exec("UPDATE servers SET account_id=?2, awake=1, last_active=?3, state='starting' WHERE id=?1 AND account_id=''", params![s.id, who.id, now()])?;
+            if n > 0 { self.poke(&s.id); }
+        }
+        Ok(())
+    }
+
     /// Look after every server, forever.
     pub async fn run(self: Arc<Self>, every: Duration) {
         let mut t = tokio::time::interval(every);
@@ -97,6 +132,7 @@ impl Hosting {
         let Some(s) = self.db.get(id)? else { return Ok(()) };
         let t = now();
         if s.deleting { return self.delete(&s).await; }
+        if s.account_id.is_empty() { return Ok(()); } // given away, not picked up yet
         match s.billing {
             Billing::Awaiting => {
                 // Closed first, so an old payment page cannot charge for a server that no longer exists.

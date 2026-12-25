@@ -27,6 +27,9 @@ impl Stripe {
         let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().unwrap_or_default();
         Stripe { http, base: base.into(), key: key.into(), webhook_secret: webhook_secret.into() }
     }
+    /// No payments yet: the page says so, and the operator hands out servers (`kochukunj-hosting grant`).
+    pub fn off() -> Self { Self::new("", "") }
+    pub fn on(&self) -> bool { !self.key.is_empty() && !self.webhook_secret.is_empty() }
     /// `Ok(None)`: Stripe has no such object.
     async fn call(&self, method: reqwest::Method, path: &str, form: &[(&str, &str)]) -> Result<Option<Value>> {
         let mut r = self.http.request(method, format!("{}{path}", self.base)).bearer_auth(&self.key).header("stripe-version", VERSION);
@@ -83,6 +86,7 @@ impl Stripe {
 
     /// The `Stripe-Signature` header: made with our secret, over exactly this body, within five minutes.
     pub fn signed(&self, header: &str, body: &[u8], now: i64) -> bool {
+        if !self.on() { return false; } // anyone could sign with an empty secret
         let part = |k: &'static str| header.split(',').filter_map(move |p| p.trim().split_once('=')).filter(move |(n, _)| *n == k).map(|(_, v)| v);
         let Some(t) = part("t").next() else { return false };
         if !t.parse::<i64>().is_ok_and(|t| (now - t).abs() <= 300) { return false; }
@@ -113,6 +117,8 @@ pub fn sign(secret: &str, body: &[u8], t: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn with_payments_off_no_webhook_is_genuine() { assert!(!Stripe::off().signed(&sign("", b"{}", 1000), b"{}", 1000)); }
     #[test]
     fn webhook_signatures() {
         let s = Stripe::new("k", "whsec_x");

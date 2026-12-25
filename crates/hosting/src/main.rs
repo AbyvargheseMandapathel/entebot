@@ -26,14 +26,43 @@ fn main() -> Result<()> {
     let account_internal_url = if env("KOCHUKUNJ_ACCOUNT_INTERNAL_URL").is_some() { url("KOCHUKUNJ_ACCOUNT_INTERNAL_URL", "http")? } else { account_url.clone() };
     let capacity_mb = number("KOCHUKUNJ_HOSTING_CAPACITY_MB", 0, 0)? as u64;
     if capacity_mb == 0 { bail!("KOCHUKUNJ_HOSTING_CAPACITY_MB is required: the memory this machine has for servers"); }
-    let stripe = Stripe::new(&need("STRIPE_SECRET_KEY")?, &need("STRIPE_WEBHOOK_SECRET")?);
+    let stripe = match (env("STRIPE_SECRET_KEY"), env("STRIPE_WEBHOOK_SECRET")) {
+        (Some(k), Some(w)) => Stripe::new(&k, &w),
+        (None, None) => Stripe::off(),
+        _ => bail!("set both STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET, or neither while payments are off"),
+    };
+    let contact = env("KOCHUKUNJ_HOSTING_CONTACT").map(|c| kochukunj_hosting::contact_link(&c)).transpose().context("KOCHUKUNJ_HOSTING_CONTACT")?;
     let docker = Docker { image: env("KOCHUKUNJ_HOSTING_IMAGE").unwrap_or_else(|| "kochukunj:latest".into()), network: env("KOCHUKUNJ_HOSTING_NETWORK").unwrap_or_else(|| "kochukunj-hosted".into()),
         account_url: account_url.clone(), signal_url: signal_url.clone(), runtime: env("KOCHUKUNJ_HOSTING_RUNTIME"), disk_quota: env("KOCHUKUNJ_HOSTING_DISK_QUOTA").as_deref() != Some("0") };
     if !docker.disk_quota { eprintln!("hosting: WARNING: disk limits are off; one customer can fill the disk for everyone"); }
-    let cfg = Config { plans, public_url: url("KOCHUKUNJ_HOSTING_PUBLIC_URL", "http")?, account_url, signal_url, account_internal_url, token, capacity_mb,
+    let cfg = Config { plans, public_url: url("KOCHUKUNJ_HOSTING_PUBLIC_URL", "http")?, account_url, signal_url, account_internal_url, token, capacity_mb, contact,
         max_per_account: number("KOCHUKUNJ_HOSTING_MAX_PER_ACCOUNT", 5, 1)? as usize, idle: number("KOCHUKUNJ_HOSTING_IDLE_MINUTES", 15, 5)? * 60, keep: number("KOCHUKUNJ_HOSTING_KEEP_DAYS", 14, 1)? * 86400 };
     let db = env("KOCHUKUNJ_HOSTING_DB").unwrap_or_else(|| "hosting.db".into());
     let bind = env("KOCHUKUNJ_HOSTING_BIND").unwrap_or_else(|| "127.0.0.1:8790".into());
+
+    // For the operator, beside the running service: hand out servers without Stripe.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        [] | ["check"] => {}
+        ["grant", email, plan, name] => {
+            let h = Hosting::new(cfg, Store::open(&db)?, Arc::new(docker), stripe);
+            println!("Server {} is ready for {email}. It starts when they sign in at {}", h.grant(email, plan, name)?, h.cfg.public_url);
+            return Ok(());
+        }
+        ["end", id] => {
+            let h = Hosting::new(cfg, Store::open(&db)?, Arc::new(docker), stripe);
+            h.end(id)?;
+            println!("Ended. If it was in use, its data is erased after {} days.", h.cfg.keep / 86400);
+            return Ok(());
+        }
+        ["list"] => {
+            for s in Store::open(&db)?.all()? { println!("{}  {}  {}  {}  {}  {}", s.id, s.email, s.plan, s.billing.as_str(), if s.account_id.is_empty() { "not picked up" } else { &s.state }, s.name); }
+            return Ok(());
+        }
+        _ => bail!("usage: kochukunj-hosting [check | list | grant EMAIL PLAN NAME | end ID]"),
+    }
+    if !stripe.on() { eprintln!("hosting: payments are off (no Stripe keys); give out servers with `kochukunj-hosting grant`"); }
 
     tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async move {
         // `kochukunj-hosting check`: what setup.sh runs last.

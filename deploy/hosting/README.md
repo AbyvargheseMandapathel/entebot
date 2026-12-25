@@ -25,7 +25,7 @@ not know, install [gVisor](https://gvisor.dev) and set `KOCHUKUNJ_HOSTING_RUNTIM
 - A Linux machine **only for this**, with Docker, iptables and systemd, and a DNS name that points at it. The service
   controls Docker, which is as powerful as root. Containers cannot reach their own machine, so your KochuKunj Remote
   services ([deploy](../README.md)) must be on another one.
-- A [Stripe](https://stripe.com) account.
+- A [Stripe](https://stripe.com) account, once you take payments.
 
 ## Steps
 
@@ -45,6 +45,19 @@ not know, install [gVisor](https://gvisor.dev) and set `KOCHUKUNJ_HOSTING_RUNTIM
    start it again.
 8. `docker compose up -d --build`, then `docker compose exec hosting kochukunj-hosting check`. It should say
    "The network rules work."
+
+## Before you take payments
+
+Leave the Stripe settings empty and skip step 5. The page shows the plans with "Payments are coming soon", and a Contact us button
+when `KOCHUKUNJ_HOSTING_CONTACT` is set. When somebody writes to you, give them a server:
+
+```sh
+docker compose exec hosting kochukunj-hosting grant them@example.com starter "Their server"
+docker compose exec hosting kochukunj-hosting list
+docker compose exec hosting kochukunj-hosting end SERVER_ID    # stops it; the data is erased after 14 days
+```
+
+It starts when they sign in on the page with that email. These servers are never charged, also after you turn Stripe on.
 
 ## What happens when
 

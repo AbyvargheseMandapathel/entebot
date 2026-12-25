@@ -72,7 +72,8 @@ async fn call(app: &Router, method: &str, path: &str, token: Option<&str>, body:
     (st, serde_json::from_slice(&b).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&b).into())))
 }
 
-async fn setup() -> T {
+async fn setup() -> T { setup_with(true).await }
+async fn setup_with(payments: bool) -> T {
     let (hl, al, sl) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
     let u = |l: &tokio::net::TcpListener| format!("http://{}", l.local_addr().unwrap());
     let (hosting_url, acct_url, stripe_url) = (u(&hl), u(&al), u(&sl));
@@ -82,8 +83,8 @@ async fn setup() -> T {
     let boxes = Arc::new(Boxes::default());
     let p = |id: &str, mem: u64| json!({"id": id, "name": id, "price": format!("price_{id}"), "price_label": "x", "cpus": 1, "memory_mb": mem, "disk_gb": 10});
     let cfg = Config { plans: plans(&json!([p("small", 2048), p("big", 4096)]).to_string()).unwrap(), public_url: "https://cloud.example.com".into(), account_url: acct_url.clone(), signal_url: "wss://signal.example.com/signal".into(),
-        account_internal_url: acct_url.clone(), token: TOKEN.into(), capacity_mb: 8192, max_per_account: 3, idle: 900, keep: 14 * 86400 };
-    let h = Hosting::new(cfg, Store::open(":memory:").unwrap(), boxes.clone(), Stripe::with_base(&stripe_url, "sk", WHSEC));
+        account_internal_url: acct_url.clone(), token: TOKEN.into(), capacity_mb: 8192, contact: Some("mailto:hi@example.com".into()), max_per_account: 3, idle: 900, keep: 14 * 86400 };
+    let h = Hosting::new(cfg, Store::open(":memory:").unwrap(), boxes.clone(), if payments { Stripe::with_base(&stripe_url, "sk", WHSEC) } else { Stripe::off() });
     let app = kochukunj_hosting::router(h.clone());
     let (a2, h2, s2) = (account.clone(), app.clone(), stripe_router(stripe.clone()));
     tokio::spawn(async move { axum::serve(al, a2).await.unwrap() });
@@ -391,4 +392,36 @@ async fn only_the_hosting_page_may_sign_in_from_a_browser() {
     for (o, p) in [("https://evil.example", "/v1/auth/email/start"), ("https://cloud.example.com", "/v1/ticket")] { assert!(!ask(o, p).await.unwrap().headers().contains_key("access-control-allow-origin"), "{o} {p}"); }
     let page = t.app.clone().oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
     assert!(page.headers()["content-security-policy"].to_str().unwrap().contains(&format!("connect-src 'self' {}", t.acct_url)));
+}
+
+#[tokio::test]
+async fn without_payments_the_operator_hands_out_servers() {
+    let t = setup_with(false).await;
+    let c = call(&t.app, "GET", "/v1/config", None, json!(null)).await.1;
+    assert_eq!((c["payments"].as_bool(), c["contact"].as_str()), (Some(false), Some("mailto:hi@example.com")));
+    let me = t.sign_in("me@example.com").await;
+    let (st, m) = call(&t.app, "POST", "/v1/servers", Some(&me), json!({"name": "Mine", "plan": "small"})).await;
+    assert_eq!(st, 409);
+    assert!(m.as_str().unwrap().contains("coming soon"));
+    assert_eq!(t.hook("customer.subscription.updated", json!({"id": "sub_1"})).await, 400, "no webhook is believed");
+
+    assert!(t.h.grant("me@example.com", "huge", "X").is_err());
+    let id = t.h.grant(" Me@Example.com ", "small", "Gift").unwrap();
+    t.h.tick().await;
+    assert_eq!(t.boxes.count("run"), 0, "waits for its owner");
+    let other = t.sign_in("other@example.com").await;
+    assert_eq!(call(&t.app, "GET", "/v1/servers", Some(&other), json!(null)).await.1, json!([]));
+    assert_eq!(call(&t.app, "GET", "/v1/servers", Some(&me), json!(null)).await.1[0]["name"], "Gift");
+    t.until("it starts for its owner", || t.boxes.running(&id)).await;
+    call(&t.app, "GET", "/v1/servers", Some(&me), json!(null)).await;
+    assert_eq!(t.boxes.count("run"), 1);
+
+    t.h.end(&id).unwrap();
+    t.h.tick().await;
+    assert!(!t.boxes.running(&id));
+    assert_eq!(t.boxes.data.lock().unwrap().len(), 1, "kept for a while");
+    // one that nobody picked up just goes away
+    let id = t.h.grant("late@example.com", "small", "X").unwrap();
+    t.h.end(&id).unwrap();
+    assert!(t.h.db.get(&id).unwrap().is_none());
 }

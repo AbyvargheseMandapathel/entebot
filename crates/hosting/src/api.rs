@@ -61,16 +61,18 @@ async fn style() -> impl IntoResponse { ([(header::CONTENT_TYPE, "text/css; char
 
 async fn config(State(h): State<App>) -> Json<Value> {
     let plans: Vec<Value> = h.cfg.plans.iter().map(|p| json!({"id": p.id, "name": p.name, "price": p.price_label, "cpus": p.cpus, "memory_mb": p.memory_mb, "disk_gb": p.disk_gb})).collect();
-    Json(json!({"account_url": h.cfg.account_url, "plans": plans, "idle_minutes": h.cfg.idle / 60, "keep_days": h.cfg.keep / 86400}))
+    Json(json!({"account_url": h.cfg.account_url, "plans": plans, "payments": h.stripe.on(), "contact": h.cfg.contact, "idle_minutes": h.cfg.idle / 60, "keep_days": h.cfg.keep / 86400}))
 }
 
 async fn list(State(h): State<App>, c: Customer) -> Res<Json<Value>> {
+    h.adopt(&c.who).map_err(oops)?;
     Ok(Json(h.db.of_account(&c.who.id).map_err(oops)?.iter().map(|s| view(&h, s)).collect()))
 }
 
 #[derive(Deserialize)] struct New { name: String, plan: String }
 /// Makes a server that waits for its payment, and Stripe's page to pay on. Nothing runs until Stripe says it is paid.
 async fn create(State(h): State<App>, c: Customer, Json(b): Json<New>) -> Res<Json<Value>> {
+    payments(&h)?;
     let name = b.name.trim().to_string();
     if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) { return fail(StatusCode::BAD_REQUEST, "Give the server a name of up to 40 characters."); }
     let Some(plan) = h.plan(&b.plan) else { return fail(StatusCode::BAD_REQUEST, "Choose a plan.") };
@@ -86,10 +88,9 @@ async fn create(State(h): State<App>, c: Customer, Json(b): Json<New>) -> Res<Js
     }
     let all = h.db.all().map_err(oops)?;
     if all.iter().filter(|s| s.account_id == c.who.id).count() >= h.cfg.max_per_account { return fail(StatusCode::CONFLICT, "You have reached the number of servers one account can have."); }
-    let sold: u64 = all.iter().filter_map(|s| h.plan(&s.plan)).map(|p| p.memory_mb).sum();
-    if sold + plan.memory_mb > h.cfg.capacity_mb { eprintln!("hosting: sold out: {sold} MB of {} MB", h.cfg.capacity_mb); return fail(StatusCode::CONFLICT, "We are out of room for this plan right now. Try a smaller one, or come back later."); }
+    if !h.has_room(plan).map_err(oops)? { eprintln!("hosting: sold out: no room for `{}` in {} MB", plan.id, h.cfg.capacity_mb); return fail(StatusCode::CONFLICT, "We are out of room for this plan right now. Try a smaller one, or come back later."); }
     let customer = all.iter().rev().find(|s| s.account_id == c.who.id && !s.customer.is_empty()).map(|s| s.customer.clone()).unwrap_or_default();
-    let id = { use rand::RngCore; let mut b = [0u8; 8]; rand::rngs::OsRng.fill_bytes(&mut b); crate::stripe::hex(&b) };
+    let id = crate::new_id();
     h.db.add(&id, &c.who.id, &c.who.email, &name, &plan.id, now()).map_err(oops)?;
     match h.stripe.checkout(&id, &plan.price, &customer, &c.who.email, &h.cfg.public_url).await {
         Ok((ck, url)) => { h.db.exec("UPDATE servers SET checkout=?2 WHERE id=?1", params![id, ck]).map_err(oops)?; Ok(Json(json!({"id": id, "url": url}))) }
@@ -97,8 +98,11 @@ async fn create(State(h): State<App>, c: Customer, Json(b): Json<New>) -> Res<Js
     }
 }
 
+fn payments(h: &Hosting) -> Res<()> { if h.stripe.on() { Ok(()) } else { fail(StatusCode::CONFLICT, "Payments are coming soon. Contact us to get a server.") } }
+
 /// A new payment page: for a server never paid for, or one whose subscription has ended (its data is still here).
 async fn checkout(State(h): State<App>, c: Customer, Path(id): Path<String>) -> Res<Json<Value>> {
+    payments(&h)?;
     let _one = h.buying.lock().await;
     let s = mine(&h, &c, &id)?;
     if !(s.billing == Billing::Awaiting || s.billing == Billing::Suspended && over(&s.sub_status)) { return fail(StatusCode::CONFLICT, "This server already has a subscription. Use Billing to change it."); }

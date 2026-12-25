@@ -75,11 +75,12 @@ function card(s) {
   const pay = act(async () => { location.href = (await call('POST', id + '/checkout')).url; });
   const bill = act(async () => { location.href = (await call('POST', id + '/billing')).url; });
   const toggle = (kind, data) => () => { if (panel && panel.kind === kind) delete open[s.id]; else open[s.id] = { kind, data }; draw(true); };
-  if (s.billing === 'awaiting') { lines.push(el('p', {}, 'Finish the payment to start this server.')); buttons.push(el('button', { className: 'go', onclick: pay }, 'Pay')); }
+  if (s.billing === 'awaiting' && !config.payments) lines.push(el('p', {}, 'Payments are coming soon.'));
+  else if (s.billing === 'awaiting') { lines.push(el('p', {}, 'Finish the payment to start this server.')); buttons.push(el('button', { className: 'go', onclick: pay }, 'Pay')); }
   if (s.billing === 'past_due') lines.push(el('p', { className: 'err' }, 'The last payment failed. Update your card under Billing to keep the server.'));
   if (s.billing === 'suspended') {
-    lines.push(el('p', { className: 'err' }, 'There is no active subscription. The data is deleted on ' + date(s.delete_at) + '.'));
-    if (s.can_renew) buttons.push(el('button', { className: 'go', onclick: pay }, 'Subscribe again'));
+    lines.push(el('p', { className: 'err' }, 'This server has ended. The data is deleted on ' + date(s.delete_at) + '.'));
+    if (s.can_renew && config.payments) buttons.push(el('button', { className: 'go', onclick: pay }, 'Subscribe again'));
   }
   if (paid && s.ends_at) lines.push(el('p', {}, 'Cancelled. It stops on ' + date(s.ends_at) + '.'));
   if (s.error) lines.push(el('p', { className: 'err' }, s.error));
@@ -112,15 +113,23 @@ function extra(s, id, panel) {
   }
   const name = el('input', { required: true, autocomplete: 'off' });
   return el('form', { onsubmit: act(async () => { await call('DELETE', id, { name: name.value }); delete open[s.id]; await load(); }) },
-    el('p', {}, 'This ends the subscription now and erases every agent, chat and file on the server. It cannot be undone.'),
+    el('p', {}, 'This ends ' + (s.has_billing ? 'the subscription' : 'the server') + ' now and erases every agent, chat and file on the server. It cannot be undone.'),
     field('Type “' + s.name + '” to confirm', name),
     el('div', { className: 'row' }, el('button', { className: 'bad' }, 'Delete for good'), el('button', { type: 'button', onclick: close }, 'Keep it')));
 }
 
+const specs = (p) => el('span', {}, el('b', {}, p.name), ' ', el('span', { className: 'dim' }, p.cpus + ' CPU · ' + p.memory_mb / 1024 + ' GB memory · ' + p.disk_gb + ' GB disk'));
+
+function soon() {
+  return el('section', { id: 'soon' }, el('h2', {}, 'New server'), ...config.plans.map((p) => el('div', { className: 'plan' }, specs(p), el('b', {}, p.price))),
+    el('p', {}, config.contact ? 'Payments are coming soon. Until then, contact us and we will set up a server for you.' : 'Payments are coming soon.'),
+    config.contact ? el('div', { className: 'row' }, el('a', { className: 'go', href: config.contact }, 'Contact us')) : null);
+}
+
 function buy() {
+  if (!config.payments) return soon();
   const name = el('input', { required: true, maxLength: 40, value: 'My server' });
-  const plans = config.plans.map((p, i) => el('label', { className: 'plan' }, el('input', { type: 'radio', name: 'plan', value: p.id, checked: i === 0 }),
-    el('span', {}, el('b', {}, p.name), ' ', el('span', { className: 'dim' }, p.cpus + ' CPU · ' + p.memory_mb / 1024 + ' GB memory · ' + p.disk_gb + ' GB disk')), el('b', {}, p.price)));
+  const plans = config.plans.map((p, i) => el('label', { className: 'plan' }, el('input', { type: 'radio', name: 'plan', value: p.id, checked: i === 0 }), specs(p), el('b', {}, p.price)));
   return el('form', { className: 'card', onsubmit: act(async (ev) => {
     location.href = (await call('POST', '/v1/servers', { name: name.value, plan: new FormData(ev.target).get('plan') })).url;
   }) }, el('h2', {}, 'New server'), field('Name', name), el('fieldset', { 'aria-label': 'Plan' }, ...plans),
@@ -139,7 +148,7 @@ async function load() {
   clearTimeout(timer);
   servers = await call('GET', '/v1/servers');
   out.hidden = false;
-  draw(!main.querySelector('form.card h2'));
+  draw(!main.querySelector('form.card h2, #soon'));
   timer = setTimeout(() => load().catch(() => { timer = setTimeout(() => load().catch(() => {}), 15000); }), 5000);
 }
 

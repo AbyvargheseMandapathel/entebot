@@ -20,8 +20,9 @@ services:
       KOCHUKUNJ_HOSTING_IMAGE: ${KOCHUKUNJ_HOSTING_IMAGE:-}
       KOCHUKUNJ_HOSTING_RUNTIME: ${KOCHUKUNJ_HOSTING_RUNTIME:-}
       KOCHUKUNJ_HOSTING_DISK_QUOTA: ${KOCHUKUNJ_HOSTING_DISK_QUOTA:-}
-      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?set STRIPE_SECRET_KEY in .env}
-      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?set STRIPE_WEBHOOK_SECRET in .env}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-} # both empty: payments are "coming soon"
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      KOCHUKUNJ_HOSTING_CONTACT: ${KOCHUKUNJ_HOSTING_CONTACT:-}
     volumes: [hosting-data:/data, ./plans.json:/etc/kochukunj/plans.json:ro, /var/run/docker.sock:/var/run/docker.sock]
     networks: [internal]
   caddy:

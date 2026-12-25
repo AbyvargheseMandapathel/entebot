@@ -11,7 +11,8 @@ input:not([type=radio]), select { width: 100%; font: inherit; color: inherit; ba
 fieldset { border: 0; margin: .75rem 0; padding: 0; }
 .plan { display: flex; gap: .6rem; align-items: baseline; border: 1px solid var(--line); border-radius: 6px; padding: .6rem .75rem; margin: .4rem 0; } .plan > span { margin: 0; } .plan b:last-child { margin-left: auto; text-align: right; }
 button { font: inherit; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; padding: .5rem .85rem; cursor: pointer; }
-button.go { background: var(--go); border-color: var(--go); color: var(--on-go); } button.quiet { border-color: transparent; color: var(--dim); } button.bad { color: var(--bad); }
+a.go { display: inline-block; border: 1px solid; border-radius: 6px; padding: .5rem .85rem; text-decoration: none; }
+button.go, a.go { background: var(--go); border-color: var(--go); color: var(--on-go); } button.quiet { border-color: transparent; color: var(--dim); } button.bad { color: var(--bad); }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
 .row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .85rem; } .top { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }
