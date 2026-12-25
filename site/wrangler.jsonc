@@ -4,7 +4,10 @@
   "name": "kochukunj-site",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
-  "assets": { "directory": "." }
-  // Once kochukunj.com is a zone in the same Cloudflare account, add a comma above and:
-  // "routes": [{ "pattern": "kochukunj.com", "custom_domain": true }]
+  "assets": { "directory": "." },
+  // kochukunj.com is a zone in the same Cloudflare account; Cloudflare makes the DNS records and certificates.
+  "routes": [
+    { "pattern": "kochukunj.com", "custom_domain": true },
+    { "pattern": "www.kochukunj.com", "custom_domain": true }
+  ]
 }
