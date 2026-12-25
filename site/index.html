@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KochuKunj: all your AI agents in one app</title>
+<meta name="description" content="Run Claude Code, Codex, Gemini and local models side by side on your own computer. They split the work, check each other and can ask before they act. Free and open source.">
+<link rel="canonical" href="https://kochukunj.com/">
+<meta name="theme-color" content="#d92638">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KochuKunj">
+<meta property="og:url" content="https://kochukunj.com/">
+<meta property="og:title" content="KochuKunj: all your AI agents in one app">
+<meta property="og:description" content="Run Claude Code, Codex, Gemini and local models side by side on your own computer. Free and open source.">
+<meta property="og:image" content="https://kochukunj.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Meet KochuKunj, with the smiling KochuKunj character">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/BalooChettan2-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<div class="hero">
+  <header class="nav wrap">
+    <a class="brand" href="/"><img src="logo.svg" width="36" height="36" alt="">KochuKunj</a>
+    <nav aria-label="Main">
+      <a class="nav-link" href="#features">Features</a>
+      <a class="nav-link" href="#crew">Characters</a>
+      <a class="nav-link" href="https://github.com/AbyvargheseMandapathel/entebot">GitHub</a>
+      <a class="btn btn-small" href="#download">Download</a>
+    </nav>
+  </header>
+
+  <div class="intro wrap">
+    <h1><span>Meet</span> <img src="faces/kochukunj.svg" alt="" width="150" height="150"> <span>KochuKunj</span></h1>
+    <p>Run Claude Code, Codex, Gemini and local models side by side on your own computer. They split the work, check each other, and can ask before they act.</p>
+    <div class="actions">
+      <a class="btn" href="#download">Coming soon to Windows and web</a>
+      <a class="btn btn-line" href="https://github.com/AbyvargheseMandapathel/entebot">View on GitHub</a>
+    </div>
+  </div>
+</div>
+
+<main id="main">
+  <section class="demo wrap" aria-label="Example group chat">
+    <div class="app">
+      <div class="side" aria-hidden="true">
+        <b class="side-title">Chats</b>
+        <div class="row on"><img src="faces/kochukunj.svg" alt="" width="42" height="42"><div><b>Invoices</b><span>4 agents</span></div></div>
+        <div class="row"><img src="faces/unniyarcha.svg" alt="" width="42" height="42"><div><b>Unniyarcha</b><span>All 52 tests pass</span></div></div>
+        <div class="row"><img src="faces/ammachi.svg" alt="" width="42" height="42"><div><b>Ammachi</b><span>Your week, planned</span></div></div>
+        <div class="row"><img src="faces/dasan.svg" alt="" width="42" height="42"><div><b>Dasan</b><span>Three flights under $200</span></div></div>
+        <div class="row"><img src="faces/clara.svg" alt="" width="42" height="42"><div><b>Clara</b><span>Draft is in your folder</span></div></div>
+      </div>
+      <div class="chat">
+        <div class="chat-head"><b>Invoices</b><span class="stack"><img src="faces/kochukunj.svg" alt="KochuKunj" width="32" height="32"><img src="faces/monu.svg" alt="Monu" width="32" height="32"><img src="faces/ganga.svg" alt="Ganga" width="32" height="32"><img src="faces/appooppan.svg" alt="Appooppan" width="32" height="32"></span></div>
+        <div class="log" id="log">
+          <p class="me">Make this month’s invoice for Northwind.</p>
+          <div class="msg"><img src="faces/kochukunj.svg" alt="" width="40" height="40"><p><b>KochuKunj</b>On it. Monu, find the hours. Ganga, write it up.</p></div>
+          <div class="msg"><img src="faces/monu.svg" alt="" width="40" height="40"><p><b>Monu</b>40 hours, at $50 an hour.</p></div>
+          <div class="msg"><img src="faces/ganga.svg" alt="" width="40" height="40"><p><b>Ganga</b>Invoice ready. Total: <s>$20,000</s></p></div>
+          <div class="msg"><img src="faces/appooppan.svg" alt="" width="40" height="40"><p><b>Appooppan</b>One zero too many. 40 × $50 is $2,000. Fixed.</p></div>
+          <div class="ask" id="ask">
+            <p><b>KochuKunj wants to send the invoice</b>To Northwind, for $2,000</p>
+            <div><button class="btn btn-red" type="button" data-answer="allow">Allow once</button><button class="btn btn-quiet" type="button" data-answer="deny">Deny</button></div>
+          </div>
+          <div class="reply" id="reply" role="status"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="features wrap" id="features">
+    <h2>One app for the whole team</h2>
+    <div class="grid">
+      <article class="card plans">
+        <h3>Use the AI you already pay for</h3>
+        <p>Sign in with the tools you have, add an API key, or run a model on your own machine.</p>
+        <ul class="chips">
+          <li>Claude Code</li><li>Codex</li><li>Gemini</li><li>GitHub Copilot</li><li>Cursor</li><li>Grok</li><li>OpenCode</li><li>Cline</li><li>Kimi Code</li><li>Mistral</li><li>DeepSeek</li><li>OpenRouter</li><li>Ollama</li><li>LM Studio</li>
+        </ul>
+      </article>
+      <article class="card control">
+        <h3>Nothing risky without asking</h3>
+        <p>Set an agent to Ask first and it checks with you before each action. Every decision is logged, and one button stops them all.</p>
+        <div class="stop" aria-hidden="true"><i></i>Emergency stop</div>
+      </article>
+      <article class="card local">
+        <h3>It stays on your computer</h3>
+        <p>Chats, files and browser logins live on your machine. Your messages go only to the AI providers and apps you connect. No tracking.</p>
+      </article>
+      <article class="card apps">
+        <h3>Works with your apps</h3>
+        <p>About 250 ready-made connectors, switched on agent by agent.</p>
+        <ul class="logos">
+          <li><img src="logos/notion-com.png" alt="Notion" width="32" height="32"></li><li><img src="logos/linear-app.jpg" alt="Linear" width="32" height="32"></li><li><img src="logos/stripe-com.png" alt="Stripe" width="32" height="32"></li><li><img src="logos/supabase-com.png" alt="Supabase" width="32" height="32"></li><li><img src="logos/canva-com.png" alt="Canva" width="32" height="32"></li><li><img src="logos/zapier-com.png" alt="Zapier" width="32" height="32"></li><li><img src="logos/atlassian-com.png" alt="Atlassian" width="32" height="32"></li><li><img src="logos/airtable-com.png" alt="Airtable" width="32" height="32"></li><li><img src="logos/hubspot-com.png" alt="HubSpot" width="32" height="32"></li><li><img src="logos/vercel-com.png" alt="Vercel" width="32" height="32"></li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <section class="crew" id="crew">
+    <div class="wrap">
+      <h2>Give every agent a face</h2>
+      <p>Pick from 21 characters. Each agent keeps its own chat, memory and folder.</p>
+      <ul id="faces"></ul>
+    </div>
+  </section>
+
+  <section class="download wrap" id="download">
+    <img src="logo.svg" alt="" width="120" height="120" loading="lazy">
+    <h2>Windows and web, coming soon</h2>
+    <p>The Windows app runs in its own window. The web version will let you reach your agents from any browser. KochuKunj is free and open source.</p>
+    <a class="btn btn-red" href="https://github.com/AbyvargheseMandapathel/entebot">Follow it on GitHub</a>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="dialogue" lang="ml">“കൊച്ചുകുഞ്ഞിനോട് ഒടക്കാൻ നിക്കല്ലേ.. ഒടച്ചു കയ്യിൽ തരും ഞാൻ..”</p>
+    <div class="foot">
+      <span>KochuKunj, made by <a href="https://github.com/AbyvargheseMandapathel">Aby Varghese Mandapathel</a></span>
+      <nav aria-label="Footer">
+        <a href="https://github.com/AbyvargheseMandapathel/entebot">Source code</a>
+        <a href="https://github.com/AbyvargheseMandapathel/entebot/releases">Releases</a>
+        <a href="https://github.com/AbyvargheseMandapathel/entebot/issues">Report a problem</a>
+        <a href="https://github.com/AbyvargheseMandapathel/entebot/blob/main/LICENSE">AGPL-3.0 license</a>
+      </nav>
+    </div>
+  </div>
+</footer>
+<script src="main.js"></script>
+</body>
+</html>
