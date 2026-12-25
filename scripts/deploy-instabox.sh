@@ -26,7 +26,7 @@ EMAIL=""
 ACCOUNT_URL="${KOCHUKUNJ_ACCOUNT_URL:-}"
 SIGNAL_URL="${KOCHUKUNJ_SIGNAL_URL:-}"
 MODE=deploy
-REPO="${KOCHUKUNJ_REPO:-AbyvargheseMandapathel/entebot}"
+REPO="${KOCHUKUNJ_REPO:-AbyvargheseMandapathel/kochukunj}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --email) EMAIL="$2"; shift 2 ;;

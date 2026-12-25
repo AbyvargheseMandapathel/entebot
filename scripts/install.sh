@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install KochuKunj on macOS or Linux, for the current user (no root needed):
 #
-#   curl -fsSL https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/AbyvargheseMandapathel/kochukunj/main/scripts/install.sh | sh
 #
 # It downloads the latest release for this system, checks its SHA-256, installs it under ~/.local,
 # runs it in the background (a systemd user service on Linux, a launchd agent on macOS) and prints
@@ -12,11 +12,11 @@
 #   --no-service       install only; start it yourself with `kochukunj serve`
 #   --uninstall        stop it and remove the program (your data is kept)
 # Environment:
-#   KOCHUKUNJ_REPO          GitHub owner/repo to download from (default AbyvargheseMandapathel/entebot)
+#   KOCHUKUNJ_REPO          GitHub owner/repo to download from (default AbyvargheseMandapathel/kochukunj)
 #   KOCHUKUNJ_DOWNLOAD_URL  folder holding the release files, instead of GitHub (mirrors, testing)
 set -eu
 
-REPO="${KOCHUKUNJ_REPO:-AbyvargheseMandapathel/entebot}"
+REPO="${KOCHUKUNJ_REPO:-AbyvargheseMandapathel/kochukunj}"
 VERSION=latest
 SERVICE=1
 UNINSTALL=0

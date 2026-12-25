@@ -2,7 +2,7 @@
 //! Nothing about the user or their data is sent, only a plain request for the public release.
 use serde::Serialize;
 
-const REPO: &str = "AbyvargheseMandapathel/entebot";
+const REPO: &str = "AbyvargheseMandapathel/kochukunj";
 
 #[derive(Serialize)]
 pub struct UpdateInfo { pub current: String, pub latest: Option<String>, pub newer: bool, pub url: String, pub notes: String }

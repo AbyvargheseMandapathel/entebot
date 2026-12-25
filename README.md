@@ -61,10 +61,14 @@ Everything is stored in a SQLite file on your machine, with no telemetry. KochuK
 - **Usage dashboard.** Menu, then *Usage*: cost (API-price estimate) or tokens by day, week or month, per provider, model, agent and skill; cache hit rate; savings against your Claude, ChatGPT, Gemini or Grok plan; and this computer's CPU, memory and disk.
 - **"/" commands, and settings by asking.** Type `/` for app commands (`/model opus`, `/usage`, `/pages`, `/group`, `/settings`…) and your skills. Or just ask an agent: "switch to Opus", "turn on the pdf skill".
 - **Agents that manage agents.** An agent can create agents, change their settings and start group chats. You approve each action; new agents start on *Ask first*, and no agent's access level or workspace can be changed this way.
+- **Approval rules.** Menu, then *Approval rules*: always or never allow a kind of action, for one agent or all. *Always allow* on a permission card saves a rule. Hard blocks and the emergency stop still win.
+- **Run history.** Menu, then *Run history*: every scheduled-task run with its status, start, duration, tokens and cost. Runs left open when the app closed are marked interrupted.
+- **Daily budgets.** Menu, then *Budgets*: a dollar limit per day for one agent or all of them, from local midnight. When it is reached the agent stops, or asks first (so the phone is notified); keeping going lasts for the rest of the day.
+- **Share agents as links.** Share an agent as a link (name, face and instructions only), or add one from a link or a `.md`/`.json` file. It starts on *Ask first* with nothing switched on.
 - **Browser take-over.** *Take over* in the browser bar lets you drive an agent's browser, for example to sign in, while the agent waits; *Hand back* gives it back. Agents can ask for this themselves, and are told never to type passwords.
 - **Customisable mascots.** Twelve shapes, ten expressions and eight colours, or one of 21 Kerala characters, in dark and light themes.
 - **Private by default.** The server listens on loopback only (the Linux service can be told to bind elsewhere, which is not recommended), data lives in SQLite, and there is no telemetry or analytics. Outbound traffic is limited to what you set up: your model providers and agent CLIs (installing a backend runs `npx`/`npm`, which download packages), the manual update check, and optional KochuKunj Remote. Use Ollama or LM Studio for fully local models.
-- **Phone app (Android).** Pair your phone with a QR code (Menu, then *Pair phone*) and chat with your agents, answer permission cards and use the emergency stop from anywhere. The phone connects to your computer end-to-end encrypted, directly when it can and otherwise through a relay. With a Firebase project set up, the phone also gets a notification when an agent needs approval or answers a message you sent from the phone; notifications never contain what was written ([set-up](deploy/README.md#push-notifications-optional)). This needs the KochuKunj Remote account and relay servers ([deploy](deploy/README.md)). The app is in [mobile](mobile/).
+- **Phone app (Android).** Pair your phone with a QR code (Menu, then *Pair phone*) and chat with your agents, answer permission cards, change approval rules and use the emergency stop from anywhere. An optional app lock asks for your fingerprint, face or phone PIN, and chats are hidden from recent apps and screenshots. The phone connects to your computer end-to-end encrypted, directly when it can and otherwise through a relay. With a Firebase project set up, the phone also gets a notification when an agent needs approval or answers a message you sent from the phone; notifications never contain what was written ([set-up](deploy/README.md#push-notifications-optional)). This needs the KochuKunj Remote account and relay servers ([deploy](deploy/README.md)). The app is in [mobile](mobile/).
 - **Desktop or browser.** A Tauri 2 desktop app, or run the server and open it in a browser.
 - **Ollama.** Pick *Ollama (local models)* when you create an agent: no key, models from `ollama pull`.
 - **Linux servers and VMs.** `kochukunj`, the same app without a window, runs as a systemd service and is driven from the phone app. See [deploy/linux](deploy/linux/README.md).
@@ -106,20 +110,20 @@ please open an issue if one does not start. Each CLI must be signed in on your m
 ### Install (one line)
 ```bash
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/AbyvargheseMandapathel/kochukunj/main/scripts/install.sh | sh
 ```
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/AbyvargheseMandapathel/kochukunj/main/scripts/install.ps1 | iex
 ```
 The installer downloads the latest release for your system, checks its SHA-256, installs it for your user (no admin), runs it in the background and starts it again at sign-in. Then open http://127.0.0.1:8787. Run it again to update; pass `--uninstall` (`-Uninstall` on Windows) to remove it. Your agents and chats are kept.
 
 **Read it first if you prefer** (wise with any `curl | sh`): download the script, look it over, then run it.
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.sh && less install.sh && sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/AbyvargheseMandapathel/kochukunj/main/scripts/install.sh && less install.sh && sh install.sh
 ```
 ```powershell
-irm https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.ps1 -OutFile install.ps1; notepad install.ps1; .\install.ps1
+irm https://raw.githubusercontent.com/AbyvargheseMandapathel/kochukunj/main/scripts/install.ps1 -OutFile install.ps1; notepad install.ps1; .\install.ps1
 ```
 Each release also lists a `.sha256` for every download, and the installers check it.
 
@@ -131,8 +135,8 @@ Each release also lists a `.sha256` for every download, and the installers check
 **Requirements:** Rust (stable), Node.js 20+, and at least one agent CLI signed in.
 
 ```bash
-git clone https://github.com/AbyvargheseMandapathel/entebot.git
-cd entebot
+git clone https://github.com/AbyvargheseMandapathel/kochukunj.git
+cd kochukunj
 (cd web && npm install && npm run build)
 
 cargo run -p kochukunj-desktop     # desktop app
@@ -193,7 +197,7 @@ Browser control is opt-in per agent. Page text is untrusted input to the agent, 
 The server has **no authentication** and binds to loopback only. Do not expose it to a network.
 
 ## Roadmap
-phone app lock (PIN or biometrics), routines triggered by webhooks or email, run history beside the chat, budgets and spend alerts, shell and code-run tools for API providers,
+routines triggered by webhooks or email, run history beside the chat, spend alerts, shell and code-run tools for API providers,
 sandboxes (Docker), context compaction, voice, attachments from the phone, Telegram, signed installers with auto-update.
 
 ## CI and releases

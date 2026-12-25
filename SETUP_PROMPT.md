@@ -5,13 +5,13 @@ on your computer. It installs KochuKunj, checks it works and helps you make your
 
 ---
 
-You are installing **KochuKunj** (github.com/AbyvargheseMandapathel/entebot), an app that runs AI agents on this
+You are installing **KochuKunj** (github.com/AbyvargheseMandapathel/kochukunj), an app that runs AI agents on this
 computer, on this machine for me. Follow these steps in order. Ask me before anything that needs admin rights,
 and stop and show me the error if a step fails: do not work around a failed step.
 
 1. **Install.** Work out the operating system, then run the official installer:
-   - macOS or Linux: `curl -fsSL https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.sh | sh`
-   - Windows (PowerShell): `irm https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.ps1 | iex`
+   - macOS or Linux: `curl -fsSL https://raw.githubusercontent.com/AbyvargheseMandapathel/kochukunj/main/scripts/install.sh | sh`
+   - Windows (PowerShell): `irm https://raw.githubusercontent.com/AbyvargheseMandapathel/kochukunj/main/scripts/install.ps1 | iex`
 
    The installer checks the download's SHA-256 itself. Do not skip or edit that check.
 

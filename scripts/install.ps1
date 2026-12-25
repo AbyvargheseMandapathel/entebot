@@ -1,6 +1,6 @@
 # Install KochuKunj on Windows, for the current user (no admin needed):
 #
-#   irm https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/AbyvargheseMandapathel/kochukunj/main/scripts/install.ps1 | iex
 #
 # It downloads the latest release, checks its SHA-256, installs it in %LOCALAPPDATA%\KochuKunj, starts it in
 # the background, starts it again when you sign in, and prints the address to open. Run it again to update.
@@ -16,7 +16,7 @@ param([string]$Version = "latest", [switch]$NoService, [switch]$Uninstall)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue" # Invoke-WebRequest is many times slower with the progress bar
 
-$Repo = if ($env:KOCHUKUNJ_REPO) { $env:KOCHUKUNJ_REPO } else { "AbyvargheseMandapathel/entebot" }
+$Repo = if ($env:KOCHUKUNJ_REPO) { $env:KOCHUKUNJ_REPO } else { "AbyvargheseMandapathel/kochukunj" }
 # KOCHUKUNJ_INSTALL_DIR: install somewhere else, and leave PATH alone (for tests and portable copies).
 $Dir = if ($env:KOCHUKUNJ_INSTALL_DIR) { $env:KOCHUKUNJ_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "KochuKunj" }
 $Exe = Join-Path $Dir "kochukunj.exe"
