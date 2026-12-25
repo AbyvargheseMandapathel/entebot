@@ -59,6 +59,45 @@ docker compose exec hosting kochukunj-hosting end SERVER_ID    # stops it; the d
 
 It starts when they sign in on the page with that email. These servers are never charged, also after you turn Stripe on.
 
+## Backups
+
+Every night at 3:00 UTC the service copies each server that has run since its last copy, and the list of servers, to storage
+on another machine. It uses [restic](https://restic.net): encrypted here, and only what changed is sent. A running server is
+paused for a few seconds, so that its databases are copied whole.
+
+1. Make a bucket at any S3 storage (AWS, Backblaze B2, Cloudflare R2, Hetzner, ...), not on this machine, and a key that may read,
+   write and delete in it. Fill in the backup settings in `.env`.
+2. **Keep a copy of `.env` and `plans.json` somewhere else.** Without `KOCHUKUNJ_BACKUP_PASSWORD` no backup can be read.
+3. `docker compose up -d`, then `docker compose exec hosting kochukunj-hosting backup-init` once, and make the first one with
+   `backup`.
+
+```sh
+docker compose exec hosting kochukunj-hosting backup                     # one now
+docker compose exec hosting kochukunj-hosting backups                    # how the last run went, and every server's newest
+docker compose exec hosting kochukunj-hosting backups SERVER_ID          # one server's backups
+docker compose exec hosting kochukunj-hosting restore SERVER_ID          # put back the newest
+docker compose exec hosting kochukunj-hosting restore SERVER_ID BACKUP   # or a certain one
+```
+
+A restore stops the server, keeps a copy of what is there now for 7 days, puts the data back, and lets the server start. The
+customer's phones stay paired. Everything done on the server since that backup is gone, so ask the customer first.
+
+**The machine is lost:** make sure the old one is off and stays off. Set up a new one with the steps above and the saved `.env` and
+`plans.json`, but before `docker compose up` run:
+
+```sh
+docker compose run --rm hosting kochukunj-hosting recover
+docker compose up -d
+```
+
+The service restores each server, two at a time, and then starts it when it is needed. Point the DNS name at the new machine.
+
+- **Kept:** the last 7 daily and 4 weekly copies. A deleted server's copies go with the next nightly run. Its owner's email address
+  stays in older copies of the list of servers for up to 4 weeks.
+- **Not kept:** caches (`~/.cache`, `~/.npm/_cacache`), single files larger than the plan's disk, and servers that never signed in.
+- **Trouble** is in the log as `ERROR: backup`, and in `backups`. It is tried again after an hour. Nothing emails you yet, so look
+  at `backups` from time to time, and try a restore now and then.
+
 ## What happens when
 
 | | |
@@ -77,8 +116,7 @@ leave some room.
 
 ## Things to know
 
-- **Back up** the volume `kochukunj-hosting_hosting-data` (who owns which server) and the customers' volumes (`kk-…-data`).
-  There is no backup built in.
+- **Without the backup settings nothing is backed up.** See Backups above.
 - **Customers get no email** from this service before their data is erased; the page shows the date. Stripe can email them about failed payments.
 - **Model keys** pass through the service on their way into the server's vault. They are not stored or logged here.
 - **What customers can use:** agents on a provider's API key. Sign-ins that need a browser on the server do not work there, and the

@@ -23,6 +23,12 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-} # both empty: payments are "coming soon"
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       KOCHUKUNJ_HOSTING_CONTACT: ${KOCHUKUNJ_HOSTING_CONTACT:-}
+      KOCHUKUNJ_BACKUP_REPOSITORY: ${KOCHUKUNJ_BACKUP_REPOSITORY:-} # both empty: no backups
+      KOCHUKUNJ_BACKUP_PASSWORD: ${KOCHUKUNJ_BACKUP_PASSWORD:-}
+      KOCHUKUNJ_BACKUP_HOUR: ${KOCHUKUNJ_BACKUP_HOUR:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-}
     volumes: [hosting-data:/data, ./plans.json:/etc/kochukunj/plans.json:ro, /var/run/docker.sock:/var/run/docker.sock]
     networks: [internal]
   caddy:

@@ -2,7 +2,7 @@
 use axum::{Json, Router, body::{Body, to_bytes}, extract::{Path, State}, http::{Request, StatusCode}, routing::{get, post}};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use kochukunj_account::{Account, Mailer, Options};
-use kochukunj_hosting::{Config, Hosting, Plan, docker::{Activity, Containers, Fut, Seen}, now, plans, store::{Server, Store}, stripe::{Stripe, sign}};
+use kochukunj_hosting::{Config, Hosting, Plan, backup::{Backups, Kind, Snapshot}, docker::{Activity, Containers, Fut, Seen}, now, plans, store::{Server, Store}, stripe::{Stripe, sign}};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::{Arc, Mutex}, time::Duration};
 use tower::ServiceExt;
@@ -32,11 +32,34 @@ impl Containers for Boxes {
         Ok(())
     }) }
     fn stop<'a>(&'a self, id: &'a str) -> Fut<'a, ()> { Box::pin(async move { self.note(format!("stop {id}")); self.up.lock().unwrap().remove(id); Ok(()) }) }
+    fn pause<'a>(&'a self, id: &'a str, on: bool) -> Fut<'a, ()> { Box::pin(async move { self.note(format!("{} {id}", if on { "pause" } else { "unpause" })); Ok(()) }) }
     fn destroy<'a>(&'a self, id: &'a str) -> Fut<'a, ()> { Box::pin(async move { self.note(format!("destroy {id}")); self.up.lock().unwrap().remove(id); self.data.lock().unwrap().retain(|d| d != id); Ok(()) }) }
     fn resize<'a>(&'a self, id: &'a str, p: &'a Plan) -> Fut<'a, ()> { Box::pin(async move { self.note(format!("resize {id} {}", p.id)); Ok(()) }) }
     fn activity<'a>(&'a self, _: &'a str) -> Fut<'a, Activity> { Box::pin(async move { if *self.silent.lock().unwrap() { anyhow::bail!("silent") } Ok(self.says.lock().unwrap().clone()) }) }
     fn set_key<'a>(&'a self, id: &'a str, p: &'a str, k: &'a str) -> Fut<'a, String> { Box::pin(async move { self.note(format!("key {id} {p} {k}")); Ok(String::new()) }) }
     fn check_network(&self) -> Fut<'_, ()> { Box::pin(async move { if *self.open_network.lock().unwrap() { anyhow::bail!("the firewall is not in place") } Ok(()) }) }
+}
+
+/// Backups held in memory. What was asked goes into the containers' log, so that the order can be checked.
+struct Copies { boxes: Arc<Boxes>, all: Mutex<Vec<Snapshot>>, db: Mutex<Vec<u8>>, broken: Mutex<bool> }
+impl Copies {
+    fn add(&self, server: &str, tag: &str) { let mut a = self.all.lock().unwrap(); let n = a.len(); a.push(Snapshot { id: format!("{n:08}ffff"), time: format!("{n:04}"), server: server.into(), tags: vec![tag.into()] }); }
+    fn ok(&self) -> anyhow::Result<()> { if *self.broken.lock().unwrap() { anyhow::bail!("unreachable") } Ok(()) }
+}
+impl Backups for Copies {
+    fn init(&self) -> Fut<'_, ()> { Box::pin(async { Ok(()) }) }
+    fn save<'a>(&'a self, id: &'a str, _: &'a Plan, kind: Kind) -> Fut<'a, bool> { Box::pin(async move {
+        self.boxes.note(format!("save {kind:?} {id}")); self.ok()?;
+        if !self.boxes.data.lock().unwrap().iter().any(|d| d == id) { return Ok(false); }
+        self.add(id, match kind { Kind::Warm => "warm", Kind::Whole => "whole", Kind::BeforeRestore => "before-restore" });
+        Ok(true)
+    }) }
+    fn list(&self) -> Fut<'_, Vec<Snapshot>> { Box::pin(async move { Ok(self.all.lock().unwrap().clone()) }) }
+    fn restore<'a>(&'a self, id: &'a str, _: &'a Plan, snapshot: &'a str) -> Fut<'a, ()> { Box::pin(async move { self.boxes.note(format!("restore {id} {snapshot}")); self.ok() }) }
+    fn save_db(&self, file: Vec<u8>) -> Fut<'_, ()> { Box::pin(async move { *self.db.lock().unwrap() = file; self.add("hosting", "whole"); Ok(()) }) }
+    fn load_db<'a>(&'a self, _: &'a str) -> Fut<'a, Vec<u8>> { Box::pin(async move { Ok(self.db.lock().unwrap().clone()) }) }
+    fn tidy<'a>(&'a self, erase: &'a [String]) -> Fut<'a, ()> { Box::pin(async move { self.all.lock().unwrap().retain(|s| !erase.contains(&s.server)); Ok(()) }) }
+    fn clean(&self) -> Fut<'_, ()> { Box::pin(async { Ok(()) }) }
 }
 
 /// Just enough Stripe: checkouts and subscriptions held in memory.
@@ -61,7 +84,7 @@ fn stripe_router(f: F) -> Router {
         .with_state(f)
 }
 
-struct T { h: Arc<Hosting>, app: Router, account: Router, acct_url: String, boxes: Arc<Boxes>, stripe: F, mail: Arc<Mail> }
+struct T { copies: Arc<Copies>, h: Arc<Hosting>, app: Router, account: Router, acct_url: String, boxes: Arc<Boxes>, stripe: F, mail: Arc<Mail> }
 
 async fn call(app: &Router, method: &str, path: &str, token: Option<&str>, body: Value) -> (u16, Value) {
     let mut r = Request::builder().method(method).uri(path).header("content-type", "application/json");
@@ -81,16 +104,17 @@ async fn setup_with(payments: bool) -> T {
     let account = kochukunj_account::router(Account::open_with(":memory:", mail.clone(), Options { hosting_token: Some(TOKEN.into()), hosting_url: Some(hosting_url.clone()), web_origin: Some("https://cloud.example.com".into()), ..Default::default() }).unwrap());
     let stripe: F = Default::default();
     let boxes = Arc::new(Boxes::default());
+    let copies = Arc::new(Copies { boxes: boxes.clone(), all: Default::default(), db: Default::default(), broken: Default::default() });
     let p = |id: &str, mem: u64| json!({"id": id, "name": id, "price": format!("price_{id}"), "price_label": "x", "cpus": 1, "memory_mb": mem, "disk_gb": 10});
     let cfg = Config { plans: plans(&json!([p("small", 2048), p("big", 4096)]).to_string()).unwrap(), public_url: "https://cloud.example.com".into(), account_url: acct_url.clone(), signal_url: "wss://signal.example.com/signal".into(),
-        account_internal_url: acct_url.clone(), token: TOKEN.into(), capacity_mb: 8192, contact: Some("mailto:hi@example.com".into()), max_per_account: 3, idle: 900, keep: 14 * 86400 };
-    let h = Hosting::new(cfg, Store::open(":memory:").unwrap(), boxes.clone(), if payments { Stripe::with_base(&stripe_url, "sk", WHSEC) } else { Stripe::off() });
+        account_internal_url: acct_url.clone(), token: TOKEN.into(), capacity_mb: 8192, contact: Some("mailto:hi@example.com".into()), max_per_account: 3, idle: 900, keep: 14 * 86400, backup_hour: 3 };
+    let h = Hosting::new(cfg, Store::open(":memory:").unwrap(), boxes.clone(), if payments { Stripe::with_base(&stripe_url, "sk", WHSEC) } else { Stripe::off() }, Some(copies.clone()));
     let app = kochukunj_hosting::router(h.clone());
     let (a2, h2, s2) = (account.clone(), app.clone(), stripe_router(stripe.clone()));
     tokio::spawn(async move { axum::serve(al, a2).await.unwrap() });
     tokio::spawn(async move { axum::serve(hl, h2).await.unwrap() });
     tokio::spawn(async move { axum::serve(sl, s2).await.unwrap() });
-    T { h, app, account, acct_url, boxes, stripe, mail }
+    T { copies, h, app, account, acct_url, boxes, stripe, mail }
 }
 
 impl T {
@@ -424,4 +448,155 @@ async fn without_payments_the_operator_hands_out_servers() {
     let id = t.h.grant("late@example.com", "small", "X").unwrap();
     t.h.end(&id).unwrap();
     assert!(t.h.db.get(&id).unwrap().is_none());
+}
+
+impl T {
+    async fn back_up(&self) -> anyhow::Result<()> { self.h.db.set_meta("backup_asked", "1")?; self.h.backup_tick().await }
+    fn steps(&self, id: &str) -> Vec<String> { self.boxes.log.lock().unwrap().drain(..).filter(|l| l.contains(id)).map(|l| l.replace(&format!(" {id}"), "")).collect() }
+    fn copies_of(&self, id: &str) -> usize { self.copies.all.lock().unwrap().iter().filter(|s| s.server == id && s.is(Kind::Whole)).count() }
+}
+
+#[tokio::test]
+async fn backs_up_every_night_and_only_what_ran() {
+    let t = setup().await;
+    let me = t.sign_in("me@example.com").await;
+    let (id, _) = t.bought(&me, "sub_1").await;
+    t.steps(&id);
+    t.h.backup_tick().await.unwrap();
+    assert_eq!(t.steps(&id), ["save Warm", "pause", "save Whole", "unpause"]);
+    t.h.backup_tick().await.unwrap();
+    assert!(t.steps(&id).is_empty(), "once a night");
+
+    // asleep: copied once more without a pause, then not again until it has run
+    t.idle_for(&id, 1000);
+    t.h.tick().await;
+    t.steps(&id);
+    t.back_up().await.unwrap();
+    assert_eq!(t.steps(&id), ["save Warm", "save Whole"]);
+    t.back_up().await.unwrap();
+    assert!(t.steps(&id).is_empty());
+    let s = t.server(&id);
+    t.h.wake(&s).unwrap();
+    t.until("awake", || t.boxes.running(&id)).await;
+
+    // trouble: the server goes on, the operator is told, and the next night's run comes an hour later
+    t.steps(&id);
+    *t.copies.broken.lock().unwrap() = true;
+    assert!(t.back_up().await.is_err());
+    assert!(t.h.db.meta("backup_result").unwrap().contains(&id));
+    assert!(t.server(&id).dirty);
+    *t.copies.broken.lock().unwrap() = false;
+    t.h.db.set_meta("backup_done", "0").unwrap();
+    t.h.db.exec("UPDATE servers SET backed_up=0", []).unwrap();
+    t.steps(&id);
+    t.h.backup_tick().await.unwrap();
+    assert!(t.steps(&id).is_empty(), "not at once");
+    t.h.db.set_meta("backup_retry", "1").unwrap();
+    t.h.backup_tick().await.unwrap();
+    assert_eq!(t.steps(&id).len(), 4);
+}
+
+#[tokio::test]
+async fn a_failed_copy_never_leaves_a_server_paused() {
+    let t = setup().await;
+    let me = t.sign_in("me@example.com").await;
+    let (id, _) = t.bought(&me, "sub_1").await;
+    let c = t.copies.clone();
+    // breaks between the two copies
+    let b = t.boxes.clone();
+    let breaker = tokio::spawn(async move { while b.count("pause") == 0 { tokio::task::yield_now().await; } *c.broken.lock().unwrap() = true; });
+    let _ = t.back_up().await;
+    breaker.await.unwrap();
+    assert_eq!(t.boxes.count("pause"), 1);
+    assert_eq!(t.boxes.count("unpause"), 1, "{id}");
+}
+
+#[tokio::test]
+async fn restores_with_the_server_off_and_can_be_undone() {
+    let t = setup().await;
+    let me = t.sign_in("me@example.com").await;
+    let (id, _) = t.bought(&me, "sub_1").await;
+    assert!(t.h.ask_restore(&id, None).await.is_err(), "no backup yet");
+    t.back_up().await.unwrap();
+    t.copies.add("ffffffffffffffff", "whole");
+    let theirs = t.copies.all.lock().unwrap().last().unwrap().id.clone();
+    assert!(t.h.ask_restore(&id, Some(&theirs)).await.is_err(), "never another customer's data");
+    let warm = t.copies.all.lock().unwrap().iter().find(|s| s.is(Kind::Warm)).unwrap().id.clone();
+    assert!(t.h.ask_restore(&id, Some(&warm)).await.is_err(), "nor a torn copy");
+
+    let snap = t.h.ask_restore(&id, None).await.unwrap();
+    t.steps(&id);
+    *t.copies.broken.lock().unwrap() = true;
+    t.h.tick().await;
+    assert_eq!(t.steps(&id), ["stop", "save BeforeRestore"], "nothing is replaced before the old data is safe");
+    *t.copies.broken.lock().unwrap() = false;
+    t.h.db.exec("UPDATE servers SET retry_at=0", []).unwrap();
+    t.h.tick().await;
+    assert_eq!(t.steps(&id), ["save BeforeRestore".to_string(), format!("restore {}", snap.id)]);
+    t.h.tick().await;
+    assert!(t.boxes.running(&id), "and it is back on");
+    let undo = t.copies.all.lock().unwrap().iter().find(|s| s.is(Kind::BeforeRestore)).unwrap().id.clone();
+    assert_eq!(t.h.ask_restore(&id, None).await.unwrap().id, snap.id, "the newest nightly one, not what was replaced");
+    assert_eq!(t.h.ask_restore(&id, Some(&undo)).await.unwrap().id, undo);
+
+    // it fails halfway: off until it works, and the half-replaced data is not kept as a copy
+    t.h.db.exec("UPDATE servers SET replacing=1", []).unwrap();
+    *t.copies.broken.lock().unwrap() = true;
+    t.h.tick().await;
+    t.h.tick().await;
+    assert!(!t.boxes.running(&id));
+    *t.copies.broken.lock().unwrap() = false;
+    t.h.db.exec("UPDATE servers SET retry_at=0", []).unwrap();
+    t.steps(&id);
+    t.h.tick().await;
+    assert_eq!(t.steps(&id), [format!("restore {undo}")]);
+}
+
+#[tokio::test]
+async fn a_new_machine_takes_everything_over() {
+    let t = setup().await;
+    let me = t.sign_in("me@example.com").await;
+    let (id, _) = t.bought(&me, "sub_1").await;
+    t.back_up().await.unwrap();
+    assert!(t.h.recover().await.is_err(), "never over servers that are there");
+
+    let n = setup().await;
+    *n.copies.db.lock().unwrap() = t.copies.db.lock().unwrap().clone();
+    *n.copies.all.lock().unwrap() = t.copies.all.lock().unwrap().clone();
+    let got = n.h.recover().await.unwrap();
+    assert!(got.len() == 1 && got[0].1);
+    let (old, new) = (t.server(&id), n.server(&id));
+    assert_eq!((&new.host_id, &new.subscription, new.claimed), (&old.host_id, &old.subscription, true));
+    n.h.step(&id, true).await;
+    n.h.step(&id, true).await;
+    let steps = n.steps(&id);
+    assert!(steps[0].starts_with("restore ") && steps[1] == "run small", "{steps:?}");
+}
+
+#[tokio::test]
+async fn deleting_a_server_deletes_its_backups() {
+    let t = setup().await;
+    let me = t.sign_in("me@example.com").await;
+    let (id, _) = t.bought(&me, "sub_1").await;
+    t.back_up().await.unwrap();
+    assert_eq!(t.copies_of(&id), 1);
+    call(&t.app, "DELETE", &format!("/v1/servers/{id}"), Some(&me), json!({"name": "Mine"})).await;
+    t.until("deleted", || t.h.db.get(&id).unwrap().is_none()).await;
+    t.back_up().await.unwrap();
+    assert_eq!(t.copies_of(&id), 0);
+    assert!(t.h.db.erased().unwrap().is_empty());
+}
+
+#[test]
+fn a_list_of_servers_from_before_backups_still_opens() {
+    let p = std::env::temp_dir().join(format!("kk-old-{}.db", std::process::id()));
+    let f = p.to_str().unwrap();
+    {
+        let s = Store::open(f).unwrap();
+        s.add("0123456789abcdef", "a", "e", "n", "small", 1).unwrap();
+        for c in ["backed_up", "dirty", "restore", "replacing"] { s.exec(&format!("ALTER TABLE servers DROP COLUMN {c}"), []).unwrap(); }
+    }
+    let s = Store::open(f).unwrap().get("0123456789abcdef").unwrap().unwrap();
+    assert!(s.dirty && s.backed_up == 0 && s.restore.is_empty());
+    for e in ["", "-wal", "-shm"] { let _ = std::fs::remove_file(format!("{f}{e}")); }
 }

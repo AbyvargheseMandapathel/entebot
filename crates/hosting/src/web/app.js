@@ -66,7 +66,7 @@ function status(s) {
   if (s.state === 'deleting') return 'Being deleted';
   if (s.billing === 'awaiting') return 'Waiting for payment';
   if (s.billing === 'suspended') return 'Stopped';
-  return { new: 'Starting', starting: 'Starting', running: 'Running', asleep: 'Asleep', error: 'Having trouble' }[s.state] || s.state;
+  return { new: 'Starting', starting: 'Starting', running: 'Running', asleep: 'Asleep', restoring: 'Being restored from a backup', error: 'Having trouble' }[s.state] || s.state;
 }
 
 function card(s) {

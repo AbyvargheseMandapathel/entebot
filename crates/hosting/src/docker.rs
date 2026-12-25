@@ -27,6 +27,8 @@ pub trait Containers: Send + Sync {
     fn run<'a>(&'a self, id: &'a str, plan: &'a Plan, claim: Option<&'a str>) -> Fut<'a, ()>;
     /// Stop politely and remove the container. The data stays.
     fn stop<'a>(&'a self, id: &'a str) -> Fut<'a, ()>;
+    /// Freeze a running container, or let it go on.
+    fn pause<'a>(&'a self, id: &'a str, on: bool) -> Fut<'a, ()>;
     /// Remove the container and its data. Repeating it is harmless.
     fn destroy<'a>(&'a self, id: &'a str) -> Fut<'a, ()>;
     /// New CPU and memory limits for a running container.
@@ -50,34 +52,41 @@ pub struct Docker {
 }
 
 /// Everything about a server goes into command arguments, so only ids we made ourselves are accepted.
-fn name(id: &str) -> Result<String> {
+pub(crate) fn name(id: &str) -> Result<String> {
     if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { bail!("bad server id"); }
     Ok(format!("kk-{id}"))
 }
 
 const MAX_OUTPUT: u64 = 16 * 1024;
 
-/// Runs docker with a time limit and bounded output. `input` goes to standard input, `env` to docker's own environment.
-async fn docker(args: &[String], env: &[(&str, &str)], input: Option<&str>, limit: Duration) -> Result<String> {
+/// Runs docker and returns its answer as text. Failing is an error.
+pub(crate) async fn docker(args: &[String], env: &[(&str, &str)], input: Option<&str>, limit: Duration) -> Result<String> {
+    let (code, out, err) = run_docker(args, env, input.map(str::as_bytes), limit, MAX_OUTPUT).await?;
+    if code != 0 { bail!("docker {}: {}", args.first().map(String::as_str).unwrap_or_default(), String::from_utf8_lossy(&err).trim()); }
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// Runs docker with a time limit and at most `max` bytes of output: its exit code, output and errors. `input` goes to
+/// standard input, `env` to docker's own environment.
+pub(crate) async fn run_docker(args: &[String], env: &[(&str, &str)], input: Option<&[u8]>, limit: Duration, max: u64) -> Result<(i32, Vec<u8>, Vec<u8>)> {
     let mut c = Command::new("docker");
     c.args(args).envs(env.iter().copied()).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let what = args.first().cloned().unwrap_or_default();
     tokio::time::timeout(limit, async {
         let mut child = c.spawn().context("cannot run docker")?;
-        if let (Some(mut i), Some(text)) = (child.stdin.take(), input) { let _ = i.write_all(text.as_bytes()).await; }
+        if let (Some(mut i), Some(text)) = (child.stdin.take(), input) { let _ = i.write_all(text).await; }
         let (mut out, mut err) = (vec![], vec![]);
         let (mut so, mut se) = (child.stdout.take().context("no stdout")?, child.stderr.take().context("no stderr")?);
-        let (mut ho, mut he) = ((&mut so).take(MAX_OUTPUT), (&mut se).take(MAX_OUTPUT));
+        let (mut ho, mut he) = ((&mut so).take(max), (&mut se).take(MAX_OUTPUT));
         let _ = tokio::join!(ho.read_to_end(&mut out), he.read_to_end(&mut err));
         drop((so, se)); // more than the limit: the writer gets a closed pipe instead of blocking forever
         let st = child.wait().await?;
-        if !st.success() { bail!("docker {what}: {}", String::from_utf8_lossy(&err).trim()); }
-        Ok(String::from_utf8_lossy(&out).trim().to_string())
+        Ok((st.code().unwrap_or(-1), out, err))
     }).await.with_context(|| format!("docker {what} took too long"))?
 }
 
-fn v(a: &[&str]) -> Vec<String> { a.iter().map(|s| s.to_string()).collect() }
-const QUICK: Duration = Duration::from_secs(20);
+pub(crate) fn v(a: &[&str]) -> Vec<String> { a.iter().map(|s| s.to_string()).collect() }
+pub(crate) const QUICK: Duration = Duration::from_secs(20);
 
 /// Tried from inside a container: the host itself, the cloud metadata address, and private networks. The firewall
 /// rejects with "administratively prohibited", which arrives as EHOSTUNREACH; a refusal or an open port means it is missing.
@@ -114,6 +123,18 @@ impl Docker {
         docker(&v(&["rm", "--force", n]), &[], None, Duration::from_secs(60)).await?;
         Ok(())
     }
+    pub(crate) async fn has_volume(&self, n: &str) -> Result<bool> {
+        Ok(!docker(&v(&["volume", "ls", "--quiet", "--filter", &format!("name=^{n}-data$")]), &[], None, QUICK).await?.is_empty())
+    }
+    /// Make the data volume unless it is there.
+    pub(crate) async fn make_volume(&self, n: &str, plan: &Plan) -> Result<()> {
+        if self.has_volume(n).await? { return Ok(()); }
+        let mut a = v(&["volume", "create", "--label", "kochukunj.hosted=1"]);
+        if self.disk_quota { a.extend(v(&["--opt", &format!("size={}g", plan.disk_gb)])); }
+        a.push(format!("{n}-data"));
+        docker(&a, &[], None, QUICK).await.context("cannot make the data volume (a disk limit needs Docker's data on XFS with pquota)")?;
+        Ok(())
+    }
     async fn see(&self, n: &str) -> Result<Seen> {
         let s = docker(&v(&["ps", "--all", "--filter", &format!("name=^/{n}$"), "--format", "{{.State}}"]), &[], None, QUICK).await?;
         Ok(match s.as_str() { "" => Seen::Missing, "running" => Seen::Running, _ => Seen::Stopped })
@@ -133,13 +154,7 @@ impl Containers for Docker {
     fn run<'a>(&'a self, id: &'a str, plan: &'a Plan, claim: Option<&'a str>) -> Fut<'a, ()> { Box::pin(async move {
         let n = name(id)?;
         if self.see(&n).await? != Seen::Missing { self.remove_container(&n).await?; }
-        let vol = format!("{n}-data");
-        if docker(&v(&["volume", "ls", "--quiet", "--filter", &format!("name=^{vol}$")]), &[], None, QUICK).await?.is_empty() {
-            let mut a = v(&["volume", "create", "--label", "kochukunj.hosted=1"]);
-            if self.disk_quota { a.extend(v(&["--opt", &format!("size={}g", plan.disk_gb)])); }
-            a.push(vol);
-            docker(&a, &[], None, QUICK).await.context("cannot make the data volume (a disk limit needs Docker's data on XFS with pquota)")?;
-        }
+        self.make_volume(&n, plan).await?;
         let env: Vec<(&str, &str)> = claim.map(|c| ("KOCHUKUNJ_CLAIM", c)).into_iter().collect();
         docker(&self.run_args(id, plan, claim.is_some())?, &env, None, Duration::from_secs(120)).await?;
         Ok(())
@@ -157,9 +172,15 @@ impl Containers for Docker {
         Ok(())
     }) }
 
+    fn pause<'a>(&'a self, id: &'a str, on: bool) -> Fut<'a, ()> { Box::pin(async move {
+        docker(&v(&[if on { "pause" } else { "unpause" }, &name(id)?]), &[], None, Duration::from_secs(60)).await?;
+        Ok(())
+    }) }
+
     fn destroy<'a>(&'a self, id: &'a str) -> Fut<'a, ()> { Box::pin(async move {
         let n = name(id)?;
-        if self.see(&n).await? != Seen::Missing { self.remove_container(&n).await?; }
+        // A backup that is being made holds the volume too.
+        for c in [n.clone(), format!("kkb-{id}")] { if self.see(&c).await? != Seen::Missing { self.remove_container(&c).await?; } }
         docker(&v(&["volume", "rm", "--force", &format!("{n}-data")]), &[], None, Duration::from_secs(120)).await?;
         Ok(())
     }) }

@@ -1,6 +1,6 @@
 //! Brings every server from the state it is in to the one it should be in. Each step looks at the row and at Docker
 //! afresh and does what is missing, so a crash or a failed call is repaired by the next step.
-use crate::{AccountApi, Config, Plan, docker::{Containers, Seen}, now, store::{Billing, Server, Store}, stripe::{Checkout, Stripe, over}};
+use crate::{AccountApi, Config, backup::Backups, Plan, docker::{Containers, Seen}, now, store::{Billing, Server, Store}, stripe::{Checkout, Stripe, over}};
 use anyhow::{Context, Result, bail};
 use rusqlite::params;
 use std::{collections::HashMap, sync::{Arc, Mutex}, time::{Duration, Instant}};
@@ -15,6 +15,10 @@ const NETWORK_CHECK: Duration = Duration::from_secs(600);
 
 pub struct Hosting {
     pub cfg: Config, pub db: Store, pub boxes: Arc<dyn Containers>, pub stripe: Stripe, pub account: AccountApi,
+    /// `None`: backups are not set up.
+    pub backups: Option<Arc<dyn Backups>>,
+    /// Restoring needs the network and the disk, so only a few at a time.
+    pub(crate) restoring: tokio::sync::Semaphore,
     /// One step at a time per server.
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// One reading of a subscription at a time, so an older answer never overwrites a newer one.
@@ -26,9 +30,9 @@ pub struct Hosting {
 }
 
 impl Hosting {
-    pub fn new(cfg: Config, db: Store, boxes: Arc<dyn Containers>, stripe: Stripe) -> Arc<Self> {
+    pub fn new(cfg: Config, db: Store, boxes: Arc<dyn Containers>, stripe: Stripe, backups: Option<Arc<dyn Backups>>) -> Arc<Self> {
         let account = AccountApi::new(&cfg.account_internal_url, &cfg.token);
-        Arc::new(Hosting { cfg, db, boxes, stripe, account, locks: Default::default(), syncing: Default::default(), buying: Default::default(), network_ok: Default::default(), slots: tokio::sync::Semaphore::new(16) })
+        Arc::new(Hosting { cfg, db, boxes, stripe, account, backups, restoring: tokio::sync::Semaphore::new(2), locks: Default::default(), syncing: Default::default(), buying: Default::default(), network_ok: Default::default(), slots: tokio::sync::Semaphore::new(16) })
     }
     pub fn plan(&self, id: &str) -> Option<&Plan> { self.cfg.plans.iter().find(|p| p.id == id) }
 
@@ -110,9 +114,11 @@ impl Hosting {
         tokio::spawn(async move { h.step(&id, true).await });
     }
 
+    pub(crate) fn lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> { self.locks.lock().unwrap().entry(id.to_string()).or_default().clone() }
+
     /// Do what this server needs now. `wait`: queue behind a running step instead of skipping.
     pub async fn step(&self, id: &str, wait: bool) {
-        let lock = self.locks.lock().unwrap().entry(id.to_string()).or_default().clone();
+        let lock = self.lock(id);
         let _one = if wait { lock.lock().await } else { match lock.try_lock() { Ok(g) => g, Err(_) => return } };
         let Ok(_slot) = self.slots.acquire().await else { return };
         if let Err(e) = self.advance(id).await {
@@ -133,6 +139,7 @@ impl Hosting {
         let t = now();
         if s.deleting { return self.delete(&s).await; }
         if s.account_id.is_empty() { return Ok(()); } // given away, not picked up yet
+        if !s.restore.is_empty() { return if s.retry_at > t { Ok(()) } else { self.restore_now(&s).await }; }
         match s.billing {
             Billing::Awaiting => {
                 // Closed first, so an old payment page cannot charge for a server that no longer exists.
@@ -221,7 +228,7 @@ impl Hosting {
                 None => { self.db.exec("UPDATE servers SET claimed=1 WHERE id=?1", [&s.id])?; }
             }
         }
-        self.db.exec("UPDATE servers SET state='starting', error='', started_at=?2, applied_plan=?3 WHERE id=?1", params![s.id, now(), plan.id])?;
+        self.db.exec("UPDATE servers SET state='starting', error='', started_at=?2, applied_plan=?3, dirty=1 WHERE id=?1", params![s.id, now(), plan.id])?;
         self.boxes.run(&s.id, plan, claim.as_deref()).await
     }
 
@@ -241,6 +248,8 @@ impl Hosting {
         if !s.subscription.is_empty() { self.stripe.cancel(&s.subscription).await?; }
         self.boxes.destroy(&s.id).await?;
         if !s.host_id.is_empty() { self.account.remove_host(&s.host_id).await?; }
+        // Its backups go with the next nightly run.
+        self.db.exec("INSERT OR IGNORE INTO erased(id) VALUES(?1)", [&s.id])?;
         self.db.exec("DELETE FROM servers WHERE id=?1 AND deleting=1", [&s.id])?;
         eprintln!("hosting: {}: deleted", s.id);
         Ok(())

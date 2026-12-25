@@ -3,8 +3,10 @@
 //!
 //! - `docker`: the containers; `stripe`: payments; `store`: the servers table
 //! - `manager`: brings each server from the state it is in to the one it should be in
+//! - `backup`: nightly copies away from this machine, and putting them back
 //! - `api`: the customer's page and its routes, Stripe's webhook, and the account service's wake-up call
 pub mod api;
+pub mod backup;
 pub mod docker;
 pub mod manager;
 pub mod store;
@@ -67,6 +69,8 @@ pub struct Config {
     pub idle: i64,
     /// Keep the data of an unpaid or cancelled server this long.
     pub keep: i64,
+    /// The hour (UTC) of the nightly backup.
+    pub backup_hour: i64,
 }
 
 /// The account service's routes for us (crates/account/src/routes/hosting.rs).
