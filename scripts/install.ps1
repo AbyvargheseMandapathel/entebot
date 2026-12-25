@@ -2,7 +2,7 @@
 #
 #   irm https://raw.githubusercontent.com/AbyvargheseMandapathel/entebot/main/scripts/install.ps1 | iex
 #
-# It downloads the latest release, checks its SHA-256, installs it in %LOCALAPPDATA%\KochuKunj, starts it in
+# It downloads the latest release, checks its SHA-256, installs it in %LOCALAPPDATA%\KochuKunj Server, starts it in
 # the background, starts it again when you sign in, and prints the address to open. Run it again to update.
 #
 # Options: run it as a script block to pass them, e.g.
@@ -18,7 +18,10 @@ $ProgressPreference = "SilentlyContinue" # Invoke-WebRequest is many times slowe
 
 $Repo = if ($env:KOCHUKUNJ_REPO) { $env:KOCHUKUNJ_REPO } else { "AbyvargheseMandapathel/entebot" }
 # KOCHUKUNJ_INSTALL_DIR: install somewhere else, and leave PATH alone (for tests and portable copies).
-$Dir = if ($env:KOCHUKUNJ_INSTALL_DIR) { $env:KOCHUKUNJ_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "KochuKunj" }
+# Not %LOCALAPPDATA%\KochuKunj: the desktop app installs there, and both keep their UI in a "web" folder.
+$Dir = if ($env:KOCHUKUNJ_INSTALL_DIR) { $env:KOCHUKUNJ_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "KochuKunj Server" }
+# Where kochukunj.exe keeps agents and chats unless told otherwise (data_dir in crates/headless/src/main.rs).
+$Data = if ($env:KOCHUKUNJ_DATA_DIR) { $env:KOCHUKUNJ_DATA_DIR } else { Join-Path $env:LOCALAPPDATA "KochuKunj\data" }
 $Exe = Join-Path $Dir "kochukunj.exe"
 $Startup = Join-Path ([Environment]::GetFolderPath("Startup")) "KochuKunj.vbs"
 $Url = "http://127.0.0.1:8787"
@@ -42,7 +45,7 @@ if ($Uninstall) {
   Remove-Item $Startup -Force -ErrorAction SilentlyContinue
   Remove-Item $Exe, (Join-Path $Dir "web"), (Join-Path $Dir "LICENSE") -Recurse -Force -ErrorAction SilentlyContinue
   Set-UserPath $false
-  Say "Done. Your agents and chats are still in $Dir\data (delete it to remove them too)."
+  Say "Done. Your agents and chats are still in $Data (delete it to remove them too)."
   return
 }
 

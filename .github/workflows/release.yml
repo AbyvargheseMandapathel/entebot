@@ -55,8 +55,41 @@ jobs:
             pkg/*.tar.gz
             pkg/*.zip
             pkg/*.sha256
+  # The Windows desktop app: a normal installer that opens KochuKunj in its own window.
+  desktop-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cd web && npm ci && npm run build
+      - run: cd crates/desktop && npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis
+      # A name without the version, so the website can link to releases/latest/download/KochuKunj-windows-x64-setup.exe
+      - name: Package
+        run: |
+          mkdir -p pkg
+          cp target/release/bundle/nsis/*-setup.exe pkg/KochuKunj-windows-x64-setup.exe
+          cd pkg && sha256sum KochuKunj-windows-x64-setup.exe > KochuKunj-windows-x64-setup.exe.sha256
+      - name: Check that it installs
+        shell: pwsh
+        run: |
+          $p = Start-Process pkg/KochuKunj-windows-x64-setup.exe -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installer failed with exit code $($p.ExitCode)" }
+          foreach ($f in "kochukunj-desktop.exe", "web/index.html") {
+            if (-not (Test-Path "$env:LOCALAPPDATA/KochuKunj/$f")) { throw "$f was not installed" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kochukunj-desktop-windows-x64
+          path: pkg/*
   publish:
-    needs: build
+    needs: [build, desktop-windows]
     # Publish what built, even if one system failed: the installers say clearly when a system has no package.
     if: always() && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
