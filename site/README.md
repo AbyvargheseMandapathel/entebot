@@ -8,5 +8,7 @@ It deploys itself: `.github/workflows/site.yml` runs `wrangler deploy` after CI 
 Cloudflare Worker, set up in `wrangler.jsonc`; `.assetsignore` lists what is not uploaded.
 
 - `faces/` and `logo.svg` are copies of the app's own artwork.
+- `og.png` is the link-preview image; the PNG icons are `logo.svg` at fixed sizes.
+- `_headers` sets security and caching headers; `404.html` is shown for pages that don't exist.
 - `fonts/` holds Baloo Chettan 2 and Anek Malayalam (SIL Open Font License 1.1).
 - `og.png` is the 1200×630 link preview image.

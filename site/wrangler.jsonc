@@ -4,7 +4,7 @@
   "name": "kochukunj-site",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
-  "assets": { "directory": "." },
+  "assets": { "directory": ".", "not_found_handling": "404-page" },
   // kochukunj.com is a zone in the same Cloudflare account; Cloudflare makes the DNS records and certificates.
   "routes": [
     { "pattern": "kochukunj.com", "custom_domain": true },
