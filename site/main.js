@@ -24,3 +24,16 @@ ask.addEventListener("click", (e) => {
     ask.querySelector("button").focus({ preventScroll: true });
   };
 });
+
+// GitHub stars: shown only when GitHub answers; the button works without them.
+fetch("https://api.github.com/repos/AbyvargheseMandapathel/kochukunj")
+  .then((r) => (r.ok ? r.json() : Promise.reject()))
+  .then((repo) => {
+    const n = repo.stargazers_count;
+    if (typeof n !== "number" || n < 1) return;
+    const stars = document.getElementById("stars");
+    stars.textContent = n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n);
+    stars.setAttribute("aria-label", `${n} stars`);
+    stars.hidden = false;
+  })
+  .catch(() => {});

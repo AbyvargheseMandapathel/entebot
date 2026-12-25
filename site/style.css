@@ -104,6 +104,20 @@ h1 img { width: 1.02em; height: 1.02em; border-radius: 50%; box-shadow: 0 0 0 .0
 #faces img { width: min(112px, 100%); height: auto; transition: transform .25s cubic-bezier(.3, 1.6, .5, 1); }
 #faces li:hover img { transform: translateY(-6px) rotate(-4deg); }
 
+/* Open source */
+.source { padding-block: clamp(5rem, 10vw, 8rem) 0; }
+.source-head { display: grid; justify-items: start; gap: 1rem; max-width: 40em; }
+.source-head p { font-size: 1.25rem; }
+.btn-ink { gap: .6rem; margin-top: .75rem; background: var(--ink); color: var(--cream); }
+.btn-ink:hover { background: #37334d; }
+.gh { width: 22px; height: 22px; margin-top: -.2rem; }
+.stars { margin-left: .2rem; padding: .15rem .65rem 0; border-radius: 99px; background: #37334d; font-variant-numeric: tabular-nums; }
+.source-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin-top: 2.5rem; }
+.source-grid a { display: block; height: 100%; padding: 1.6rem; border-radius: 26px; background: #fff; text-decoration: none; transition: transform .2s cubic-bezier(.3, 1.6, .5, 1); }
+.source-grid a:hover { transform: translateY(-4px); }
+.source-grid h3 { font-size: 1.45rem; }
+.source-grid p { margin-top: .5rem; color: var(--soft); font-size: 1.05rem; }
+
 /* Download */
 .download { display: grid; justify-items: center; text-align: center; padding-block: clamp(5rem, 10vw, 8rem); }
 .download img { border-radius: 28px; margin-bottom: 1.75rem; }
@@ -120,6 +134,7 @@ footer { background: var(--red); color: var(--cream); padding-block: clamp(3.5re
   .side { display: none; }
   .plans, .control, .local, .apps { grid-column: 1 / -1; }
   #faces { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); }
+  .source-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 600px) {
   body { font-size: 1.0625rem; }
@@ -128,6 +143,7 @@ footer { background: var(--red); color: var(--cream); padding-block: clamp(3.5re
   .log { padding: 1.1rem; }
   .ask, .again { margin-left: 0; }
   .card { padding: 1.5rem; }
+  .source-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
