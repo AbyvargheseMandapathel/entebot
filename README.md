@@ -17,7 +17,7 @@ Every agent gets its own mascot, conversation, session and workspace folder.</p>
   <img alt="Platform" src="https://img.shields.io/badge/desktop-Tauri%202-24c8db.svg">
 </p>
 
-<p align="center"><img src="docs/screenshots/chat-dark.png" alt="KochuKunj chat window (dark theme): pinned agents, groups, tool steps and a table in a reply" width="860"></p>
+<p align="center"><img src="docs/screenshots/chat-dark.png" alt="KochuKunj chat window (dark theme): agents with characters, a group chat and a table in a reply" width="860"></p>
 
 KochuKunj lets you run the coding agents you already use (Claude Code, Codex, OpenCode, GitHub Copilot CLI and more)
 side by side in one calm, fast window. Each agent keeps its own history and works in its own folder.
@@ -74,17 +74,31 @@ Everything is stored in a SQLite file on your machine, with no telemetry. KochuK
 - **Linux servers and VMs.** `kochukunj`, the same app without a window, runs as a systemd service and is driven from the phone app. See [deploy/linux](deploy/linux/README.md).
 
 ## Screenshots
-<p align="center"><img src="docs/screenshots/browser-gallery.png" alt="An agent with three browsers open, shown as cards with live previews" width="860"><br><sub>An agent with several browsers: cards with live previews. Open one to use it full size. Demo data.</sub></p>
+All screenshots use made-up demo data.
 
-<p align="center"><img src="docs/screenshots/browser.png" alt="KochuKunj with the built-in browser open in the sidebar" width="860"><br><sub>The built-in browser in the sidebar. Agents with Browser control can drive it too.</sub></p>
-
-| Light theme | Agent settings: backup models |
+| Group chat: agents check each other | Pages: dashboards and documents |
 |---|---|
-| <img src="docs/screenshots/chat-light.png" alt="Chat in the light theme"> | <img src="docs/screenshots/agent-panel.png" alt="Agent settings panel with backup models and the ask-before-switching option"> |
+| <img src="docs/screenshots/group-chat.png" alt="A group chat where three agents make an invoice and one catches a mistake"> | <img src="docs/screenshots/pages.png" alt="The Pages gallery with previews of four pages made by agents"> |
 
-<p align="center"><img src="docs/screenshots/search.png" alt="Sidebar search showing matching messages from several conversations" width="860"><br><sub>Search finds messages across every conversation. Click a result to jump to it.</sub></p>
+| Menu | Charts in replies |
+|---|---|
+| <img src="docs/screenshots/menu.png" alt="The menu with two columns: set up your agents, and see and control their work"> | <img src="docs/screenshots/chart-reply.png" alt="An agent answering with a bar chart of the week"> |
 
-<p align="center"><img src="docs/screenshots/audit.png" alt="Audit log with chain verification" width="860"><br><sub>The audit view. Screenshots use demo data.</sub></p>
+| Scheduled tasks | Run history |
+|---|---|
+| <img src="docs/screenshots/tasks.png" alt="Scheduled tasks with a timeline of today's runs"> | <img src="docs/screenshots/runs.png" alt="Run history with status, duration, tokens and cost of each run"> |
+
+| Approval rules | Daily budgets |
+|---|---|
+| <img src="docs/screenshots/rules.png" alt="Approval rules: always or never allow an action, for one agent or all"> | <img src="docs/screenshots/budgets.png" alt="Daily budgets for all agents together and for one agent"> |
+
+| Usage and savings | Search every chat |
+|---|---|
+| <img src="docs/screenshots/usage.png" alt="Usage dashboard with cost, savings against plans and cache numbers"> | <img src="docs/screenshots/search.png" alt="Sidebar search showing matching messages from conversations"> |
+
+| Light theme | Built-in browser |
+|---|---|
+| <img src="docs/screenshots/chat-light.png" alt="Chat in the light theme"> | <img src="docs/screenshots/browser-gallery.png" alt="An agent with three browsers open, shown as cards with live previews"> |
 
 ## Supported agents
 | Agent | Protocol | How KochuKunj gets it |
