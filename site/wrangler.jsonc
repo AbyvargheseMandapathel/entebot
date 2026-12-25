@@ -1,0 +1,10 @@
+{
+  // Cloudflare Worker that serves this folder as a static site. Deploy with: npx wrangler deploy
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "kochukunj-site",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": { "directory": "." }
+  // Once kochukunj.com is a zone in the same Cloudflare account, add a comma above and:
+  // "routes": [{ "pattern": "kochukunj.com", "custom_domain": true }]
+}
