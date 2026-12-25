@@ -98,7 +98,7 @@ All screenshots use made-up demo data.
 
 | Light theme | Built-in browser |
 |---|---|
-| <img src="docs/screenshots/chat-light.png" alt="Chat in the light theme"> | <img src="docs/screenshots/browser-gallery.png" alt="An agent with three browsers open, shown as cards with live previews"> |
+| <img src="docs/screenshots/chat-light.png" alt="Chat in the light theme"> | <img src="docs/screenshots/browser-gallery.png" alt="An agent with three browsers open in the desktop app, shown as cards with live previews"> |
 
 ## Supported agents
 | Agent | Protocol | How KochuKunj gets it |
